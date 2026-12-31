@@ -44,6 +44,7 @@ export declare const listManualContacts: (a: Account, tx?: Transaction) => Promi
 export declare function persist(input: Account, book: ManualBook, extra?: (tx: Transaction) => Promise<void>): Promise<void>;
 export declare function storeManualBook(input: Account, book: ManualBook, transaction: Transaction, extra?: (tx: Transaction) => Promise<void>): Promise<void>;
 export declare function mergedDirectory(a: Account, kind: Kind, tx?: Transaction, book?: ManualBook): Promise<Snapshot>;
+export declare function knownDirectory(a: Account, kind: Kind, tx?: Transaction, book?: ManualBook, panel?: boolean): Promise<Snapshot>;
 export declare function mergeSnapshot(snapshot: Snapshot, manual: ManualBook, kind: Kind): Snapshot;
 export declare function previewContactIds(input: ContactBatch): Promise<{
     rows: {

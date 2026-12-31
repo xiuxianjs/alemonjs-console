@@ -4,7 +4,9 @@ export type Account = {
     botId: string;
 };
 export type Kind = 'friends' | 'groups' | 'recent' | 'members';
+export type Reach = import('alemonjs').SocialContactReach;
 export type Contact = {
+    reach?: Reach;
     id: string;
     name: string;
     note: string;

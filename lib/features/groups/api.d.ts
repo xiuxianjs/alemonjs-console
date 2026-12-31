@@ -550,7 +550,7 @@ export declare const groupActions: {
             type: "object";
             properties: {
                 action: {
-                    enum: ("ban" | "card" | "kick" | "rename" | "muteAll" | "unmuteAll" | "promote" | "demote" | "adminTitle" | "unban" | "timeout" | "clearTimeout" | "voiceMute" | "voiceUnmute" | "createRole" | "renameRole" | "deleteRole" | "assignRole" | "removeRole" | "createChannel" | "renameChannel" | "deleteChannel" | "pin" | "unpin" | "deleteMessage")[];
+                    enum: ("card" | "kick" | "rename" | "ban" | "muteAll" | "unmuteAll" | "promote" | "demote" | "adminTitle" | "unban" | "timeout" | "clearTimeout" | "voiceMute" | "voiceUnmute" | "createRole" | "renameRole" | "deleteRole" | "assignRole" | "removeRole" | "createChannel" | "renameChannel" | "deleteChannel" | "pin" | "unpin" | "deleteMessage")[];
                     type: "string";
                 };
                 userId: {
@@ -2322,6 +2322,10 @@ export declare const groupActions: {
                             command: {
                                 type: "string";
                             };
+                            type: {
+                                enum: string[];
+                                type: "string";
+                            };
                         };
                         required: string[];
                         additionalProperties: false;
@@ -2696,6 +2700,10 @@ export declare const groupActions: {
                                         type: "string";
                                     };
                                     command: {
+                                        type: "string";
+                                    };
+                                    type: {
+                                        enum: string[];
                                         type: "string";
                                     };
                                 };
@@ -3196,6 +3204,10 @@ export declare const groupActions: {
                                 type: "string";
                             };
                             command: {
+                                type: "string";
+                            };
+                            type: {
+                                enum: string[];
                                 type: "string";
                             };
                         };

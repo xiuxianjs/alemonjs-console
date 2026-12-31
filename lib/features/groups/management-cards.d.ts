@@ -1,10 +1,18 @@
 import type { Card } from './cards.js';
 import type { Rules } from './rules.js';
 export declare const action: (title: string, command?: string) => {
+    type: "command";
+    title: string;
+    command: string;
+};
+export declare const callback: (title: string, command: string, muteId?: string) => {
+    muteId?: string | undefined;
+    type: "call";
     title: string;
     command: string;
 };
 export declare const panel: {
+    type: "command";
     title: string;
     command: string;
 };
@@ -14,6 +22,7 @@ export declare const field: (label: string, value: string | number) => {
 };
 export declare const pageNumber: (raw?: string) => number;
 export declare function pages(command: string, page: number, total: number, size: number): {
+    type: "command";
     title: string;
     command: string;
 }[];

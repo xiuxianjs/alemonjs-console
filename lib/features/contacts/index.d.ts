@@ -7,11 +7,30 @@ export type Query = {
     offset?: number;
     limit?: number;
 };
-export declare function list(kind: Kind, query: Query): Promise<{
+export declare function list(kind: Kind, query: Query, panel?: boolean): Promise<{
+    total: number;
+    offset: number;
+    limit: number;
+    updatedAt: number;
+    partial: boolean;
+    items: Contact[];
+    groupId?: string | undefined;
+    kind: Kind;
+    platform: string;
+    botId: string;
+} | {
     total: number;
     offset: number;
     limit: number;
     items: Contact[];
+    stats?: {
+        total: number;
+        active: number;
+        removed: number;
+        yes: number;
+        no: number;
+        unknown: number;
+    } | undefined;
     platform: string;
     botId: string;
     kind: Kind;

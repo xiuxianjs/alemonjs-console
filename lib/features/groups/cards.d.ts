@@ -1,3 +1,4 @@
+import { action, callback } from './management-cards.js';
 import { type Event } from './platform.js';
 import { type Group } from './rules.js';
 export type CardQuery = Group & {
@@ -9,11 +10,7 @@ type Row = {
     label: string;
     value: string;
 };
-type Button = {
-    title: string;
-    command: string;
-    muteId?: string;
-};
+type Button = ReturnType<typeof action> | ReturnType<typeof callback>;
 export type Card = {
     layout?: 'list' | 'result' | 'words' | 'cleanup';
     offset?: number;
@@ -40,7 +37,7 @@ type Shortcut = {
 export declare function clearButtons(): void;
 export declare function expireButtons(now: number): void;
 export declare function takeButton(g: Group, u: string, raw: string, consume?: boolean): Shortcut | undefined;
-export declare function issueButton(g: Group, actor: string, command: string, muteId?: string, interactive?: boolean): string;
+export declare function issueButton(g: Group, actor: string, command: string, muteId?: string): string;
 export declare const transport: {
     send(g: Group, card: Card, event?: Event, actor?: string, authorize?: () => void, interactive?: boolean, receipt?: (code: number) => void): Promise<{
         state: string;

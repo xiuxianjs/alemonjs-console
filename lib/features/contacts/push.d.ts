@@ -101,7 +101,7 @@ export declare function pushPage(input: PushList, app?: string): Promise<{
     items: PushRecord[];
 }>;
 export declare function getPush(input: PushQuery, app?: string): Promise<PushRecord>;
-export declare function pushCall(method: Method, input: any, app?: string, verifySession?: () => void): Promise<import("./audience.js").ContactLists | import("./audience.js").PushRate | import("./import-log.js").ContactImportRecord | import("./sheets.js").ContactIssue[] | import("./manual.js").ManualBook | import("./transfer.js").ContactBundle | {
+export declare function pushCall(method: Method, input: any, app?: string, verifySession?: () => void): Promise<import("./audience.js").ContactLists | import("./audience.js").PushRate | import("./manual.js").ManualBook | import("./import-log.js").ContactImportRecord | import("./sheets.js").ContactIssue[] | import("./transfer.js").ContactBundle | {
     digest: string;
     skippedIndexes: number[];
     failed: number;
