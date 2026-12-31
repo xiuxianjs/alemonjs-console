@@ -17,15 +17,32 @@ export function RateDialog({ account, close }: Options) {
   const [rate, set] = useState<PushRate>();
   const [error, fail] = useState('');
   const [busy, lock] = useState(false);
+  const [seconds, interval] = useState('');
+  const [limit, maximum] = useState('');
+  const [attempt, retry] = useState(0);
+  const intervalMs = Math.round(Number(seconds) * 1000);
+  const perMinute = Number(limit);
+  const invalidSeconds = !seconds || Number(seconds) < 0 || Number(seconds) > 3600 || Number(seconds) !== intervalMs / 1000;
+  const invalidLimit = !limit || !Number.isInteger(perMinute) || perMinute < 0 || perMinute > 6000;
   useEffect(() => {
+    let live = true;
+    fail('');
     void admin<PushRate>(sessionId, 'push', '', { method: 'getPushRate', input: account })
-      .then(set)
-      .catch((e) => fail(String(e)));
-  }, []);
+      .then(value => {
+        if (!live) return;
+        set(value);
+        interval(String(value.intervalMs / 1000));
+        maximum(String(value.perMinute));
+      })
+      .catch(e => { if (live) fail(String(e)); });
+    return () => { live = false; };
+  }, [attempt, sessionId, account.platform, account.botId]);
   async function save() {
+    if (!rate || busy || invalidSeconds || invalidLimit) return;
+    fail('');
     lock(true);
     try {
-      await admin(sessionId, 'push', '', { method: 'setPushRate', input: { ...account, ...rate, confirm: true } });
+      await admin(sessionId, 'push', '', { method: 'setPushRate', input: { ...account, ...rate, intervalMs, perMinute, confirm: true } });
       close();
     } catch (e) {
       fail(String(e));
@@ -44,6 +61,8 @@ export function RateDialog({ account, close }: Options) {
         <p>
           {account.platform} · {account.botId} 的所有推送任务共用额度，包括定时推送、重试和插件推送。每个气泡按一次发送计算。
         </p>
+        {!rate && !error && <p role='status'>正在读取推送频率…</p>}
+        {!rate && error && <Button variant='outline' onClick={() => retry(n=>n+1)}>重新读取频率</Button>}
         {rate && (
           <fieldset disabled={busy || !can('push.manageRate')} className='stack min-w-0'>
             <label>
@@ -53,23 +72,31 @@ export function RateDialog({ account, close }: Options) {
                 min={0}
                 max={3600}
                 step={0.001}
-                value={rate.intervalMs / 1000}
-                onInput={(e) => set({ ...rate, intervalMs: Math.round(e.currentTarget.valueAsNumber * 1000) })}
+                required
+                aria-invalid={invalidSeconds}
+                aria-describedby='push-interval-note'
+                value={seconds}
+                onInput={(e) => interval(e.currentTarget.value)}
               />
             </label>
+            <small id='push-interval-note' className={invalidSeconds ? 'warn' : ''}>请输入 0 至 3600 秒，最多三位小数。</small>
             <label>
               每分钟最多发送（次）
               <Input
                 type='number'
                 min={0}
                 max={6000}
-                value={rate.perMinute}
-                onInput={(e) => set({ ...rate, perMinute: e.currentTarget.valueAsNumber })}
+                required
+                aria-invalid={invalidLimit}
+                aria-describedby='push-limit-note'
+                value={limit}
+                onInput={(e) => maximum(e.currentTarget.value)}
               />
             </label>
+            <small id="push-limit-note" className={invalidLimit ? "warn" : ""}>请输入 0 至 6000 之间的整数。</small>
             <small>0 表示关闭对应限制。队列每秒轮询一次，实际间隔可能更长。保存后对待发送内容生效。</small>
             {can('push.manageRate') && (
-              <Button onClick={save} disabled={!Number.isInteger(rate.intervalMs) || !Number.isInteger(rate.perMinute)}>
+              <Button onClick={save} disabled={invalidSeconds || invalidLimit}>
                 保存频率
               </Button>
             )}

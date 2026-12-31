@@ -1,6 +1,7 @@
+import { PanelLeft } from 'lucide-preact';
 import { admin } from '@/api/console';
 import { Avatar } from '@/components/ui/avatar';
-import { useState, useEffect, useRef } from 'preact/hooks';
+import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { NativeSelect } from '@/components/ui/native-select';
@@ -14,6 +15,8 @@ import { ReachInfo, useDelivery } from './Delivery';
 
 import { ChatShell } from './live-chat/ChatShell';
 import type { Row } from '@/api/contacts';
+
+const roomId = (row: Row) => JSON.stringify([row.scope, row.id, row.destination, row.server]);
 
 export default function Recent({ allow }: { allow: (title: string) => boolean | Promise<boolean> }) {
   const [room, choose] = useState<Row>();
@@ -53,7 +56,7 @@ export default function Recent({ allow }: { allow: (title: string) => boolean | 
     };
   }, [sessionId]);
   useEffect(() => {
-    show(undefined);
+    if (!room) show(undefined);
     if (!bot || !can('view.' + kind)) {
       load(false);
       return;
@@ -66,7 +69,7 @@ export default function Recent({ allow }: { allow: (title: string) => boolean | 
           .then(s => {
             if (alive) {
               show(s);
-              if (!listOnly && can('view.chat') && s.items.length) choose(s.items[0]);
+              if (!room && !listOnly && can('view.chat') && s.items.length) choose(s.items[0]);
             }
           })
           .catch(e => {
@@ -90,14 +93,62 @@ export default function Recent({ allow }: { allow: (title: string) => boolean | 
     notify('');
     show(undefined);
   };
+  const chatAccess = can('view.chat') && can('view.recent');
+  useEffect(() => {
+    if (!bot || !room || !chatAccess) return;
+    let active = true;
+    let timer: number;
+    async function update() {
+      try {
+        if (document.visibilityState === 'visible') {
+          const snapshot = await contacts<Snapshot>(sessionId, kind, bot, false, query, page, '', false, true);
+          if (active) {
+            show(snapshot);
+            notify('');
+          }
+        }
+      } catch (error) {
+        if (active) notify(String(error));
+      } finally {
+        if (active) timer = window.setTimeout(update, 8000);
+      }
+    }
+    void update();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [bot, !!room, chatAccess, page, query, sessionId]);
   const offline = !bot || bot.routingBlocked || !['ready', 'observed'].includes(bot.state);
 
   const heading = useRef<HTMLHeadingElement>(null);
+  const returnTo = useRef('');
+  const backToList = () => {
+    if (room) returnTo.current = roomId(room);
+    setListOnly(true);
+    choose(undefined);
+  };
+  useLayoutEffect(() => {
+    if (room || !returnTo.current) return;
+    const index = data?.items.findIndex(row => roomId(row) === returnTo.current);
+    const button = heading.current?.closest('[data-slot="card"]')?.querySelector<HTMLButtonElement>(`[data-room-index="${index}"]`);
+    returnTo.current = '';
+    (button ?? heading.current)?.focus();
+  }, [room, data]);
   const delivery = useDelivery({ bot, kind, query, pageRows: [], busy, wait, message, notify });
   return (
-    <Card>
+    <Card className={room ? 'live-chat-card' : ''}>
       <div className='row toolbar'>
-        <h2 ref={heading} tabIndex={-1}>聊天室</h2>
+        {room && bot ? <>
+          <span className="qq-account-avatar">
+            <Avatar name={bot.Platform} />
+            <i data-offline={offline} />
+          </span>
+          <h2 ref={heading} tabIndex={-1} title={bot.Platform + ' · ' + bot.BotId}>
+            {bot.Platform} <span>{bot.BotId}</span>
+          </h2>
+          <span className="qq-account-state">{offline ? '离线' : '在线'}</span>
+        </> : <h2 ref={heading} tabIndex={-1}>聊天室</h2>}
         <NativeSelect
           aria-label='选择机器人'
           disabled={busy || !bots.length}
@@ -118,6 +169,11 @@ export default function Recent({ allow }: { allow: (title: string) => boolean | 
             </option>
           ))}
         </NativeSelect>
+        {room && <Button variant="ghost" title="返回运营控制台" aria-label="返回运营控制台" disabled={busy} onClick={async () => {
+          if (await allow('返回运营控制台')) {
+            backToList();
+          }
+        }}><PanelLeft /></Button>}
       </div>
       {!room && bot && can('view.' + kind) && (
         <div className='row toolbar mt-4'>
@@ -144,9 +200,10 @@ export default function Recent({ allow }: { allow: (title: string) => boolean | 
       )}
       {message && <p role='status'>{message}</p>}
       {!bot && !loading && <Empty>暂无账号。请连接机器人并接收首条消息。</Empty>}
-      {loading && <p>正在读取通讯录…</p>}
-      {room && bot && data && <ChatShell key={JSON.stringify([key, room.scope, room.id, room.destination])}
-        bot={bot} room={room} rows={data.items} choose={choose} back={() => { setListOnly(true); choose(undefined); }}
+      {loading && !room && <p>正在读取通讯录…</p>}
+      {room && chatAccess && bot && data && <ChatShell key={JSON.stringify([key, room.scope, room.id, room.destination])}
+        bot={bot} room={room} rows={data.items} previews={data.previews ?? []}
+        total={data.total} page={page} changePage={go} choose={choose} back={backToList}
         compose={() => delivery.sendRecent(room)} offline={offline} enabled={data.recentEnabled} />}
       {!room && data && (
         <>
@@ -156,8 +213,8 @@ export default function Recent({ allow }: { allow: (title: string) => boolean | 
           </p>
           {!data.recentEnabled && <p>会话记录已关闭。可在插件配置中开启最近会话。</p>}
           {!data.items.length && <Empty>{query ? '未找到匹配项' : '暂无最近会话'}</Empty>}
-          {data.items.map(row => (
-            <Item key={JSON.stringify([row.scope, row.id, row.destination, row.server])}>
+          {data.items.map((row, index) => (
+            <Item key={roomId(row)}>
               {bot?.Platform === 'qq-bot' && !row.server && row.scope === 'group' && <Avatar name={row.name || row.id} groupId={row.id} />}
               {bot?.Platform === 'qq-bot' && row.scope === 'user' && <Avatar name={row.name || row.id} openId={row.id} appId={String(bot.BotId)} />}
               <ItemContent>
@@ -179,7 +236,16 @@ export default function Recent({ allow }: { allow: (title: string) => boolean | 
                   </small>
                 )}
               </ItemContent>
-              {can('view.chat') && <Button variant='outline' disabled={busy} onClick={() => choose(row)}>打开聊天</Button>}
+              {can('view.chat') && <Button
+                variant='outline'
+                data-room-index={index}
+                aria-label={'打开聊天 · ' + (row.name || row.id) + ' · ' + row.id}
+                disabled={busy}
+                onClick={() => {
+                  choose(row);
+                  requestAnimationFrame(() => heading.current?.focus());
+                }}
+              >打开聊天</Button>}
               {!row.destination && <small>缺少明确的发送目标，仅供查看</small>}
 
               {!row.reach?.blockedReason &&

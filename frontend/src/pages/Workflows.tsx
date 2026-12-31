@@ -475,6 +475,7 @@ export default function Workflows() {
   const [result, show] = useState<FlowReport>();
   type Archive = { page: number; more: boolean; active: boolean; records: FlowReport[] };
   const [archive, setArchive] = useState<Archive & { filter: string; all: boolean }>();
+  const [retry, setRetry] = useState<[boolean, number, string, boolean]>();
   const [runs, history] = useState<FlowReport[]>();
   const [error, fail] = useState('');
   const [loading, wait] = useState(false);
@@ -497,6 +498,7 @@ export default function Workflows() {
     edit({ ...w, ...patch });
     mark(JSON.stringify({ ...w, ...patch }) !== JSON.stringify(original.current));
     show(undefined);
+    setRetry(undefined);
     fail('');
   };
   async function select(next: Workflow, force = false) {
@@ -513,6 +515,7 @@ export default function Workflows() {
     fill(sample(next));
     show(undefined);
     mark(false);
+    setRetry(undefined);
     fail('');
     history(undefined);
     setArchive(undefined);
@@ -546,12 +549,14 @@ export default function Workflows() {
   function returnToPreview() {
     request.current++;
     wait(false);
+    setRetry(undefined);
     fail('');
     history(undefined);
     setArchive(undefined);
   }
   async function run(realHistory = false, page = 0, filter = '', all = false) {
     const id = ++request.current;
+    setRetry(undefined);
     fail('');
     show(undefined);
     wait(true);
@@ -579,7 +584,10 @@ export default function Workflows() {
         if (id === request.current) show(report);
       }
     } catch (e) {
-      if (id === request.current) fail(e instanceof Error ? e.message : '读取失败');
+      if (id === request.current) {
+        fail(e instanceof Error ? e.message : '读取失败');
+        setRetry([realHistory, page, filter, all]);
+      }
     } finally {
       if (id === request.current) wait(false);
     }
@@ -767,7 +775,13 @@ export default function Workflows() {
               can('flow-preview') && (
                 <>
                   <p>直接测试当前草稿，使用模拟返回值，不执行插件或发送真实消息。</p>
-                  <fieldset disabled={loading} onInput={() => show(undefined)}>
+                  <fieldset disabled={loading} onInput={() => {
+                    show(undefined);
+                    if (retry && !retry[0]) {
+                      setRetry(undefined);
+                      fail('');
+                    }
+                  }}>
                     {w.trigger.kind === 'webhook' ? (
                       <label>
                         模拟 JSON 请求体
@@ -817,6 +831,9 @@ export default function Workflows() {
               )
             )}
             {error && <Alert variant='warning'>{error}</Alert>}
+            {error && retry && <Button variant='outline' disabled={loading} onClick={() => run(...retry)}>
+              {retry[0] ? '重新读取记录' : '重新模拟'}
+            </Button>}
           </Card>
         )}
       </div>

@@ -171,7 +171,7 @@ export default function ContactTransfer({ scope, busy, saved }: { scope: ListSco
     display(undefined);
     pick(file);
     configure(config);
-    if (file.size > 16 * 1024 * 1024) throw Error('文件不能超过 16 MB');
+    if (file.size > 16 * 1024 * 1024) throw Error('文件不能超过 16 MiB');
     const data = await readContactTable(new Uint8Array(await file.arrayBuffer()), config);
     display(data);
     map(data.mapping);
@@ -205,11 +205,12 @@ export default function ContactTransfer({ scope, busy, saved }: { scope: ListSco
       nameFile(file.name);
       const ext = file.name.split('.').pop()?.toLowerCase();
       try {
+        if (!file.size) throw Error('文件为空，请重新选择名单。');
+        if (file.size > 16 * 1024 * 1024) throw Error('文件不能超过 16 MiB');
         if (ext === 'csv' || ext === 'xlsx' || ext === 'xls') {
           split(preset?.separator || '');
           return await read(file, { ...preset?.options, format: ext }, preset);
         }
-        if (file.size > 16 * 1024 * 1024) throw Error('文件不能超过 16 MB');
         const data = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
         json(file);
         const result = await call<ContactInspection>('inspectContactImport', { bundle: data, overwrite, skipInvalid: allow });
@@ -427,6 +428,7 @@ export default function ContactTransfer({ scope, busy, saved }: { scope: ListSco
                     )}
                     <input
                       aria-label='选择名单文件'
+                      aria-description='JSON、CSV、XLSX 或 XLS，最多 16 MiB。选择新文件会清除上次预览。'
                       type='file'
                       accept='.json,.csv,.xlsx,.xls'
                       className='w-full'
@@ -436,9 +438,10 @@ export default function ContactTransfer({ scope, busy, saved }: { scope: ListSco
                         if (file) void inspect(file);
                       }}
                     />
+                    <small>JSON、CSV、XLSX 或 XLS，最多 16 MiB。重新选文件会清除上次预览。</small>
+                    {filename && <strong className='break-all'>当前文件 · {filename}</strong>}
                     {file && (
                       <div className='stack min-w-0'>
-                        <strong className='break-all'>{file.name}</strong>
                         <div className='grid grid-cols-2 gap-2'>
                           <label>
                             表头行

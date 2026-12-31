@@ -1,0 +1,219 @@
+import { admin } from '@/api/console';
+import { useConfirm } from '@/components/ui/alert-dialog';
+import { MemberActions } from './MemberActions';
+import { useState, useEffect } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
+import { ArrowLeft, ChevronRight, X, Copy, Search } from 'lucide-preact';
+import { Avatar } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
+import { DialogSurface } from '@/components/ui/dialog';
+import { contacts, type Row, type Bot, type Snapshot } from '@/api/contacts';
+import { useConsole } from '../shared';
+
+type GroupInfo = { name: string; memberCount: number; description: string; ownerId: string };
+type Person = { id: string; name: string };
+type Profile = { userId: string; name: string; role: string; joinedAt: number };
+type PanelProps = {
+  room: Row;
+  bot: Bot;
+  compact: boolean;
+  close: () => void;
+  actions: ComponentChildren;
+  speakers: Person[];
+  onMember: (person: Person) => void;
+  edit: () => void;
+  hasDraft: boolean;
+  updateCount: (n:number)=>void;
+  manageProfile?: () => void;
+  onLeave: () => void;
+};
+export function useGroupData<T>(room: Row, bot: Bot, action: 'getGroupInfo' | 'getGroupMember', userId?: string) {
+  const {sessionId,can} = useConsole();
+  const [result, setResult] = useState<T>();
+  const [warning, warn] = useState('');
+  const allowed = room.scope === 'group' && room.destination?.scope === 'group' && room.destination.id === room.id && can('groups.'+action);
+  useEffect(() => {
+    if (!allowed) return;
+    const controller = new AbortController();
+    const body = { platform: bot.Platform, botId: String(bot.BotId), groupId: room.id, userId };
+    void fetch('./api/groups/' + action,{
+      method:'POST', headers:{'X-Panel-Session': sessionId,'Content-Type':'application/json'},
+      body: JSON.stringify(body), signal:AbortSignal.any([controller.signal,AbortSignal.timeout(9000)])
+    }).then(async res => {
+      const response = await res.json();
+      if (!res.ok) throw Error(response.message || '资料读取失败');
+      if (!controller.signal.aborted) setResult(response.data);
+    }).catch(e => { if (!controller.signal.aborted) warn(String(e)); });
+    return () => controller.abort();
+  },[allowed,bot.key,sessionId,room.id,userId,action]);
+  return {result,warning};
+}
+
+export function PersonProfile({ room,bot,person,moderate }: {moderate:boolean; room: Row; bot: Bot; person: Person}) {
+  const {result} = useGroupData<Profile>(room,bot,'getGroupMember',person.id);
+  return <>
+    <div className="room-profile">
+      <Avatar name={person.name || person.id} groupId={person.id} />
+      <div><b>{result?.name || person.name || person.id}</b><p>{person.id}</p></div>
+    </div>
+    {result && <div className="qq-info-lines">
+      {result.role && <p>群身份 <b>{roleName(result.role)}</b></p>}
+      {result.joinedAt > 0 && <p>加入时间 <b>{new Date(result.joinedAt < 1e12 ? result.joinedAt*1000 : result.joinedAt).toLocaleDateString()}</b></p>}
+    </div>}
+    {moderate && <MemberActions key={person.id} room={room} bot={bot} user={person.id} name={result?.name || person.name} role={result?.role} />}
+  </>;
+}
+
+function roleName(role?:string){
+  return ({owner:'群主', admin:'管理员', member:'成员',unknown:'未知'} as Record<string,string>)[role || ''] || role;
+}
+
+export function RoomPanel({room, bot, updateCount, manageProfile, hasDraft, onLeave, compact, close, actions, speakers, onMember, edit}:PanelProps) {
+  const {can,sessionId} = useConsole();
+  const [view, go] = useState<'home'|'members'|'profile'>('home');
+  const [filter, search] = useState('');
+  const [offset, page] = useState(0);
+  const [snapshot, show] = useState<Snapshot>();
+  const [copied, copiedCard] = useState(false);
+  const [error, report] = useState('');
+  const [reading, load] = useState(false);
+  const group = room.scope === 'group' && room.destination?.scope === 'group' && room.destination.id === room.id;
+  const confirm = useConfirm();
+  const [pending, submitting] = useState(false);
+  const [newName, rename] = useState('');
+  const [editedName, edited] = useState('');
+  const [notice, inform] = useState('');
+  const supported = (op:string) => group && can('view.groups') &&
+    can('social.'+op) && bot.features.includes(op) && !bot.routingBlocked && ['ready','observed'].includes(bot.state);
+  async function change(op:'rename'|'leave') {
+    if (pending || !supported(op) || (op==='leave' && hasDraft)) return;
+    const value = newName.trim();
+    if (op==='rename' && !value) return;
+    submitting(true);
+    try {
+      const ok = await confirm({
+        title: op==='leave' ? '让机器人退出群聊' : '修改群名称',
+        description: [bot.Platform, '机器人 '+bot.BotId, name + ' ('+room.id+')',
+          op==='leave' ? '退出后将无法继续接收本群消息，重新加入可能需要平台批准。' : '新群名：'+value].join(' · '),
+        action: op==='leave' ? '确认退出群聊' : '确认修改群名',
+        destructive: true
+      });
+      if (!ok) return;
+      report('');
+      await admin(sessionId,'social','',{bot:bot.key,op,id:room.id,group:room.id,confirm:true,
+        ...(op==='rename' ? {value} : {})});
+      if (op==='leave') { onLeave(); return; }
+      rename('');
+      edited(value);
+      inform('修改已提交，请重新获取群资料核对平台结果。');
+    } catch (e) {
+      report(e instanceof Error ? e.message : String(e));
+    } finally {
+      submitting(false);
+    }
+  }
+  const directory = group && bot.features.includes('members') && can('view.groups');
+  const {result, warning} = useGroupData<GroupInfo>(room,bot,'getGroupInfo');
+  const title = view === 'members' ? '群聊成员' : view === 'profile' ? '群资料设置' : compact ? group ? '群名片' : '联系人名片' : '会话资料';
+  useEffect(() => {
+    if (!directory || view === 'profile') return;
+    let active=true;
+    load(true);
+    report('');
+    const timer=setTimeout(() => {
+      void contacts<Snapshot>(sessionId,'members',bot,false,filter,offset,room.id)
+        .then(value => { if(active) show(value); })
+        .catch(e => { if(active) report(String(e)); })
+        .finally(() => { if(active) load(false); });
+    },filter ? 220 : 0);
+    return () => {active=false;clearTimeout(timer)};
+  },[directory,bot.key,sessionId,filter,offset,room.id,view === 'profile']);
+  const canList = directory && !!snapshot?.total;
+  const recent = speakers.filter(x => (x.name + ' ' + x.id).toLowerCase().includes(filter.trim().toLowerCase()));
+  const items = canList ? snapshot.items : recent;
+  const count = result?.memberCount || (snapshot?.total && !snapshot.partial ? snapshot.total : undefined);
+  useEffect(()=>{
+    if (group && count && count > 0) updateCount(count);
+  },[group,count,updateCount]);
+  const name=editedName || result?.name || room.name || room.id;
+  const back = () => { go('home'); search(''); page(0); show(undefined); };
+  const profile = <div className="room-profile">
+    <Avatar name={name} groupId={group ? room.id : undefined} />
+    <div><b>{name}</b><p>{bot.Platform} · {room.id}{count ? '（'+count+'人）':''}</p></div>
+  </div>;
+  const fields = <div className="qq-info-lines">
+    {room.note && <p>备注<b>{room.note}</b></p>}
+    {result?.ownerId && <p>群主 ID<b>{result.ownerId}</b></p>}
+    {result?.description && <p>群介绍<b>{result.description}</b></p>}
+    {room.destination?.topic && <p>话题<b>{room.destination.topic}</b></p>}
+  </div>;
+  return <DialogSurface className={compact ? 'qq-float qq-room-pop' : 'qq-float qq-room-drawer'} aria-label={title} close={()=>{if (!pending) close()}}>
+    <header className="room-head">
+      {view !== 'home' && <Button variant="ghost" title="返回群详情" aria-label="返回群详情" disabled={pending} onClick={back}><ArrowLeft /></Button>}
+      <b>{title}</b>
+      <Button variant="ghost" aria-label="关闭" disabled={pending} onClick={close}><X /></Button>
+    </header>
+    {view === 'home' && <>
+      {profile}
+      {compact ? <>
+        {fields}
+        <div className="room-options">
+          <Button variant="outline" onClick={() => void (navigator.clipboard?.writeText(room.id) ?? Promise.reject()).then(close,() => report('请手动复制 ID'))}><Copy />复制 ID</Button>
+          {group && <Button variant="outline" onClick={async()=>{
+            try {
+              await navigator.clipboard.writeText([name,'群号：'+room.id,result?.description].filter(Boolean).join('\n'));
+              copiedCard(true);
+            } catch { report('复制失败，请手动复制群号。'); }
+          }}>{copied ? '已复制群名片' : '复制群名片'}</Button>}
+          <Button onClick={edit}>发消息</Button>
+        </div>
+      </> : <>
+        {!compact && group && <div className="room-section">
+          <button className="room-next" onClick={() => go('members')}><b>群聊成员</b><span>{canList ? '已收录 ' + snapshot.total + ' 人' : '查看发言成员'}<ChevronRight size={14}/></span></button>
+          <div className="room-grid">
+            {items.slice(0,10).map(person => <button key={person.id} onClick={() => onMember(person)} title={person.name}>
+              <Avatar name={person.name || person.id} groupId={person.id} /><small>{person.name || person.id}</small>
+            </button>)}
+          </div>
+          {!items.length && <small>{reading ? '读取中…':'当前没有成员记录'}</small>}
+        </div>}
+        {group && <button className="room-next" onClick={() => go('profile')}>群资料设置<ChevronRight size={16}/></button>}
+        {actions}
+      </>}
+    </>}
+    {view === 'members' && <>
+      <label className="chat-search"><Search size={14}/><input type="search" aria-label="搜索群成员" placeholder="搜索名字或 ID" value={filter}
+        onInput={e=>{search(e.currentTarget.value);page(0);show(undefined)}} /></label>
+      <p className="room-caption">{canList ? '通讯录成员 · '+snapshot.total : '已加载消息的发言成员 · '+recent.length}</p>
+      <div className="room-members">
+        {items.map(person => <button key={person.id} onClick={() => onMember(person)}>
+          <Avatar name={person.name || person.id} groupId={person.id}/><span>{person.name || person.id}</span>
+          <small>{person.id === result?.ownerId ? '群主' : 'role' in person ? roleName(String(person.role || '')) : person.id}</small>
+        </button>)}
+        {!reading && !items.length && <p>暂无匹配成员</p>}
+      </div>
+      {snapshot && snapshot.total > 30 && <div className="room-options">
+        <Button disabled={!offset || reading} onClick={()=>page(offset-1)}>上一页</Button>
+        <Button disabled={(offset+1)*30>=snapshot.total || reading} onClick={()=>page(offset+1)}>下一页</Button>
+      </div>}
+    </>}
+    {view === 'profile' && <>
+      {profile}{fields}
+      {manageProfile && <button className="room-next" disabled={pending} onClick={manageProfile}>群权限与平台设置<ChevronRight size={16}/></button>}
+      <p className="room-caption">机器人 {bot.BotId} · {room.id}</p>
+      {supported('rename') && <section className="room-section">
+        <label className="qq-room-alias">群聊名称
+          <input value={newName} disabled={pending} placeholder={name} maxLength={128} onInput={e=>rename(e.currentTarget.value)}/>
+        </label>
+        <Button disabled={pending || !newName.trim() || newName.trim()===name} onClick={()=>change('rename')}>修改群名</Button>
+      </section>}
+      {notice && <p role="status">{notice}</p>}
+      {supported('leave') && <>
+        <Button variant="destructive" className="w-full mt-4" disabled={pending || hasDraft} onClick={()=>change('leave')}>退出群聊</Button>
+        {hasDraft && <small>请先处理当前会话的草稿或发送任务。</small>}
+      </>}
+    </>}
+    {error && <small role="alert">{error}</small>}
+    {warning && group && view === 'profile' && <small>{warning}</small>}
+  </DialogSurface>;
+}

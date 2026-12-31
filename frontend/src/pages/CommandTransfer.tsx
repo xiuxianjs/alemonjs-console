@@ -1,5 +1,5 @@
 import { Allowed } from './shared';
-import { useState } from 'preact/hooks';
+import { useId, useState } from 'preact/hooks';
 import { Download, Upload } from 'lucide-preact';
 import { admin, type Rule } from '@/api/console';
 import { Alert } from '@/components/ui/alert';
@@ -95,6 +95,7 @@ function TransferDialog({
   const rows = events ?? state.rules;
   const ask = useConfirm();
   const [chosen, select] = useState(() => new Set(visible.map((r) => r.trigger)));
+  const fileHint = useId();
   const [preview, show] = useState<Preview>();
   const [replace, overwrite] = useState(false);
   const [error, fail] = useState('');
@@ -104,18 +105,20 @@ function TransferDialog({
   const conflicts = entries.filter((e) => e.status === 'replace').length;
   const count = adds + (replace ? conflicts : 0);
   const stale = preview && preview.revision !== state.revision;
-  async function run(task: () => Promise<void>) {
+  async function run(task: () => Promise<void>, onFailure?: () => void) {
     wait(true);
     fail('');
     try {
       await task();
     } catch (e) {
+      onFailure?.();
       fail(e instanceof Error ? e.message : '操作失败');
     } finally {
       wait(false);
     }
   }
-  function read(file?: File) {
+  function read(field: HTMLInputElement) {
+    const file = field.files?.[0];
     show(undefined);
     overwrite(false);
     if (!file) return;
@@ -139,7 +142,7 @@ function TransferDialog({
           }))
         : await admin<Entry[]>(sessionId, 'rules-preview', revision, { bundle });
       show({ entries, bundle, revision });
-    });
+    }, () => { field.value = ''; });
   }
   async function download() {
     const bundle = await admin<unknown>(
@@ -229,9 +232,9 @@ function TransferDialog({
           <>
             <label>
               {events ? '事件响应文件' : '指令文件'}
-              <Input type='file' accept='.json,application/json' onChange={(e) => read(e.currentTarget.files?.[0])} />
+              <Input type='file' accept='.json,application/json' aria-describedby={fileHint} onChange={(e) => read(e.currentTarget)} />
             </label>
-            <small>选择控制台导出的 JSON 文件，最多 32 MiB。只导入可信来源，启用的{events ? '事件响应' : '指令'}会立即生效。</small>
+            <small id={fileHint}>选择控制台导出的 JSON 文件，最多 32 MiB。只导入可信来源，启用的{events ? '事件响应' : '指令'}会立即生效。</small>
             {preview && (
               <>
                 <div className='row' role='status'>

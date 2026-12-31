@@ -111,6 +111,32 @@ test('运营控制台', async (t) => {
     assert.equal(result.data.items[0].text, 'SECRET_TEXT');
     assert.equal((await chat({ ...address, botId: '43' }))[1].data.items.length, 0);
     assert.equal((await chat(address, token, result.data.items[0].key))[1].data.items.length, 0);
+    const { recordChat } = await import('../lib/features/contacts/chat.js');
+    const topic = { ...address, scope:'group', destination:{ scope:'group',id:address.id,topic:'例会' } };
+    for (let i=0; i<55; i++) {
+      await recordChat(topic,{UserId:String(i%2),MessageId:'history-'+i,UserName:'小张',MessageText:'消息-'+i});
+    }
+    const latest = (await chat(topic))[1].data;
+    assert.equal(latest.items.length,50);
+    assert.equal(latest.more,true);
+    const earlier = (await chat(topic,token,latest.cursor))[1].data;
+    assert.equal(earlier.items.length,5);
+    assert.equal(new Set([...earlier.items,...latest.items].map(m=>m.key)).size,55);
+    const filter = '&address='+encodeURIComponent(JSON.stringify(topic))+'&q='+encodeURIComponent('消息-1')+'&sender=1';
+    const found = (await api('chat','GET',token,filter))[1].data.items;
+    assert.equal(found.length,6);
+    assert.ok(found.every(m=>m.sender==='1' && m.text.includes('消息-1')));
+    assert.equal((await chat({...topic,destination:{...topic.destination,topic:'其他'}}))[1].data.items.length,0);
+    await recordChat(topic,{UserId:'1',MessageMedia:[
+      {Type:'image',Url:'https://example.qpic.cn/a.png'},
+      {Type:'image',Url:'https://example.qpic.cn.other.invalid/secret'},
+      {Type:'image',Url:'file:///tmp/private'},
+      {Type:'audio'}
+    ]});
+    const files = (await chat(topic))[1].data.items.find(m=>m.media?.length)?.media;
+    assert.equal(files[0].url,'https://example.qpic.cn/a.png');
+    assert.ok(files.slice(1).every(f=>!f.url));
+    assert.equal(files[3].label,'语音');
     remember(a, 'user', '19', '柠檬', '', '', { scope: 'user', id: '19' });
     remember(a, 'group', '19', '测试群', '', '', { scope: 'group', id: '19' });
     remember(a, 'group', '19', '测试群', '', '', { scope: 'group', id: '19' });

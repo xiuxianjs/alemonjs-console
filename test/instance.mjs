@@ -25,7 +25,7 @@ export async function instance(activity = false) {
     kind: 'plugin',
     enabled: true,
     status: 'ready',
-    rootDir: root,
+    rootDir: process.env.CONSOLE_TEST_WEB_ROOT || root,
     mainPath: join(root, 'lib/index.js'),
     capabilities: { web: true, panelTitle, httpApi: true, event: true, expose: true }
   });

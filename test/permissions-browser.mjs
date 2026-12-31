@@ -9,6 +9,10 @@ try {
   let v = await auth({});
   const roles = {
     viewer: [],
+    friendsOnly: ['view.friends'],
+    groupsOnly: ['view.groups'],
+    requestsOnly: ['view.requests'],
+    directory: ['view.recent'],
     sender: ['view.push', 'push.createPush'],
     exporter: ['view.commands', 'rules-export'],
     auditor: ['view.commands', 'view.events', 'view.workflows', 'view.assets', 'view.push', 'view.app-commands', 'view.moderation']
@@ -39,9 +43,13 @@ async function verify(page, password, url) {
   const main = page.locator('main');
   for (const [name, count] of [
     ['viewer', 1],
+    ['friendsOnly',2],
+    ['groupsOnly',2],
+    ['requestsOnly',2],
+    ['directory', 2],
     ['exporter', 2],
     ['auditor', 7],
-    ['sender', 3]
+    ['sender', 2]
   ]) {
     await page.goto('about:blank');
     await page.context().clearCookies();
@@ -49,14 +57,59 @@ async function verify(page, password, url) {
       data: { method: 'member', name, value: password }
     });
     if (!result.ok()) throw Error(String(result.status()));
-    await page.goto(url + '#/requests');
+    await page.goto(url + (name === 'requestsOnly' ? '#/settings' : '#/requests'));
     await nav.waitFor({ timeout: 5000 });
     await page.waitForURL('**/#/overview', { timeout: 5000 });
     const buttons = await nav.locator('button').count();
     if (buttons !== count) throw Error(name + ' menus ' + buttons);
+    const sections = [
+      ['friendsOnly','好友管理','好友','friends'],
+      ['groupsOnly','群聊管理','群聊','groups'],
+      ['requestsOnly','申请管理','新朋友与新群聊','requests']
+    ];
+    if (sections.some(([role])=>role===name)) {
+      await nav.getByText('联系人',{exact:true}).click();
+      const categories = main.getByRole('group',{name:'联系人分类'});
+      await categories.waitFor();
+      assert.equal(await categories.getByRole('button').count(),1);
+      for (const [role,keyword,label,path] of sections) {
+        await page.keyboard.press('Control+k');
+        const dialog = page.getByRole('dialog',{name:'搜索页面'});
+        await dialog.getByRole('combobox').fill(keyword);
+        if (name === role) {
+          await page.keyboard.press('Enter');
+          await page.waitForURL('**/#/'+path);
+          await main.getByRole('group',{name:'联系人分类'}).getByRole('button',{name:label,exact:true,pressed:true}).waitFor({timeout:5000});
+        } else {
+          await dialog.getByText('没有匹配的页面',{exact:true}).first().waitFor({state:'attached'});
+          assert.equal(await dialog.getByRole('option').count(),0);
+          await page.keyboard.press('Escape');
+          await page.evaluate(hash=>{location.hash=hash},'#/'+path);
+          await page.waitForURL('**/#/overview');
+          await categories.waitFor({state:'detached',timeout:5000});
+        }
+      }
+      continue;
+    }
+    if (name === 'directory') {
+      await nav.getByText('聊天室',{exact:true}).click();
+      await main.getByLabel('选择机器人',{exact:true}).waitFor();
+      const panelSession = await page.evaluate(async () => (await (await fetch('./api/session')).json()).data.id);
+      const read = params => page.request.get(url + 'api/contacts?' + new URLSearchParams({
+        platform:'onebot',botId:'42',...params
+      }), {headers:{'X-Panel-Session':panelSession}});
+      const recent = await read({kind:'recent'});
+      assert.equal(recent.status(),200);
+      assert.equal((await recent.json()).data.previews,undefined);
+      assert.equal((await read({kind:'recent',previews:'1'})).status(),403);
+      assert.equal((await read({kind:'chat',address:JSON.stringify({platform:'onebot',botId:'42',scope:'group',id:'777'})})).status(),403);
+      assert.equal(await main.getByRole('log').count(),0);
+      continue;
+    }
     if (name === 'sender') {
-      for (const label of ['好友管理', '群聊管理']) {
-        await nav.getByText(label, { exact: true }).click();
+      await nav.getByText('联系人',{exact:true}).click();
+      for (const label of ['好友', '群聊']) {
+        await main.getByRole('button',{name:label,exact:true}).click();
         await main.getByText('按 ID 发送', {exact:true}).waitFor({timeout:5000});
         if (await main.getByRole('button', {name:/刷新列表|批量推送|推送给全部/}).count()) throw Error('directory access');
       }
@@ -76,7 +129,7 @@ async function verify(page, password, url) {
     if ((await main.getByRole('button', { name: '导出', exact: true }).count()) !== (name === 'exporter' ? 1 : 0)) throw Error('export');
     if (name === 'auditor') {
       if (await nav.getByText('群管中心', { exact: true }).count()) throw Error('duplicate group menu');
-      await nav.getByText('群聊管理', { exact: true }).click();
+      await nav.getByText('联系人', { exact: true }).click();
       if (page.url().endsWith('#/groups')) await main.getByRole('button', {name:'选择已知群聊'}).click({timeout:5000});
       await main.locator('h1').filter({hasText:'群管中心'}).waitFor({timeout:5000});
       if (await main.getByRole('button', {name:/保存分群配置|迁移旧/}).count()) throw Error('moderation controls');

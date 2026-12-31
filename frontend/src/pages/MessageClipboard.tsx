@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { admin, type ReplyBlock } from '@/api/console';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -7,13 +7,16 @@ import { splitBubbles } from '@/contracts/bubbles';
 import { useConsole } from './shared';
 import { names, problem } from './FormatFields';
 
-type Props = {
-  blocks: ReplyBlock[];
+type Props = { blocks: ReplyBlock[] } & ({
+  readOnly: true;
+  setBlocks?: never;
+} | {
+  readOnly?: false;
   setBlocks: (blocks: ReplyBlock[]) => void;
   timer?: boolean;
   privateChat?: boolean;
   formats?: import('alemonjs').PushFormats;
-};
+});
 
 function extract(text: string) {
   if (new Blob([text]).size > 32 * 1024 * 1024) throw Error('配置超过 32 MB');
@@ -34,16 +37,23 @@ function extract(text: string) {
   return blocks;
 }
 
-export function MessageClipboard({ blocks, setBlocks, timer, privateChat, formats }: Props) {
+export function MessageClipboard(props: Props) {
+  const { blocks, setBlocks } = props;
+  const { timer, privateChat, formats } = props.readOnly ? {} : props;
   const { sessionId, busy } = useConsole();
   const ask = useConfirm();
   const [mode, show] = useState<'copy' | 'paste'>();
   const [text, change] = useState('');
+  const [manual, setManual] = useState('');
+  const context = useRef(0);
+  useLayoutEffect(() => {
+    return () => { context.current++; };
+  }, [sessionId, blocks, timer, privateChat, formats]);
   const [pending, wait] = useState(false);
   const [notice, report] = useState('');
   function close() {
     show(undefined);
-    change('');
+    setManual('');
     report('');
   }
   async function copy() {
@@ -53,11 +63,16 @@ export function MessageClipboard({ blocks, setBlocks, timer, privateChat, format
       await navigator.clipboard.writeText(source);
       report('已复制消息');
     } catch {
-      change(source);
+      setManual(source);
       show('copy');
     }
   }
   async function apply() {
+    if (!setBlocks) return;
+    const revision = context.current;
+    function verifyDraft() {
+      if (revision !== context.current) throw Error('消息或发送条件已变化，请重新校验。');
+    }
     wait(true);
     report('');
     try {
@@ -66,6 +81,7 @@ export function MessageClipboard({ blocks, setBlocks, timer, privateChat, format
         proactive: !!timer,
         privateChat: !!privateChat
       });
+      verifyDraft();
       for (const block of result.blocks) {
         const issue = problem(block);
         if (issue) throw Error(issue);
@@ -77,7 +93,9 @@ export function MessageClipboard({ blocks, setBlocks, timer, privateChat, format
         !(await ask({ title: '替换当前消息？', description: '将用 ' + count + ' 个气泡替换当前草稿中的消息内容，其他设置保持不变。', action: '替换消息' }))
       )
         return;
+      verifyDraft();
       setBlocks(result.blocks);
+      change('');
       close();
       report('已填入 ' + count + ' 个气泡，仅更新当前草稿');
     } catch (e) {
@@ -92,7 +110,7 @@ export function MessageClipboard({ blocks, setBlocks, timer, privateChat, format
         <Button size='sm' variant='outline' disabled={busy || pending || !blocks.length} onClick={copy}>
           复制消息
         </Button>
-        <Button
+        {setBlocks && <Button
           size='sm'
           variant='outline'
           disabled={busy || pending}
@@ -103,7 +121,7 @@ export function MessageClipboard({ blocks, setBlocks, timer, privateChat, format
           }}
         >
           粘贴消息
-        </Button>
+        </Button>}
       </div>
       {mode && (
         <>
@@ -111,7 +129,7 @@ export function MessageClipboard({ blocks, setBlocks, timer, privateChat, format
           <Textarea
             aria-label='消息配置文本'
             rows={4}
-            value={text}
+            value={mode === 'copy' ? manual : text}
             disabled={pending}
             readOnly={mode === 'copy'}
             onFocus={e => {
@@ -122,7 +140,7 @@ export function MessageClipboard({ blocks, setBlocks, timer, privateChat, format
           <div className='actions'>
             {mode === 'paste' && (
               <Button size='sm' disabled={busy || pending || !text.trim()} onClick={apply}>
-                校验并填入消息
+                {pending ? '正在校验…' : '校验并填入消息'}
               </Button>
             )}
             <Button size='sm' variant='ghost' disabled={pending} onClick={close}>

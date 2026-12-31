@@ -1,5 +1,5 @@
 import { useConfirm } from '@/components/ui/alert-dialog';
-import { CopyReply, PasteReply, draftImport } from './SingleReply';
+import { CopyReply, PasteReply, draftImport, DraftBackup } from './SingleReply';
 import { GroupDiagnosis } from './GroupDiagnosis';
 import { ReplyWarnings } from './ReplyWarnings';
 import { ReplyMigration } from './ReplyMigration';
@@ -26,6 +26,7 @@ function Edit({ initial, close }: { initial: EventReply; close: () => void }) {
   const ask = useConfirm();
   const { state, busy, save } = context;
   const [pasting, togglePaste] = useState(false);
+  const [saveFailed, markFailed] = useState(false);
   const [assets, setAssets] = useState<Record<string, string>>({});
   const [generation, reset] = useState(0);
   const [enabled, enable] = useState(initial.enabled);
@@ -45,6 +46,7 @@ function Edit({ initial, close }: { initial: EventReply; close: () => void }) {
     const item = { event: initial.event, enabled, forward, blocks: content };
     const saved = generation ? await save('events-import', draftImport(item, assets)) : await save('event-reply', item);
     if (saved) close();
+    else markFailed(true);
   }
   return (
     <ConsoleContext.Provider value={{ ...context, state: { ...state, variables } }}>
@@ -84,6 +86,7 @@ function Edit({ initial, close }: { initial: EventReply; close: () => void }) {
             </div>
             {!content.length && enabled && !forward && <small>静默拦截，不发送消息。</small>}
           </div>
+          {saveFailed && <DraftBackup assets={assets} item={{event:initial.event, enabled, forward, blocks:content}} />}
           <div className='row footer saveBar'>
             <small>适用于所有平台和机器人</small>
             <Button variant='default' disabled={busy || content.some(problem)} onClick={submit}>

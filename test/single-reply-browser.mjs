@@ -1,3 +1,4 @@
+import { auditDialog } from './dialog-audit.mjs';
 import assert from 'node:assert/strict';
 import { withChrome } from './chrome.mjs';
 import { instance } from './instance.mjs';
@@ -42,8 +43,9 @@ try {
     });
     assert.ok((await page.request.post(new URL('/api/console/auth-login', app.url).href, { data: { method: 'password', value: app.password } })).ok());
     await page.goto(app.url);
+    await page.locator('nav .links').waitFor({ timeout: 15000 });
     const txt = (s, loc = page) => loc.getByText(s, { exact: true }),
-      nav = s => txt(s, page.locator('nav .links')).click();
+      nav = s => page.locator('nav .links').getByRole('button', { name: s, exact: true }).click();
     const button = name => page.getByRole('button', { name, exact: true });
 
     async function copy(name) {
@@ -71,6 +73,7 @@ try {
     assert.equal((await api()).rules.length, 1);
     await page.getByPlaceholder('/早安', { exact: true }).fill('/新指令');
     await page.getByPlaceholder('/早上好，/早').fill('/新别名');
+    await auditDialog(dlg,button('保存指令'));
     await button('保存指令').click();
     await dlg.waitFor({ state: 'hidden' });
     const rules = (await api()).rules;
@@ -114,6 +117,7 @@ try {
     await paste(ev);
     await page.getByText(/已填入当前草稿/).waitFor();
     assert.equal((await api()).responses.length, 1);
+    await auditDialog(dlg,button('保存响应'));
     await button('保存响应').click();
     await dlg.waitFor({ state: 'hidden' });
     const responses = (await api()).responses;
@@ -135,6 +139,97 @@ try {
     assert.equal(JSON.parse(await page.getByLabel('单条配置文本').inputValue()).responses[0].event, 'member.remove');
     assert.deepEqual(errors, []);
     console.log('PASS manual fallback');
+    const second = await page.context().browser().newPage({storageState:await page.context().storageState()});
+    second.setDefaultTimeout(6000);
+    const prepare = async (tab,name) => {
+      if (tab !== page) await tab.goto(app.url);
+      await tab.locator('nav .links').getByText('自定义指令',{exact:true}).click();
+      await tab.getByText('＋ 新增指令',{exact:true}).click();
+      await tab.getByPlaceholder('/早安',{exact:true}).fill(name);
+      await tab.getByRole('button',{name:'粘贴配置',exact:true}).click();
+      await tab.getByLabel('粘贴单条配置').fill(c);
+      await tab.getByRole('button',{name:'校验并填入',exact:true}).click();
+      await tab.getByPlaceholder("/早上好，/早").fill("");
+      await tab.getByRole('button',{name:'保存指令',exact:true,disabled:false}).waitFor();
+    };
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({width:1366,height:840});
+    await prepare(page,'/窗口甲');
+    await prepare(second,'/窗口乙');
+    const saveTab = async tab => {
+      const result = tab.waitForResponse(r=>r.url().endsWith('/api/rules-import'));
+      await tab.getByRole('button',{name:'保存指令',exact:true}).click();
+      return (await result).status();
+    };
+    assert.equal(await saveTab(second),200);
+    assert.equal(await saveTab(page),409);
+    await button('备份当前草稿').click();
+    const backup = JSON.parse(await page.getByLabel('当前草稿配置').inputValue());
+    assert.equal(backup.rules[0].trigger,'/窗口甲');
+    assert.deepEqual(backup.rules[0].blocks,blocks);
+    const current = (await api()).rules.map(x=>x.trigger);
+    assert.ok(current.includes('/窗口乙') && !current.includes('/窗口甲'));
+    await second.close();
+    console.log('PASS concurrent command drafts');
+    const auth = await page.context().storageState();
+    async function openExisting(event) {
+      const tab = await page.context().browser().newPage({storageState:auth});
+      tab.setDefaultTimeout(5000);
+      await tab.goto(app.url);
+      await tab.locator('nav .links').getByText(event ? '事件响应' : '自定义指令',{exact:true}).click();
+      if (event) {
+        await tab.getByRole('button',{name:'编辑群成员退出',exact:true}).click();
+      } else {
+        await tab.getByPlaceholder('搜索触发词、别名或回复内容').fill('/窗口乙');
+        await tab.getByText('编辑',{exact:true}).click();
+      }
+      await tab.getByRole('dialog').waitFor();
+      return tab;
+    }
+    for (const event of [false,true]) {
+      const first = await openExisting(event);
+      const other = await openExisting(event);
+      const submit = async (tab, importing=false) => {
+        const action = event ? importing ? 'events-import' : 'event-reply' : importing ? 'rules-import' : 'rules';
+        const response = tab.waitForResponse(r=>r.url().endsWith('/api/'+action));
+        await tab.getByRole('button',{name:event?'保存响应':'保存指令',exact:true}).click();
+        if (importing) await tab.getByRole('button',{name:'确认替换'}).click();
+        return (await response).status();
+      };
+      const alias = tab => tab.getByPlaceholder('/早上好，/早');
+      if (event) {
+        await first.getByRole('dialog').getByRole('switch').first().click();
+        await other.getByText('继续传递',{exact:true}).click();
+      } else {
+        for (const tab of [first,other]) await tab.locator("summary").getByText("别名",{exact:true}).first().click();
+        await alias(first).fill('/本地修改');
+        await alias(other).fill('/远端修改');
+      }
+      assert.equal(await submit(other),200);
+      assert.equal(await submit(first),409);
+      await first.getByRole('button',{name:'备份当前草稿'}).click();
+      const raw = await first.getByLabel('当前草稿配置').inputValue();
+      const draft = JSON.parse(raw);
+      const persisted = await api();
+      if (event) {
+        assert.equal(draft.responses[0].enabled,false);
+        assert.equal(persisted.responses.find(r=>r.event==='member.remove').forward,true);
+      } else {
+        assert.deepEqual(draft.rules[0].aliases,['/本地修改']);
+        assert.deepEqual(persisted.rules.find(r=>r.trigger==='/窗口乙').aliases,['/远端修改']);
+      }
+      const restore = await openExisting(event);
+      await restore.getByRole('button',{name:'粘贴配置',exact:true}).click();
+      await restore.getByLabel('粘贴单条配置').fill(raw);
+      await restore.getByRole('button',{name:'校验并填入'}).click();
+      await restore.getByText(/已填入当前草稿/).waitFor();
+      assert.equal(await submit(restore,true),200);
+      const after = await api();
+      if (event) assert.deepEqual(after.responses.find(r=>r.event==='member.remove'),draft.responses[0]);
+      else assert.deepEqual(after.rules.find(r=>r.trigger==='/窗口乙').aliases,['/本地修改']);
+      for (const tab of [first,other,restore]) await tab.close();
+      console.log('PASS concurrent edit and restore',event?'event':'command');
+    }
   });
 } finally {
   await app.close();

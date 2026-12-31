@@ -1,3 +1,4 @@
+import { DialogSurface } from '@/components/ui/dialog';
 import { GroupDiagnosis } from './GroupDiagnosis';
 import { groupReplies, replyConflicts } from '../../../src/reply-conflicts';
 import { ReplyWarnings } from './ReplyWarnings';
@@ -62,17 +63,20 @@ const states: Record<string, string> = {
 };
 const label = (g: Group) => [g.platform, g.botId, g.groupId].join(' / ');
 const initial = { platform: 'onebot', botId: '', groupId: '' };
-export default function GroupAdmin({ initialGroup, back, changeGroup }: {
+export default function GroupAdmin({ initialGroup, back, changeGroup, chatClose, initialUser, initialTab = 9 }: {
   initialGroup?: Group;
+  chatClose?: () => void;
+  initialTab?: number;
+  initialUser?: string;
   back?: () => void;
-  changeGroup: (g: Group) => void;
+  changeGroup?: (g: Group) => void;
 }) {
   const { sessionId, can: permitted, cardViews, state: panel, save: refreshPanel } = useConsole(),
     ask = useConfirm();
   const [groups, setGroups] = useState<Room[]>([]),
     [target, choose] = useState<Group | undefined>(initialGroup),
     [manual, fill] = useState<Group>(initial);
-  const [tab, select] = useState(9),
+  const [tab, select] = useState(initialTab),
     [page, go] = useState(0),
     [revision, reload] = useState(0);
   const [saved, snapshot] = useState<Snapshot>(),
@@ -90,6 +94,7 @@ export default function GroupAdmin({ initialGroup, back, changeGroup }: {
   const feature = (key: string) => caps?.items.find((x) => x.key === key);
   const can = (key: string) => feature(key)?.status === 'available';
   function supportsTab(data: Capabilities | undefined, i: number) {
+    if (chatClose && i === 10) return false;
     if (i === 11 && !permitted('groups.getGroupRules')) return false;
     if (i < 4 && !permitted('groups.' + methods[i])) return false;
     if (i === 5 && !permitted('groups.listPlatformBlacklist')) return false;
@@ -206,13 +211,13 @@ export default function GroupAdmin({ initialGroup, back, changeGroup }: {
     };
   }, [target, tab, page, revision, state]);
   function move(g: Group, t: number) {
-    if (busy) return;
+    if (busy || (chatClose && label(g) !== label(initialGroup!))) return;
     void guard(() => {
       if (target && label(target) === label(g) && t === tab)
         request<Room[]>('knownGroups', {})
           .then(setGroups)
           .catch((e) => notify(String(e)));
-      if (!target || label(target) !== label(g)) changeGroup(g);
+      if (!target || label(target) !== label(g)) changeGroup?.(g);
       choose(g);
       select(t);
       find('');
@@ -358,7 +363,7 @@ export default function GroupAdmin({ initialGroup, back, changeGroup }: {
       />
     </label>
   );
-  return (
+  const content = (
     <div className='stack'>
       <Card>
         <div className='row'>
@@ -377,7 +382,7 @@ export default function GroupAdmin({ initialGroup, back, changeGroup }: {
           )}
         </div>
         <fieldset disabled={busy} className='grid min-w-0 gap-3 mt-3 border-0 m-0 p-0'>
-          <details open={!initialGroup}>
+          {!chatClose && <details open={!initialGroup}>
             <summary>切换群聊</summary>
           {groups.length > 0 && (
             <div className='grid gap-2 sm:grid-cols-2 min-w-0'>
@@ -423,7 +428,7 @@ export default function GroupAdmin({ initialGroup, back, changeGroup }: {
               载入群聊
             </Button>
           </details>
-          </details>
+          </details>}
           {caps && (
             <div className='flex flex-wrap items-center gap-2 text-sm'>
               <strong>{caps.protocol}</strong>
@@ -699,6 +704,8 @@ export default function GroupAdmin({ initialGroup, back, changeGroup }: {
       </>}
       {target && caps && visible(tab) && (tab === 9 || tab === 10) && (
         <GroupExtras
+          compactAdmin={!!chatClose}
+          initialUser={initialUser}
           key={label(target) + tab + '-' + revision}
           group={target}
           caps={caps}
@@ -846,6 +853,15 @@ export default function GroupAdmin({ initialGroup, back, changeGroup }: {
       )}
     </div>
   );
+  if (!chatClose) return content;
+  const closePanel = guard(chatClose);
+  return <DialogSurface aria-label="本群管理" className="qq-float qq-group-console" close={() => { if (!busy) void closePanel(); }}>
+    <header className="room-head">
+      <b>本群管理</b>
+      <Button variant="ghost" disabled={busy} onClick={closePanel}>返回聊天</Button>
+    </header>
+    {content}
+  </DialogSurface>;
 }
 
 type Plan = {

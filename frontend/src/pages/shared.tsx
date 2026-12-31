@@ -116,13 +116,17 @@ export function Upload({ choose }: { choose?: (id: string) => void }) {
       <UploadIcon aria-hidden='true' /> 上传图片
       <input
         type='file'
+        aria-description='支持 PNG、JPEG、WebP 和 GIF，每张最多 5 MiB'
         accept='image/png,image/jpeg,image/webp,image/gif'
         disabled={busy}
         onChange={async (e) => {
           const file = e.currentTarget.files?.[0];
           e.currentTarget.value = '';
           if (!file) return;
-          if (file.size > 5242880) return void ask({ title: '无法上传图片', description: '图片不能超过 5 MB' });
+          if (!file.size) return void ask({ title: '无法上传图片', description: '文件为空，请重新选择图片。' });
+          if (file.type && file.type !== 'application/octet-stream' && !e.currentTarget.accept.split(',').includes(file.type))
+            return void ask({ title: '无法上传图片', description: '请选择 PNG、JPEG、WebP 或 GIF 图片。' });
+          if (file.size > 5242880) return void ask({ title: '无法上传图片', description: '图片不能超过 5 MiB' });
           const result = await save('upload', file);
           if (result?.uploaded) choose?.(result.uploaded);
         }}

@@ -62,12 +62,16 @@ export default function Assets() {
           图片素材 · {ids.length}
           {ids.length !== state.assets.length ? ' / ' + state.assets.length : ''}
         </h2>
-        <Upload />
+        <Upload choose={id => {
+          search(id);
+          select('');
+          go(0);
+        }} />
       </div>
       <p>PNG、JPEG、GIF、WebP，每张最多 5 MB。引用统计覆盖已保存的指令、事件响应与工作流。</p>
       {!!state.assets.length && (
         <FilterBar
-          active={!!filter}
+          active={!!filter || !!query}
           reset={() => {
             search('');
             select('');

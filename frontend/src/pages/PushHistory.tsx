@@ -1,6 +1,7 @@
+import { MessageClipboard } from './MessageClipboard';
 import { Allowed } from './shared';
-import { useEffect, useState } from 'preact/hooks';
-import { admin } from '@/api/console';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { admin, AdminError } from '@/api/console';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -47,9 +48,13 @@ export function pushNotice(r: Pick<PushRecord, 'state'> | undefined) {
   if (r.state === 'scheduled') return '已创建定时推送';
   return (labels[r.state] || r.state) + '，请查看推送记录';
 }
-export default function PushHistory({ back }: { back: () => void }) {
+export default function PushHistory({ back, destination }: { back: () => void; destination: string }) {
   const { sessionId } = useConsole();
   const ask = useConfirm();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusResults = useRef(false);
+  const review = useRef<{ abort: AbortController; version: string }>();
+  const versionOf = (mail: PushMail) => JSON.stringify(mail.batches.map(b => [b.app,b.platform,b.botId,b.requestId,b.revision]));
   const [opened, expand] = useState('');
   const [filter, select] = useState('');
   const [query, search] = useState('');
@@ -71,36 +76,73 @@ export default function PushHistory({ back }: { back: () => void }) {
           input: { grouped: true, offset: page * 10, limit: 10 }
         });
         if (live) {
+          const last = Math.max(0, Math.ceil(result.total / 10) - 1);
+          if (page > last) {
+            review.current?.abort.abort();
+            expand('');
+            show(undefined);
+            live = false;
+            setLoading(true);
+            go(last);
+            setNotice('记录数量已变化，已返回第 ' + (last + 1) + ' 页。');
+            return;
+          }
+          const active = review.current;
+          if (active && !result.items.some(row => versionOf(row) === active.version)) {
+            active.abort.abort();
+            report('推送进度已变化，请重新核对目标后操作。');
+          }
           setReadError('');
           show(result);
           if (result.items.some(t => ['pending', 'scheduled', 'sending'].includes(t.state))) timer = setTimeout(load, 3000);
         }
       } catch (e) {
-        if (live) setReadError(e instanceof Error ? e.message : String(e));
+        if (live) {
+          review.current?.abort.abort();
+          if (e instanceof AdminError && [401,403].includes(e.status)) {
+            show(undefined);
+            expand('');
+            search('');
+            select('');
+          }
+          setReadError(e instanceof Error ? e.message : String(e));
+        }
       } finally {
-        if (live) setLoading(false);
+        if (live) {
+          setLoading(false);
+          if (focusResults.current && document.activeElement === document.body) {
+            heading.current?.focus();
+          }
+          focusResults.current = false;
+        }
       }
     }
     setLoading(true);
     void load();
     return () => {
+      review.current?.abort.abort();
       live = false;
       clearTimeout(timer);
     };
   }, [page, refresh, sessionId]);
-  async function change(r: PushMail, cancel: boolean, index?: number) {
+  const actionsLocked = busy || loading || !!readError;
+  async function change(r: PushMail, cancel: boolean, index?: number, hidden = 0) {
+    if (actionsLocked || review.current) return;
+    const abort = new AbortController();
+    review.current = { abort, version: versionOf(r) };
     const item = index === undefined ? undefined : r.items[index];
     const risk = !cancel && item?.state === 'unconfirmed';
     const uncertain = r.items.filter(i => i.state === 'unconfirmed').length;
     const title = cancel
       ? item ? '取消此目标' : '取消剩余推送'
       : risk ? '确认可能重复发送' : item ? '单独重试' : '重试失败目标';
-    if (
-      !(await ask({
+    const approved = await ask({
+        signal: abort.signal,
         title,
         description: [
           r.platform,
           r.botId,
+          ...(hidden ? ['本次操作包含筛选条件外的 ' + hidden + ' 个目标。'] : []),
           item
             ? targetLabel(item.target)
             : r.requestId +
@@ -122,12 +164,13 @@ export default function PushHistory({ back }: { back: () => void }) {
         ].join(' · '),
         action: cancel ? '确认取消' : '确认重试',
         destructive: true
-      }))
-    )
-      return;
+      });
+    review.current = undefined;
+    if (!approved || abort.signal.aborted) return;
     setNotice('');
     lock(true);
     report('');
+    let submitted = 0;
     try {
       const action = cancel ? 'cancelPush' : 'retryPush';
       let offset = 0;
@@ -145,10 +188,12 @@ export default function PushHistory({ back }: { back: () => void }) {
             acceptDuplicateRisk: risk, confirm: true
           }
         });
+        submitted++;
       }
       setNotice(cancel ? '已提交取消请求' : '已提交重试请求');
     } catch (e) {
-      report(String(e));
+      const reason = e instanceof Error ? e.message : String(e);
+      report((submitted ? '已有 ' + submitted + ' 批提交成功。' : '') + '请刷新核对推送记录后再操作。' + reason);
     } finally {
       reload(x => x + 1);
       lock(false);
@@ -157,9 +202,9 @@ export default function PushHistory({ back }: { back: () => void }) {
   return (
     <Card>
       <div className='row toolbar'>
-        <h2>推送记录</h2>
+        <h2 ref={heading} tabIndex={-1}>推送记录</h2>
         <Button variant='outline' onClick={back}>
-          返回
+          返回{destination}
         </Button>
         <Button
           disabled={busy || loading}
@@ -178,7 +223,7 @@ export default function PushHistory({ back }: { back: () => void }) {
         </p>
       )}
       <div role='status'>{loading ? '正在读取记录…' : !readError && notice}</div>
-      {readError && <p role='alert' className='warn'>读取失败，请刷新记录。{readError}</p>}
+      {readError && <p role='alert' className='warn'>读取失败。{data && '当前显示上次记录，重试和取消已暂停。'}请刷新记录。{readError}</p>}
       {!readError && data?.total === 0 && <p>暂无推送记录</p>}
       {data?.items.map(r => {
         const completed = r.items.filter(i => i.state === 'confirmed').length;
@@ -190,6 +235,9 @@ export default function PushHistory({ back }: { back: () => void }) {
         const key = JSON.stringify([r.app, r.platform, r.botId, r.requestId]);
         const visible = (item: PushRecord['items'][number]) =>
           (!filter || filter === item.state) && targetLabel(item.target).toLowerCase().includes(query.trim().toLowerCase());
+        const matching = r.items.filter(visible);
+        const hiddenFailures = failed - matching.filter(item => item.state === 'failed').length;
+        const hiddenCancellations = r.items.filter(item => !visible(item) && ['waiting','failed','unconfirmed'].includes(item.state)).length;
         return (
           <details open={opened === key} onToggle={e => {
             if (e.currentTarget.open && opened !== key) {
@@ -223,6 +271,7 @@ export default function PushHistory({ back }: { back: () => void }) {
             </p>
             <h3 className='mt-4'>消息内容</h3>
             {r.message ? <div className='my-2 rounded-lg bg-muted p-3'>
+              <MessageClipboard readOnly blocks={r.message} />
               {r.message.map((block, n) => <div key={n} className='whitespace-pre-wrap break-all'>
                 {!!n && block.newBubble && <hr className='my-2' />}
                 {summary(block)}
@@ -237,22 +286,32 @@ export default function PushHistory({ back }: { back: () => void }) {
                 <option value=''>全部结果</option>
                 {['confirmed','failed','unconfirmed','waiting','sending','cancelled'].map(state => <option key={state} value={state}>{labels[state]}</option>)}
               </select>
+              {(query || filter) && (
+                <Button variant='ghost' onClick={e => {
+                  e.currentTarget.closest('details')?.querySelector<HTMLInputElement>('input[aria-label="搜索发送对象"]')?.focus();
+                  search('');
+                  select('');
+                }}>重置对象筛选</Button>
+              )}
               {!r.notice && failed > 0 && (
                 <Allowed action='push.retryPush'>
-                  <Button disabled={busy} onClick={() => change(r, false)}>
+                  <Button disabled={actionsLocked} onClick={() => change(r, false, undefined, hiddenFailures)}>
                     重试失败目标（{failed}）
                   </Button>
                 </Allowed>
               )}
               {r.items.some(i => ['waiting', 'failed', 'unconfirmed'].includes(i.state)) && (
                 <Allowed action='push.cancelPush'>
-                  <Button variant='outline' disabled={busy} onClick={() => change(r, true)}>
+                  <Button variant='outline' disabled={actionsLocked} onClick={() => change(r, true, undefined, hiddenCancellations)}>
                     取消剩余推送
                   </Button>
                 </Allowed>
               )}
             </div>
-            {!r.items.some(visible) && <p>没有匹配的发送对象</p>}
+            {(query || filter) && (
+              <p role='status'>匹配 {matching.length} / {r.items.length} 个目标。批量操作仍按整条记录执行。</p>
+            )}
+            {!matching.length && <p>没有匹配的发送对象</p>}
             {r.items.map((i, index) => visible(i) && (
               <div className='mt-3 border-t pt-2' key={index}>
                 <b>{targetLabel(i.target)}</b>　{labels[i.state]}　尝试 {i.attempts} 次　已确认气泡 {i.confirmed}/{i.total || '—'}
@@ -261,14 +320,14 @@ export default function PushHistory({ back }: { back: () => void }) {
                 <div className='actions flex-wrap'>
                   {!r.notice && ['failed', 'unconfirmed'].includes(i.state) && (
                     <Allowed action='push.retryPush'>
-                      <Button disabled={busy} variant='outline' onClick={() => change(r, false, index)}>
+                      <Button disabled={actionsLocked} variant='outline' onClick={() => change(r, false, index)}>
                         {i.state === 'unconfirmed' ? '核实后重试' : '单独重试'}
                       </Button>
                     </Allowed>
                   )}
                   {i.state === 'waiting' && (
                     <Allowed action='push.cancelPush'>
-                      <Button variant='outline' disabled={busy} onClick={() => change(r, true, index)}>
+                      <Button variant='outline' disabled={actionsLocked} onClick={() => change(r, true, index)}>
                         取消此目标
                       </Button>
                     </Allowed>
@@ -295,6 +354,9 @@ export default function PushHistory({ back }: { back: () => void }) {
           page={page}
           pages={Math.ceil(data.total / 10)}
           onChange={n => {
+            focusResults.current = true;
+            setNotice('');
+            report('');
             expand('');
             show(undefined);
             go(n);

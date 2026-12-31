@@ -1,0 +1,233 @@
+import { createPortal } from 'preact/compat';
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import { ChevronDown, Pencil, Plus, RefreshCw, Trash2, Users, X } from 'lucide-preact';
+import { admin } from '@/api/console';
+import { Avatar } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
+import { DialogSurface } from '@/components/ui/dialog';
+import { useConfirm } from '@/components/ui/alert-dialog';
+import { useConsole } from './shared';
+import type { ContactLists, ListScope } from '../../../src/features/contacts/audience';
+import './contacts.css';
+
+type Entry = { id: string; name: string; note: string; manual?: boolean };
+type Props = { profileSlot?: HTMLDivElement; controls: import('preact').ComponentChildren; tabs: import('preact').ComponentChildren; scope: ListScope; rows: Entry[]; selected: string; choose: (id: string) => void; version: number };
+const everything = '*';
+const defaultGroup = '';
+function Face({ row, scope }: { row: Entry; scope: ListScope }) {
+  return <Avatar name={row.name || row.id} openId={row.id}
+    appId={scope.platform === 'qq-bot' && scope.kind === 'friends' ? scope.botId : undefined}
+    groupId={scope.kind === 'groups' ? row.id : undefined} />;
+}
+
+export function ContactBook({ profileSlot, controls, tabs, scope, rows, selected, choose, version }: Props) {
+  const { sessionId, can } = useConsole();
+  const ask = useConfirm();
+  const friend = scope.kind === 'friends';
+  const manager = friend ? '好友管理器' : '群聊管理器';
+  const all = friend ? '全部好友' : '全部群聊';
+  const permitted = can('push.manageLists');
+  const readable = permitted || can('view.push');
+  const [book, show] = useState<ContactLists>();
+  const [busy, lock] = useState(false);
+  const [error, fail] = useState('');
+  const [opened, open] = useState(false);
+  const [draft, edit] = useState<{ id?: string; name: string }>();
+  const [filter, filterBy] = useState(everything);
+  const [query, search] = useState('');
+  const [checked, check] = useState<string[]>([]);
+  const [destination, target] = useState(defaultGroup);
+  const [revision, reload] = useState(0);
+  const [notice, inform] = useState('');
+  const [folded, fold] = useState(new Set<string>());
+  const request = (method: string, extra = {}) =>
+    admin<ContactLists>(sessionId, 'push', '', { method, input: { ...scope, ...extra } });
+  useEffect(() => {
+    if (!readable) return;
+    let live = true;
+    fail('');
+    show(undefined);
+    check([]);
+    void request('listContactLists').then(value => {
+      if (live) show(value);
+    }).catch(e => { if (live) fail(String(e)); });
+    return () => { live = false; };
+  }, [sessionId, readable, revision, version]);
+  const groups = useMemo(() => {
+    const groups = (book?.lists || []).filter(x => x.type === 'group');
+    const index = new Map<string, string[]>();
+    for (const g of groups) {
+      for (const id of g.members) index.set(id, [...(index.get(id) || []),g.name]);
+    }
+    const byId = new Map(rows.map(row => [row.id,row]));
+    return {
+      index,
+      folders: [
+        {id:everything,name:all,items:rows},
+        ...groups.map(g => ({id:g.id,name:g.name,items:g.members.map(id=>byId.get(id)).filter((x): x is Entry=>!!x)})),
+        {id:defaultGroup,name:'未分组',items:rows.filter(x=>!index.has(x.id))}
+      ]
+    };
+  },[book,rows,all]);
+  const folders = book ? groups.folders.slice(1) : groups.folders.slice(0,1);
+  const current = groups.folders.find(g=>g.id===filter) || groups.folders[0];
+  const [reviewing, review] = useState(false);
+  const selection = new Set(checked);
+  const reviewingSelection = reviewing && selection.size > 0;
+  const results = reviewingSelection ? rows.filter(row => selection.has(row.id)) : current.items.filter(x => [x.id,x.name,x.note].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const matched = new Set(results.map(row=>row.id));
+  const allChecked = !!results.length && results.every(x=>selection.has(x.id));
+  const [limit, expand] = useState(60);
+  const visibleSelected = results.slice(0,limit).filter(row=>selection.has(row.id)).length;
+  const outside = checked.length - visibleSelected;
+  function reset() {
+    review(false);
+    filterBy(everything);
+    search('');
+    edit(undefined);
+    check([]);
+    inform('');
+    expand(60);
+  }
+  function launch() {
+    reset();
+    open(true);
+  }
+  async function save(change: object, message: string) {
+    if (!book || busy || !permitted) return;
+    lock(true);
+    fail('');
+    try {
+      const next = await request('changeContactList', { ...change, revision: book.revision, confirm:true });
+      show(next);
+      reset();
+      inform(message);
+      target('');
+    } catch (err) {
+      fail(String(err));
+    } finally {
+      lock(false);
+    }
+  }
+  function move(members: string[], id: string) {
+    const group = groups.folders.find(g=>g.id===id);
+    if (!group || busy || !members.length) return;
+    void ask({
+      title:'确认移动分组',
+      description:scope.platform + ' · ' + scope.botId + (members === checked && outside ? '，含列表外 ' + outside + ' 个目标' : '') + '，将 ' + members.length + ' 个' + (friend ? '好友' : '群聊') +
+        '移至「' + group.name + '」。原分组关联会移除，保留全部标签。',
+      action:'确认移动'
+    }).then(ok => { if (ok) void save({action:'move',members,id},'已将 '+members.length+' 项移至「'+group.name+'」'); });
+  }
+  function assignment(id: string, names: string[]) {
+    const value = names.length > 1 ? 'multi' : folders.find(g=>g.name===names[0])?.id || '';
+    return permitted ? <select key={book?.revision} aria-label={'修改分组 '+id} title={names.join('、')} disabled={busy || !book}
+      value={value} onChange={e=>{
+        const next = e.currentTarget.value;
+        e.currentTarget.value=value;
+        if (next!==value) move([id],next);
+      }}>
+      {names.length>1 && <option value="multi" disabled>{names.join('、')}</option>}
+      {folders.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}
+    </select> : <span>{names.join('、') || '未分组'}</span>;
+  }
+  const status = <>
+    {error && <div role="alert">{error} <Button variant="outline" disabled={busy} onClick={()=>reload(n=>n+1)}>重新载入</Button></div>}
+    {notice && <p role="status">{notice}</p>}
+  </>;
+  return (
+    <aside className="contact-book" aria-label={all}>
+      {controls}
+      {readable && <Button variant="outline" className="w-full" onClick={launch}><Users />{manager}</Button>}
+      {tabs}
+      {profileSlot && selected && readable && book && createPortal(<>
+        <span>{friend ? '好友分组' : '群聊分组'}</span>
+        {assignment(selected,groups.index.get(selected) || [])}
+      </>, profileSlot)}
+      {!opened && status}
+      <div className="contact-tree">
+        {(groups.folders.length === 2 ? [groups.folders[0]] : folders).map(g => <div key={g.id}>
+          <button className="folder-toggle" aria-expanded={!folded.has(g.id)} onClick={()=>{
+            const next = new Set(folded);
+            if (!next.delete(g.id)) next.add(g.id);
+            fold(next);
+          }}>
+            <ChevronDown size={15} /><b>{g.name}</b><small>{g.items.length}</small>
+          </button>
+          {!folded.has(g.id) && g.items.slice(0,limit).map(row=>
+            <button key={row.id} className="contact-entry" aria-pressed={selected===row.id} onClick={()=>choose(row.id)}>
+              <Face row={row} scope={scope}/>
+              <span><b>{row.name || row.id}</b><small>{row.note || row.id}</small></span>
+            </button>)}
+          {!folded.has(g.id) && g.items.length>limit && <Button variant="ghost" onClick={()=>expand(n=>n+60)}>展开更多</Button>}
+        </div>)}
+      </div>
+      {opened && <DialogSurface aria-label={manager} className="book-window" close={()=>{if(!busy)open(false);}}>
+        <header><h2>{manager}</h2>
+          <button aria-label="重新读取分组" disabled={busy} onClick={()=>{reset();reload(v=>v+1);}}><RefreshCw size={16}/></button>
+          <button aria-label="关闭管理器" disabled={busy} onClick={()=>open(false)}><X size={18}/></button>
+        </header>
+        <div className="book-columns">
+          <aside>
+            {groups.folders.map(g=><div key={g.id} className="book-folder" data-current={current.id===g.id}>
+              <button disabled={busy} onClick={()=>{review(false);filterBy(g.id);expand(60);edit(undefined);}}><span>{g.name}</span><small>{g.items.length}</small></button>
+              {permitted && g.id && g.id!==everything && <>
+                <button aria-label={'重命名 '+g.name} disabled={busy} onClick={()=>edit({id:g.id,name:g.name})}><Pencil size={14}/></button>
+                <button aria-label={'删除 '+g.name} disabled={busy} onClick={async()=>{
+                  if(await ask({title:'删除分组',description:'删除「'+g.name+'」及其名单关联，保留全部联系人和标签。',action:'确认删除',destructive:true}))
+                    await save({action:'delete',id:g.id},'已删除分组');
+                }}><Trash2 size={14}/></button>
+              </>}
+            </div>)}
+            {permitted && <Button variant="outline" disabled={!book||busy} onClick={()=>edit({name:''})}><Plus/>添加分组</Button>}
+          </aside>
+          <section>
+            {draft && <form onSubmit={e=>{
+              e.preventDefault();
+              const old = book?.lists.find(g=>g.id===draft.id);
+              void save({action:'save',type:'group',name:draft.name.trim(),id:draft.id,members:old?.members || []},'分组已保存');
+            }}>
+              <input autoFocus maxLength={48} aria-label="分组名称" placeholder="分组名称" value={draft.name} disabled={busy} onInput={e=>edit({...draft,name:e.currentTarget.value})}/>
+              <Button type="submit" disabled={busy||!draft.name.trim()||[all,'未分组'].includes(draft.name.trim())}>保存分组</Button>
+              <Button type="button" variant="ghost" disabled={busy} onClick={()=>edit(undefined)}>取消</Button>
+            </form>}
+            {status}
+            <div className="book-line">
+              <input type="search" disabled={reviewingSelection} aria-label="搜索管理器名单" placeholder="搜索名称、备注或 ID" value={query} onInput={e=>{search(e.currentTarget.value);expand(60);}}/>
+              <small>匹配 {results.length} 项</small>
+            </div>
+            {permitted && <div className="book-line">
+              {!reviewingSelection && <label><input type="checkbox" checked={allChecked} disabled={busy || !results.length} onChange={()=>check(allChecked ? checked.filter(id=>!matched.has(id)) : [...new Set([...checked,...results.map(x=>x.id)])])}/> 全选搜索结果</label>}
+              {checked.length > 0 && <>
+                <span role="status">已选 {checked.length} 个，列表外 {outside} 个</span>
+                <Button variant="outline" disabled={busy} onClick={()=>{review(!reviewingSelection);expand(60);}}>
+                  {reviewingSelection ? '返回筛选结果' : '核对已选'}
+                </Button>
+              </>}
+              <button disabled={busy || !checked.length} onClick={()=>{check([]);review(false);}}>清空选择</button>
+              <select aria-label="目标分组" disabled={busy} value={destination} onChange={e=>target(e.currentTarget.value)}>
+                {folders.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}
+              </select>
+              <Button disabled={!book||busy||!checked.length} onClick={()=>move(checked,destination)}>批量移动</Button>
+            </div>}
+            <div className="book-rows">
+              <div className="book-record"><b>昵称</b><b>备注</b><b>分组</b></div>
+              {results.slice(0,limit).map(row=>{
+                const names=groups.index.get(row.id) || [];
+                return <div key={row.id} className="book-record">
+                  <label>{permitted && <input type="checkbox" aria-label={'选择对象 '+row.id} disabled={busy} checked={selection.has(row.id)}
+                    onChange={()=>{if(checked.length===1 && selection.has(row.id)) review(false);check(selection.has(row.id)?checked.filter(id=>id!==row.id):[...checked,row.id]);}}/>}
+                    <Face row={row} scope={scope}/><span>{row.name || row.id}<small>{row.id}</small></span></label>
+                  <span>{row.note || '—'}</span>
+                  {assignment(row.id,names)}
+                </div>;
+              })}
+              {!results.length && <p>暂无匹配记录</p>}
+              {limit < results.length && <Button variant="ghost" onClick={()=>expand(n=>n+60)}>加载更多</Button>}
+            </div>
+          </section>
+        </div>
+      </DialogSurface>}
+    </aside>
+  );
+}

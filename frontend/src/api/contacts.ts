@@ -1,5 +1,7 @@
 export type Bot = { requiresMemberRole?: boolean; routingBlocked?: boolean; Platform: string; BotId: string; key: string; features: string[]; state: string };
+export type Preview = { key: string; at: number; mine: boolean; text: string };
 export type Row = {
+  preview?: Preview;
   reach?: import('alemonjs').SocialContactReach & { qqGroup?: import('../../../src/features/contacts/qq-groups').QQGroup };
   server?: boolean;
   manual?: boolean;
@@ -11,7 +13,7 @@ export type Row = {
   lastSeen?: number;
   count?: number;
 };
-export type Snapshot = { stats?:Record<"total"|"active"|"removed"|"yes"|"no"|"unknown",number>; updatedAt: number; partial?: boolean; items: Row[]; total: number; recentEnabled: boolean };
+export type Snapshot = { previews?: Row[];  stats?:Record<"total"|"active"|"removed"|"yes"|"no"|"unknown",number>; updatedAt: number; partial?: boolean; items: Row[]; total: number; recentEnabled: boolean };
 export async function contacts<T>(
   sessionId: string,
   kind: string,
@@ -20,12 +22,14 @@ export async function contacts<T>(
   search = '',
   page = 0,
   groupId = '',
-  all = false
+  all = false,
+  previews = false
 ): Promise<T> {
   const query = new URLSearchParams({
     kind: kind === 'requestAccounts' ? 'accounts' : kind,
     ...(kind === 'requestAccounts' ? { requests: 'true' } : {}),
     groupId,
+    ...(previews ? { previews: '1' } : {}),
     all: all ? '1' : '0',
     delivery: all && (kind === 'friends' || kind === 'groups') ? '1' : '0',
     platform: bot?.Platform ?? '',

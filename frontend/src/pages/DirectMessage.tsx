@@ -17,13 +17,14 @@ type Props = {
   members?: import('./Markdown').MemberSource;
   busy: boolean;
   message: string;
+  denied?: boolean;
   close: () => void;
   direct?: boolean;
   audience?: { adjust: () => void; scopeLabel: string; label: string; partial: boolean; updatedAt: number };
   batch?: { id: string; name: string }[];
   send: (blocks: ReplyBlock[], route?: Record<string, unknown>) => Promise<void>;
 };
-export default function DirectMessage({ audience, batch, direct, bot, target, privateChat, members, busy, message, close, send }: Props) {
+export default function DirectMessage({ audience, batch, direct, bot, target, privateChat, members, busy, message, denied, close, send }: Props) {
   const context = useConsole();
   const [recipientQuery, setRecipientQuery] = useState('');
   const term = recipientQuery.trim().toLowerCase();
@@ -105,6 +106,8 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
     };
   }, [context.sessionId, bot.Platform, bot.BotId, scope, attempt]);
   const title = privateChat ? '发送私信' : '发送群消息';
+  const destinationType = scope === 'direct' ? '频道私信' : scope === 'channel' ? '文字频道'
+    : privateChat ? '用户私信' : stream ? '订阅流' : '群聊';
   const locked = busy || context.busy;
   const [when, setWhen] = useState(''),
     [retries, setRetries] = useState(0);
@@ -241,10 +244,16 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
             </p>
           )}
           <div className='row footer saveBar'>
-            <small>{when ? '计划于 ' + new Date(scheduleAt).toLocaleString() : '确认后立即发送'}</small>
+            <small className='min-w-0 break-all'>
+              {destinationType} · {batch ? batch.length + ' 个目标' : route?.group || target.id}
+              {route?.guildId && ' · 所属服务器 ' + route.guildId}
+              {route?.topic && ' · 话题 ' + route.topic}
+              <br />
+              {when ? '计划于 ' + new Date(scheduleAt).toLocaleString() : '确认后立即发送'}</small>
             <Button
               variant='default'
               disabled={
+                denied ||
                 !formats ||
                 locked ||
                 invalidTime ||

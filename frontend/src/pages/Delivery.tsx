@@ -1,7 +1,7 @@
 import { useState, useLayoutEffect } from 'preact/hooks';
-import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
-import { admin } from '@/api/console';
+import { admin, AdminError } from '@/api/console';
 import { type Row, type Bot, type Snapshot } from '@/api/contacts';
 import { useConsole } from './shared';
 import { useConfirm } from '@/components/ui/alert-dialog';
@@ -57,6 +57,7 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
 
   const { sessionId, can } = useConsole();
   const [target, edit] = useState<Row>();
+  const [denied, deny] = useState('');
   const [manual, typeId] = useState('');
   const [selected, choose] = useState<Row[]>([]),
     [batch, setBatch] = useState<Row[]>();
@@ -68,6 +69,7 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
   useLayoutEffect(() => {
     choose([]);
     typeId('');
+    deny('');
     edit(undefined);
     setBatch(undefined);
     setAudience(undefined);
@@ -158,8 +160,11 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
     <>
       {canSend && (
         <div className='row toolbar mt-4'>
-          <Input
-            placeholder={hint + '，多个用逗号分隔'}
+          <Textarea
+            rows={2}
+            className='min-w-0 flex-auto basis-56'
+            spellcheck={false}
+            placeholder={hint + '，每行一个或用逗号分隔'}
             aria-label={hint}
             disabled={busy}
             value={manual}
@@ -235,13 +240,15 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
   const checkbox = (row: Row) => (
     <>
       {selectRows && !blocked(row) && !row.server && (
-        <input
-          type='checkbox'
-          aria-label={'选择 ' + row.name}
-          checked={selectedIds.has(row.id)}
-          disabled={busy || (selected.length >= 100 && !selectedIds.has(row.id))}
-          onChange={e => choose(e.currentTarget.checked ? [...selected, row] : selected.filter(x => x.id !== row.id))}
-        />
+        <label className='inline-flex size-9 shrink-0 cursor-pointer items-center justify-center'>
+          <input
+            type='checkbox'
+            aria-label={'选择 ' + row.name}
+            checked={selectedIds.has(row.id)}
+            disabled={busy || (selected.length >= 100 && !selectedIds.has(row.id))}
+            onChange={e => choose(e.currentTarget.checked ? [...selected, row] : selected.filter(x => x.id !== row.id))}
+          />
+        </label>
       )}
     </>
   );
@@ -258,14 +265,17 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
           direct={direct}
           privateChat={privateChat}
           busy={busy}
-          message={message}
+          message={denied || message}
+          denied={!!denied}
           close={() => {
             if (!busy) {
+              deny('');
               edit(undefined);
               notify('');
             }
           }}
           send={async (blocks, route) => {
+            if (denied || busy) return;
             wait(true);
             notify('');
             try {
@@ -337,6 +347,15 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
               notify(pushNotice(r) + ' · ' + (batch ? batch.length + ' 个目标' : target.name));
             } catch (e) {
               const reason = e instanceof Error ? e.message : String(e);
+              if (e instanceof AdminError && (e.status === 401 || e.status === 403)) {
+                const help = e.status === 401 ? '登录已过期，请重新登录' : '当前账号无权提交，请联系管理员核对推送权限';
+                deny(help + '。已保留草稿，可先复制消息。若之前提交过，请核对推送记录。');
+                return;
+              }
+              if (audience && e instanceof AdminError && e.status === 409 && reason.includes('名单已变化')) {
+                notify('名单已变化，本次未提交。已保留草稿，请点击「调整范围与排除」重新核对名单。');
+                return;
+              }
               notify('提交结果待核实，已保留草稿。请先查看推送记录，避免重复发送。' + reason);
             } finally {
               wait(false);

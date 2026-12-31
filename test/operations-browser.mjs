@@ -1,3 +1,4 @@
+import { auditDialog } from './dialog-audit.mjs';
 import { instance } from './instance.mjs';
 import { writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -16,7 +17,7 @@ const run = async (...args) => {
 try {
   await run('open', app.url, '--browser=chrome');
   const file = join(app.dir, 'operations.js');
-  writeFileSync(file, 'async page=>(' + verify.toString() + ')(page,' + JSON.stringify(app.password) + ',' + JSON.stringify(app.url) + ')', {mode: 0o600});
+  writeFileSync(file, 'async page=>{const auditDialog='+auditDialog.toString()+';return (' + verify.toString() + ')(page,' + JSON.stringify(app.password) + ',' + JSON.stringify(app.url) + ')}', {mode: 0o600});
   const output = await run('run-code', '--filename=' + file);
   assert.match(output, /^### Result\n"passed/);
   console.log(output.split('\n')[1]);
@@ -33,7 +34,18 @@ async function verify(page, secret, entryUrl) {
     if (!ok) throw Error(label);
   };
   const text = (name, root = page) => root.getByText(name, { exact: true });
-  const navigate = async name => text(name, page.locator('nav .links')).click();
+  const navigate = async name => {
+    const directory = {好友管理:'好友',群聊管理:'群聊',申请管理:'新朋友与新群聊'}[name];
+    if (!directory) return text(name, page.locator('nav .links')).click();
+    await text('联系人',page.locator('nav .links')).click();
+    await page.getByRole('button',{name:directory,exact:true}).click();
+    if(name!=='申请管理'){
+      await page.locator('.contact-book').waitFor();
+      const tools = page.locator('.contact-layout:not(.with-tools) .contact-finder button[aria-pressed]');
+      if(await tools.count()) await tools.first().click();
+      await page.locator('.contact-layout.with-tools').waitFor();
+    }
+  };
   const alert = page.getByRole('alertdialog');
   const answer = async name => {
     await text(name, alert).click();
@@ -230,9 +242,33 @@ async function verify(page, secret, entryUrl) {
   await taskSearch.fill('Webhook');
   await text('匹配 1 个任务').waitFor();
   check(!(await guard()), 'task filter changed draft');
+  await page.route('**/api/flow-history',route => route.fulfill({status:503,json:{message:'模拟归档不可用'}}),{times:1});
   await text('全部归档').click();
+  await page.getByRole('alert').filter({hasText:'模拟归档不可用'}).waitFor();
+  check(await title.inputValue() === '保留我的草稿', 'archive error lost task');
+  await text('重新读取记录').click();
   await text('全部工作流（含已删除任务）').waitFor();
+  check(await page.getByText(/模拟归档不可用/).count() === 0,'archive stale error');
   const pathHistory = '**/api/flow-history';
+  const archiveCalls = [];
+  const inspectArchive = async route => {
+    const input = route.request().postDataJSON();
+    archiveCalls.push(input);
+    if (archiveCalls.length === 2) return route.fulfill({status:503,json:{message:'归档翻页失败'}});
+    await route.fulfill({json:{data:{active:true,page:input.page,records:[],more:input.page===1}}});
+  };
+  await page.route(pathHistory,inspectArchive);
+  const archiveFilter = page.getByLabel('归档状态');
+  await archiveFilter.selectOption('failed');
+  await page.waitForFunction(() => document.querySelector('[aria-label="归档状态"]').value === 'failed' &&
+    !document.querySelector('[aria-label="归档状态"]').disabled);
+  await text('下一页',page.locator('aside')).click();
+  await text('归档翻页失败').waitFor();
+  await text('第 1 页').waitFor();
+  await text('重新读取记录').click();
+  await text('第 2 页').waitFor();
+  check(archiveCalls.length === 3 && archiveCalls.slice(1).every(x=>x.all && x.page===2 && x.status==='failed' && !x.flowId),'archive retry changed scope');
+  await page.unroute(pathHistory,inspectArchive);
   const enteredHistory = Promise.withResolvers();
   const allowHistory = Promise.withResolvers();
   const delayHistory = async route => {
@@ -255,6 +291,26 @@ async function verify(page, secret, entryUrl) {
     allowHistory.resolve();
     await page.unroute(pathHistory,delayHistory);
   }
+  const samples = [];
+  const previewRoute = async route => {
+    samples.push(route.request().postDataJSON());
+    if (samples.length < 3) return route.fulfill({status:503,json:{message:'模拟服务暂不可用'}});
+    await route.fulfill({json:{data:{status:'ok',steps:[{title:'恢复模拟',status:'ok',ms:1}]}}});
+  };
+  await page.route('**/api/flow-preview',previewRoute);
+  await text('▷ 模拟运行').click();
+  await text('重新模拟').waitFor();
+  const sampleBody = page.getByLabel('模拟 JSON 请求体');
+  const originalSample = await sampleBody.inputValue();
+  await sampleBody.fill('{"source":"draft"}');
+  await text('重新模拟').waitFor({state:'hidden'});
+  await text('▷ 模拟运行').click();
+  await text('重新模拟').click();
+  await page.getByText(/1 · 恢复模拟/).waitFor();
+  check(samples.length===3 && samples[1].sample.body==='{"source":"draft"}' &&
+    JSON.stringify(samples[1])===JSON.stringify(samples[2]),'simulation retry changed input');
+  await sampleBody.fill(originalSample);
+  await page.unroute('**/api/flow-preview',previewRoute);
   await page
     .getByRole('button', { name: /编辑图文/ })
     .first()
@@ -271,7 +327,9 @@ async function verify(page, secret, entryUrl) {
   await text('编辑气泡', flowEditor).click();
   await canvas.getByRole('button', { name: '添加按钮组' }).click();
   await addButton();
+  await auditDialog(canvas,text('应用气泡', canvas));
   await text('应用气泡', canvas).click();
+  await auditDialog(flowEditor,text('应用图文', flowEditor));
   await text('应用图文', flowEditor).click();
   await page
     .getByText(/按钮组.*帮助/)
@@ -469,7 +527,18 @@ async function verify(page, secret, entryUrl) {
   const items = editor.locator('.bubble-list li');
   await items.last().getByLabel('上移气泡').click();
   check((await items.first().innerText()).includes('下一条消息'), 'bubble move failed');
+  let responseDraft;
+  await page.route('**/api/event-reply',async route => {
+    responseDraft = route.request().postDataJSON();
+    await route.fulfill({status:409,json:{message:'模拟事件保存冲突'}});
+  },{times:1});
+  await text('保存响应',editor).click();
+  await editor.getByRole('alert').filter({hasText:'模拟事件保存冲突'}).waitFor();
+  check(await guard(),'event dirty state lost on conflict');
+  check((await items.first().innerText()).includes('下一条消息'),'conflict changed bubble order');
+  const retryResponse = page.waitForRequest(req=>req.url().endsWith('/api/event-reply'));
   await text('保存响应', editor).click();
+  check(JSON.stringify((await retryResponse).postDataJSON())===JSON.stringify(responseDraft),'retry changed response draft');
   await locked(text('编辑气泡', editor).first());
   await page.keyboard.press('Escape');
   check(await editor.isVisible(), 'closed during save');
@@ -480,7 +549,14 @@ async function verify(page, secret, entryUrl) {
     const [download]=await Promise.all([page.waitForEvent('download'),text('导出所选 · 1',exporting).click()]);
     await text('导入').click();
     const importing=page.getByRole('dialog',{name:'导入事件响应'});
-    await importing.locator('input[type=file]').setInputFiles(await download.path());
+    const responseFile = importing.locator('input[type=file]');
+    const downloadedFile = await download.path();
+    await page.route('**/api/events-preview',route=>route.fulfill({status:503,json:{message:'模拟文件预览暂不可用'}}),{times:1});
+    await responseFile.setInputFiles(downloadedFile);
+    await text('模拟文件预览暂不可用',importing).waitFor();
+    check(await responseFile.inputValue()==='','failed file cannot be reselected');
+    check(await responseFile.evaluate(el=>document.getElementById(el.getAttribute('aria-describedby'))?.textContent.includes('32 MiB')),'missing file description');
+    await responseFile.setInputFiles(downloadedFile);
     await text('2 个气泡 · 阻止传递',importing).waitFor();
     check(await text('确认导入 · 0',importing).isDisabled(),'默认不应覆盖事件');
     await importing.getByLabel('覆盖同名事件响应').check();
@@ -523,7 +599,7 @@ async function verify(page, secret, entryUrl) {
   await navigate('运营概览');
   await navigate('群聊管理');
   const search = page.getByPlaceholder('搜索名称或 ID');
-  await text('测试群').waitFor();
+  await page.locator('main').getByText('测试群',{exact:true}).last().waitFor();
   await search.fill('找不到的群');
   await text('没有匹配记录，请调整搜索条件').waitFor();
   await page.getByRole('button', { name: '清空搜索' }).click();
@@ -620,6 +696,7 @@ async function verify(page, secret, entryUrl) {
   await members.getByRole('menuitem', { name: '禁言', exact: true }).click();
   const mute = page.getByRole('dialog', { name: '禁言', exact: true });
   await mute.waitFor();
+  await auditDialog(mute,mute.getByRole('button',{name:'关闭',exact:true}));
   await page.keyboard.press('Escape');
   await mute.waitFor({ state: 'hidden' });
   await members.locator('button[aria-label*="更多操作"]:focus').waitFor();
@@ -629,7 +706,7 @@ async function verify(page, secret, entryUrl) {
   for (const name of ['群聊管理', '好友管理', '申请管理']) {
     if (name !== '群聊管理') await navigate(name);
     await search.fill('对象12');
-    await text('对象12').waitFor();
+    await text('对象12').last().waitFor();
     const response = page.waitForResponse(r => name === '申请管理' ? r.url().endsWith('/api/social') : r.url().includes('/api/contacts?') && r.request().method() === 'POST');
     await text('刷新列表').click();
     await response;
@@ -639,25 +716,42 @@ async function verify(page, secret, entryUrl) {
   await page.getByRole('button', { name: /同意 · 对象12/ }).click();
   await page.getByRole('dialog', { name: '同意 · 对象12' }).waitFor();
   await page.keyboard.press('Escape');
+  let submittedDecisions = 0;
+  const mockDecision = async route => {
+    const body = route.request().postDataJSON();
+    check(body.op==='decide' && body.id==='112' && body.value===false,'wrong request decision');
+    submittedDecisions++;
+    await route.fulfill({status:503,json:{message:'模拟审批超时'}});
+  };
+  await page.route('**/api/social', mockDecision);
+  await page.getByRole('button',{name:/拒绝 · 对象12/}).click();
+  await text('确认拒绝',page.getByRole('dialog')).click();
+  const ambiguous = page.getByRole('status').filter({hasText:/对象12.*拒绝结果未确认/});
+  await ambiguous.waitFor();
+  await page.waitForFunction(()=>document.activeElement?.textContent.includes('拒绝结果未确认') && document.activeElement.getAttribute('role')==='status');
+  check(submittedDecisions===1 && !(await page.getByRole('button',{name:/同意 · 对象12|拒绝 · 对象12/}).count()),'ambiguous decision still actionable');
+  await page.unroute('**/api/social',mockDecision);
   await page.getByLabel('显示已处理申请').check();
   await text('已处理示例').waitFor();
   check(await page.getByRole('button',{name:/同意 · 已处理示例|拒绝 · 已处理示例/}).count()===0,'已处理的申请不能重审');
   await navigate('好友管理');
-  await text('对象12').waitFor();
+  await text('对象12').last().waitFor();
   check((await search.inputValue()) === '对象12', 'lost query after navigation');
   await sendDemo('发送私信', 'sendUser');
   await search.fill(' 对象12 ');
-  await text('对象12').waitFor();
+  await text('对象12').last().waitFor();
   await search.fill('');
   await text('下一页').click();
   await navigate('群聊管理');
-  await text('对象12').waitFor();
+  await text('对象12').last().waitFor();
   await navigate('好友管理');
-  await text('2 / 2').waitFor();
+  await page.getByRole('navigation',{name:'分页'}).getByRole('status').filter({hasText:/第.*2.*共.*2/}).waitFor();
+  let galleryState;
   await page.route('**/api/state', async route => {
     const response = await route.fetch();
     const json = await response.json();
     json.data.commands = Array.from({ length: 17 }, (_, i) => ({ id: 'test-' + i, app: 'demo', trigger: '/demo' + i, kind: '精确' }));
+    galleryState = json;
     json.data.assets = ['a', 'b'].map(x => x.repeat(64) + '.png');
     await route.fulfill({ response, json });
   });
@@ -676,6 +770,7 @@ async function verify(page, secret, entryUrl) {
   await page.route(assetPath, r =>
     r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>' })
   );
+  await auditDialog(picture,text('重试加载', picture));
   await text('重试加载', picture).click();
   await picture.getByRole('img').waitFor();
   await picture.locator('img').evaluate(img => img.decode());
@@ -686,12 +781,68 @@ async function verify(page, secret, entryUrl) {
   await text('1 / 2', picture).waitFor();
   await page.keyboard.press('Escape');
   check(!(await text('指令中心').count()) && !(await text('帮助菜单').count()), 'stale navigation');
+  const assetSearch = page.getByPlaceholder('搜索文件名或引用名称');
+  await assetSearch.fill('没有这个文件');
+  await text('暂无匹配的素材').waitFor();
+  const uploadId = 'c'.repeat(64) + '.png';
+  const fileUpload = page.locator('main input[type=file]').first();
+  await fileUpload.focus();
+  check(await fileUpload.evaluate(el => el===document.activeElement && el.closest('label').matches(':focus-within')), 'upload focus missing');
+  for (const [fileType,reason] of [['image/png','文件为空，请重新选择图片。'],['text/plain','请选择 PNG、JPEG、WebP 或 GIF 图片。']]) {
+    await fileUpload.evaluate((input,type)=>{
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(type==='image/png'?[]:['demo'],'bad.txt',{type}));
+      input.files=transfer.files;
+      input.dispatchEvent(new Event('change',{bubbles:true}));
+    },fileType);
+    await text(reason).waitFor();
+    await text('知道了',page.getByRole('alertdialog')).click();
+    check(await fileUpload.inputValue()==='','invalid upload remains selected');
+  }
+  const uploadFixture = () => fileUpload.evaluate(input => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['fixture'],'test.png',{type:'image/png'}));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('change',{bubbles:true}));
+  });
+  await page.route('**/api/upload', async route => {
+    await route.fulfill({status:503,json:{message:'模拟图片上传失败'}});
+  }, {times:1});
+  await uploadFixture();
+  await page.getByText(/模拟图片上传失败/).first().waitFor();
+  check(await assetSearch.inputValue() === '没有这个文件','素材筛选状态错误');
+  await page.route('**/api/upload', async route => {
+    const json = structuredClone(galleryState);
+    json.data.assets = ['a','b','c'].map(x=>x.repeat(64)+'.png');
+    json.data.uploaded = uploadId;
+    await route.fulfill({json});
+  },{times:1});
+  await uploadFixture();
+  await page.getByText('图片已入库',{exact:true}).first().waitFor();
+  check(await assetSearch.inputValue() === uploadId,'素材筛选状态错误');
+  check(await page.getByRole('button',{name:/查看素材/}).count() === 1);
+  await text('重置筛选').click();
+  check(await page.getByRole('button',{name:/查看素材/}).count() === 3);
   await navigate('应用指令');
   check(!(await text('＋ 新增指令').count()), 'custom controls in application commands');
   await text('下一页').click();
   await text('/demo16').waitFor();
   check(await text('应用指令 · 17').evaluate(el => el === document.activeElement), 'command page focus lost');
-  await page.getByPlaceholder('搜索指令、描述或应用').fill('/demo0');
+  await navigate('素材库');
+  await navigate('应用指令');
+  await text('/demo16').waitFor();
+  const commandSearch = page.getByPlaceholder('搜索指令、描述或应用');
+  await commandSearch.fill('DEMO   /demo0');
+  await text('匹配 1 条应用指令').waitFor();
+  await navigate('素材库');
+  await navigate('应用指令');
+  check(await commandSearch.inputValue() === 'DEMO   /demo0','command query lost');
+  await commandSearch.fill('missing-application');
+  await text('没有匹配的应用指令').waitFor();
+  await commandSearch.press('Escape');
+  await text('应用指令 · 17').waitFor();
+  check(await commandSearch.evaluate(el=>document.activeElement===el),'search reset focus lost');
+  await commandSearch.fill('/demo0');
   await text('/demo0').waitFor();
   await navigate('自定义指令');
   check(!(await text('/demo0').count()), 'application commands in custom commands');
@@ -855,6 +1006,21 @@ async function verify(page, secret, entryUrl) {
   await canvas.getByRole('button', { name: '添加指令目录', exact: true }).click();
   check((await canvas.getByLabel('回复文字').inputValue()) === '{{help.commands}}', 'catalog block missing');
   await text('应用气泡', canvas).click();
+  const commandWrites = [];
+  await page.route('**/api/rules',async route => {
+    commandWrites.push(route.request().postDataJSON());
+    await route.fulfill({status:409,json:{message:'模拟指令版本冲突，请重新加载'}});
+  },{times:1});
+  await text('保存指令', newCommand).click();
+  const conflict = newCommand.getByRole('alert').filter({hasText:'模拟指令版本冲突'});
+  await conflict.waitFor();
+  check(await conflict.evaluate(el => {
+    const r=el.getBoundingClientRect();
+    return r.top>=0 && r.bottom<=innerHeight && r.left>=0 && r.right<=innerWidth;
+  }),'command conflict outside viewport');
+  check(await newCommand.getByRole('textbox',{name:'触发词',exact:true}).inputValue()==='/帮助','command conflict lost trigger');
+  check(await guard(),'conflicted command lost draft guard');
+  check(commandWrites.length === 1,'command retried without confirmation');
   await text('保存指令', newCommand).click();
   await newCommand.waitFor({ state: 'hidden' });
   await page.getByPlaceholder('搜索触发词、别名或回复内容').fill('/帮助');
@@ -1022,6 +1188,7 @@ async function verify(page, secret, entryUrl) {
     check(await text('确认导入 · 0', importer).isDisabled(), 'should not overwrite by default');
     await importer.getByLabel('覆盖同名指令').check();
     check(await importer.evaluate(el => el.scrollWidth <= el.clientWidth), 'mobile import overflow');
+    await auditDialog(importer,text('确认导入 · 1',importer));
     await text('确认导入 · 1', importer).click();
     await answer('取消');
     await text('取消', importer).click();
@@ -1030,6 +1197,7 @@ async function verify(page, secret, entryUrl) {
     await answer('删除');
     await text('/帮助').waitFor({ state: 'hidden' });
     await selectFile();
+    await auditDialog(importer,text('确认导入 · 1',importer));
     await text('确认导入 · 1', importer).click();
     await importer.waitFor({ state: 'hidden' });
     await page.getByPlaceholder('搜索触发词、别名或回复内容').fill('/帮助');
@@ -1042,15 +1210,18 @@ async function verify(page, secret, entryUrl) {
     await page.keyboard.press('Escape');
     await savedCommand.waitFor({ state: 'hidden' });
   }
+  const menuCount = await page.locator('nav .links button').count();
+  check(menuCount>0,'missing navigation');
   let count = 0;
   for (const width of [1366, 961, 960, 768, 375, 320]) {
     await page.setViewportSize({ width, height: 812 });
     if (width === 375) await page.locator('main .theme').click();
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < menuCount; i++) {
+      await page.locator('nav .menu:visible, nav .links:visible').first().waitFor();
       const mobile = await page.locator('nav .menu').isVisible();
       if (mobile) await page.locator('nav .menu').click();
       const link = page.locator((mobile ? 'dialog' : 'nav') + ' .links button').nth(i);
-      const name = await link.innerText();
+      const name = await link.getAttribute('aria-label') || await link.innerText();
       await link.click();
       await page.locator('main h1').filter({ hasText: name }).waitFor();
       await text('正在加载页面…').waitFor({ state: 'hidden' });

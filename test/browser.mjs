@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 const app = await instance(true);
 
 try {
-  app.fixture.bots[0].features.push('members');
+  app.fixture.bots[0].features.push('members','mute','kick','rename','leave');
   for (const [Platform, features] of [
     ['discord', ['groups', 'sendGroup', 'channels']],
     ['telegram', ['sendUser', 'sendGroup']],
@@ -120,7 +120,18 @@ async function verify(page, password, screenshot, entryUrl) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const text = (name, root = page) => root.getByText(name, { exact: true });
-  const nav = (name) => text(name, page.locator('nav .links')).click();
+  const nav = async name => {
+    const tab = { '群聊管理': '群聊', '好友管理': '好友' }[name];
+    const links = page.locator('nav .links');
+    if (tab) {
+      await text('联系人',links).click();
+      await page.locator('main').getByRole('button',{name:tab,exact:true}).click();
+      const tools = page.getByRole('button',{name:'名单工具',exact:true});
+      await page.locator('.contact-book').waitFor();
+      if (await tools.count()) await tools.click();
+      await page.locator('.contact-layout.with-tools').waitFor();
+    } else await text(name, links).click();
+  };
   await page.setViewportSize({ width: 1366, height: 840 });
   const login = await page.request.post(new URL('/api/console/auth-login', page.url()).href, {
     data: { method: 'password', value: password }
@@ -379,9 +390,25 @@ async function verify(page, password, screenshot, entryUrl) {
   await page.setViewportSize({width:1366,height:840})
   await policyDialog.getByLabel('统计周期').selectOption('month')
   await text('发送趋势 · 按月',policyDialog).waitFor()
-  for(const [label,ext] of [['导出 Excel 报表','xlsx'],['导出 CSV 报表','csv']]){
-    const [file]=await Promise.all([page.waitForEvent('download'),text(label,policyDialog).click()])
-    if(!file.suggestedFilename().endsWith('.'+ext))throw Error('统计报表文件格式不正确')
+  for (const [label, ext] of [['导出 Excel 报表','xlsx'],['导出 CSV 报表','csv']]) {
+    const button = text(label, policyDialog);
+    // The first Excel export also loads the spreadsheet module. Track the
+    // request separately so a missing click cannot look like a slow download.
+    const isReport = req => req.url().endsWith('/api/push') &&
+      req.postDataJSON()?.method === 'exportContactSyncNotificationReport';
+    const [file, , report] = await Promise.all([
+      page.waitForEvent('download', { timeout: 15000 }).catch(async error => {
+        const message = await policyDialog.getByRole('alert').allTextContents();
+        throw new Error(label + ' 未收到下载事件 ' + message.join(' '), { cause: error });
+      }),
+      page.waitForRequest(isReport),
+      page.waitForResponse(res => isReport(res.request()), { timeout: 10000 }),
+      button.click()
+    ]);
+    assert.ok(report?.ok(), label + ' 接口失败');
+    assert.ok(file.suggestedFilename().includes('-month-'));
+    assert.ok(file.suggestedFilename().endsWith('.' + ext));
+    assert.equal(await file.failure(), null);
   }
   const [noticeFile]=await Promise.all([page.waitForEvent('download'),text('导出 CSV',policyDialog).click()]);
   if(!noticeFile.suggestedFilename().endsWith('.csv'))throw Error('通知导出文件名无效')
@@ -473,7 +500,7 @@ async function verify(page, password, screenshot, entryUrl) {
     if (i) {
       await nav('群聊管理');
       await text('刷新列表').click();
-      await text('测试群').waitFor();
+      await text('测试群',page.locator('main')).last().waitFor();
     }
     await text(title).first().click();
     const modal = page.getByRole('dialog', { name: title, exact: true });
@@ -521,7 +548,7 @@ async function verify(page, password, screenshot, entryUrl) {
     await page.getByLabel('选择机器人', { exact: true }).selectOption(JSON.stringify([platform, '42']));
     if (platform === 'discord') {
       await text('刷新列表').click();
-      await text('测试群').waitFor();
+      await text('测试群',page.locator('main')).last().waitFor();
       await text('发送群消息').first().click();
       await page.getByLabel('文字频道', { exact: true }).selectOption('501');
     } else {
@@ -575,6 +602,14 @@ async function verify(page, password, screenshot, entryUrl) {
   const mail = page.locator('details').filter({hasText:'定时发送示例'}).first();
   await mail.locator('summary').first().click();
   await text('定时发送示例', mail).first().waitFor();
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {configurable:true,value:undefined}));
+  await text('复制消息',mail).click();
+  const copied = JSON.parse(await mail.getByLabel('消息配置文本').inputValue());
+  assert.deepEqual(Object.keys(copied).sort(),['blocks','type','version']);
+  assert.equal(copied.type,'alemonjs.message');
+  assert.equal(copied.blocks[0].text,'定时发送示例');
+  assert.equal(await mail.getByText('粘贴消息',{exact:true}).count(),0);
+  await text('收起',mail).click();
   await mail.getByLabel('搜索发送对象').fill('-992');
   assert.equal(await mail.getByText(/群聊 · -991/).count(), 0);
   await mail.getByLabel('搜索发送对象').fill('');
@@ -634,7 +669,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await confirmation.getByText(/可取消目标 2 个/).waitFor();
   await text('确认取消', page.getByRole('alertdialog')).click();
   await text('已取消').first().waitFor();
-  await page.getByRole('main').getByText('返回', {exact:true}).click();
+  await page.getByRole('main').getByRole('button',{name:/^返回/}).first().click();
   await nav('好友管理');
   await pickBot.selectOption(JSON.stringify(['telegram','42']));
   await text('批量识别 ID').click();
@@ -748,15 +783,159 @@ async function verify(page, password, screenshot, entryUrl) {
 
   await nav('聊天室');
   await page.waitForURL('**/#/chat');
+  await page.locator('.qq-add, [aria-label="选择机器人"]').first().waitFor();
+  if (await page.locator('.qq-add').count()) {
+    await page.locator('.qq-add').click();
+    await page.getByRole('button',{name:'选择会话',exact:true}).click();
+  }
   await page.getByLabel('选择机器人',{exact:true}).selectOption(JSON.stringify(['onebot','42']));
   await page.getByRole('complementary',{name:'当前页会话'}).getByText('会话群聊',{exact:true}).click();
   await text('网页关闭期间收到的群消息').waitFor();
   assert.equal(await text('网页关闭期间收到的群消息').count(),1);
   assert.equal(await text('私聊隔离测试').count(),0);
-  await page.getByLabel('消息内容',{exact:true}).fill('聊天发送回归');
+  const composer = page.getByLabel('消息内容',{exact:true});
+  const side = page.getByRole('complementary',{name:'当前页会话'});
+  const filterChats = side.getByRole('searchbox');
+  await filterChats.fill('会话群聊');
+  assert.equal(await side.locator('.chat-room').count(),1);
+  await filterChats.fill('');
+  const chatButton = name => page.getByRole('button',{name,exact:true});
+  await chatButton('展开会话分类').click();
+  await chatButton('私聊').click();
+  await side.getByText('会话好友',{exact:true}).waitFor();
+  assert.equal(await side.getByText('会话群聊',{exact:true}).count(),0);
+  await chatButton('全部').click();
+  await chatButton('展开会话分类').click();
+  await page.locator('.chat-title').click();
+  const cardDialog = page.getByRole('dialog', {name:'群名片'});
+  await cardDialog.getByRole('button',{name:'发消息'}).click();
+  await chatButton('会话工具').click();
+  await chatButton('会话文件').click();
+  await page.locator('button[aria-pressed="true"]').getByText('文件',{exact:true}).or(page.getByRole('button',{name:'文件',exact:true,pressed:true})).first().waitFor();
+  await page.keyboard.press('Escape');
+  await chatButton('会话工具').click();
+  await chatButton('会话图片').click();
+  await page.getByRole('dialog',{name:'会话图片'}).getByRole('button',{name:'关闭',exact:true}).click();
+  await chatButton('会话工具').click();
+  await chatButton('群管中心').click();
+  const groupConsole = page.getByRole('dialog',{name:'本群管理'});
+  await groupConsole.getByText('onebot / 42 / 777',{exact:false}).first().waitFor();
+  assert.equal(await groupConsole.getByText('切换群聊',{exact:true}).count(),0);
+  await groupConsole.getByRole('button',{name:'返回聊天'}).click();
+  await groupConsole.waitFor({state:'hidden'});
+  await chatButton('会话资料').click();
+  await page.getByLabel('会话备注',{exact:true}).fill('内部讨论群');
+  await page.locator('.chat-title').getByText('内部讨论群',{exact:false}).waitFor();
+  await page.getByLabel('会话备注',{exact:true}).fill('');
+  await page.getByRole('checkbox',{name:'消息免打扰',exact:true}).check();
+  await side.getByLabel('消息免打扰').waitFor();
+  await page.getByRole('checkbox',{name:'消息免打扰',exact:true}).uncheck();
+  await page.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).click();
+  await chatButton('会话资料').click();
+  await chatButton('群资料设置').click();
+  await page.getByPlaceholder('会话群聊',{exact:true}).fill('模拟群名称');
+  for (const action of ['修改群名','退出群聊']) {
+    await chatButton(action).click();
+    await page.getByRole('alertdialog').getByText(/42.*777/).waitFor();
+    await page.getByRole('alertdialog').getByRole('button',{name:'取消'}).click();
+  }
+  await chatButton('返回群详情').click();
+  await page.getByText('群聊成员',{exact:true}).first().click();
+  await page.getByLabel('搜索群成员',{exact:true}).fill('测试成员');
+  await page.getByRole('dialog').getByRole('button',{name:/测试成员/}).first().click();
+  await page.getByRole('dialog',{name:'成员操作'}).waitFor();
+  await page.getByText('管理成员',{exact:true}).click();
+  await chatButton('禁言').click();
+  const promptMute = page.getByRole('alertdialog');
+  await promptMute.getByText(/777.*333/).waitFor();
+  await promptMute.getByRole('button',{name:'取消'}).click();
+  await page.getByText('管理成员',{exact:true}).click();
+  await page.keyboard.press('Escape');
+  await page.getByLabel('搜索群成员',{exact:true}).fill('');
+  await chatButton('返回群详情').click();
+  await page.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).click();
+  await chatButton('表情').click();
+  await page.getByRole('dialog',{name:'表情面板'}).getByRole('button',{name:'收藏图片'}).click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog',{name:'表情面板'}).waitFor({state:'hidden'});
+  await chatButton('会话资料').click();
+  await chatButton('置顶会话').click();
+  await chatButton('取消置顶').waitFor();
+  await page.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).click();
+  await side.getByLabel('已置顶').waitFor();
+  await chatButton('收藏消息').first().click();
+  await chatButton('会话资料').click();
+  await page.getByRole('button',{name:/本会话收藏 · 1/}).click();
+  await chatButton('取消收藏').first().click();
+  await chatButton('回到最新消息').click();
+  await chatButton('测试成员 的成员操作').first().click();
+  await page.getByRole('dialog').getByRole('button',{name:'提及成员'}).click();
+  await chatButton('取消提及').click();
+  await chatButton('提及成员').click();
+  await page.getByRole('dialog').getByRole('button',{name:/测试成员/}).click();
+  await chatButton('取消提及').click();
+  await page.keyboard.press('Control+f');
+  await page.getByLabel('搜索聊天记录',{exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByLabel('搜索聊天记录',{exact:true}).waitFor({state:'hidden'});
+
+  await page.getByRole('button',{name:'聊天记录', exact:true}).click();
+  const records = page.getByLabel('搜索聊天记录',{exact:true});
+  await records.fill('网页关闭期间');
+  await page.getByRole('dialog').getByText('网页关闭期间收到的群消息',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'定位到原消息',exact:true}).first().click();
+  await page.getByRole('log').locator('article.chat-hit').waitFor();
+  await chatButton('聊天记录').click();
+  await records.fill('私聊隔离测试');
+  await page.getByText('未找到匹配的消息',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'关闭搜索',exact:true}).click();
+  await page.getByRole('button',{name:'引用为文字',exact:true}).first().click();
+  assert.match(await composer.inputValue(),/测试成员/);
+  await side.getByText('会话好友',{exact:true}).click();
+  assert.equal(await composer.inputValue(),'');
+  await side.getByText('会话群聊',{exact:true}).click();
+  assert.match(await composer.inputValue(),/测试成员/);
+  await composer.fill('');
+  await page.getByRole('button',{name:'表情',exact:true}).click();
+  await page.getByRole('button',{name:'😀',exact:true}).click();
+  assert.equal(await composer.inputValue(),'😀');
+  await chatButton('提及成员').click();
+  await page.getByRole('dialog').getByRole('button',{name:/测试成员/}).click();
+  await composer.fill('聊天发送回归');
+  await page.keyboard.press('Shift+Enter');
+  assert.equal(await composer.inputValue(),'聊天发送回归\n');
+  await composer.fill('聊天发送回归');
+  const attempts = [];
+  let releaseChat;
+  const delayed = new Promise(resolve => { releaseChat = resolve; });
+  await page.route('**/api/social',async route => {
+    const body = route.request().postDataJSON();
+    if (body.op !== 'sendGroup') return route.continue();
+    attempts.push(body);
+    await delayed;
+    await route.fulfill({status:503,json:{message:'模拟聊天请求失败'}});
+  });
+  await page.keyboard.down('Enter');
+  try {
+    await page.getByText('发送中…',{exact:true}).waitFor();
+    await page.keyboard.down('Enter');
+    assert.ok(await composer.evaluate(el => el.readOnly && el === document.activeElement));
+  } finally {
+    await page.keyboard.up('Enter');
+    releaseChat();
+  }
+  await page.getByText(/模拟聊天请求失败/).waitFor();
+  assert.equal(attempts.length,1);
+  assert.deepEqual(attempts[0].blocks[0],{type:'mention',userId:'333'});
+  assert.equal(attempts[0].group,'777');
+  assert.equal(await composer.inputValue(),'聊天发送回归');
+  assert.ok(await composer.evaluate(el => !el.readOnly && el === document.activeElement));
+  await chatButton('取消提及').click();
+  await page.unroute('**/api/social');
   await page.getByRole('button',{name:'发送消息',exact:true}).click();
   await text('聊天发送回归').waitFor();
-  await text('返回会话').click();
+  await chatButton('会话快捷操作').click();
+  await chatButton('选择会话').click();
   assert.equal(app.fixture.sends.pop().group, '777');
   for(const [name,title,platform] of [['会话好友','发送私信'],['会话群聊','发送群消息'],['频道会话','发送群消息','discord'],['话题会话','发送群消息','zulip'],['QQ好友会话','发送私信','qq-bot'],['QQ普通群','发送群消息','qq-bot'],['QQ文字频道','发送群消息','qq-bot'],['QQ频道私信','发送私信','qq-bot']]){
     if(platform)await page.getByLabel('选择机器人',{exact:true}).selectOption(JSON.stringify([platform,'42']));
@@ -795,7 +974,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('完成 1').waitFor();
   await text('匹配 22 / 22 项').waitFor();
   await text('下一页', page.getByRole('navigation',{name:'分页'})).click();
-  await page.getByRole('navigation',{name:'分页'}).getByRole('status').filter({hasText:/第 *2 *页，共 *2 *页/}).waitFor();
+  assert.match(await page.getByRole('navigation',{name:'分页'}).getByRole('status').ariaSnapshot(), /第\s*2\s*页，共\s*2\s*页/);
   const searchCommand = page.getByLabel('搜索指令或应用');
   await searchCommand.fill('SAMPLE');
   await text('/sample').waitFor();

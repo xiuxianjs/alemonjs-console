@@ -48,8 +48,9 @@ export default function Statistics() {
     go(0);
     if (!account) return;
     fail('');
-    const until = Date.now() + 1;
-    const from = (Math.floor((until - 1) / day) - period + 1) * day;
+    const now = Date.now();
+    const until = now + 1;
+    const from = (Math.floor(now / day) - period + 1) * day;
     admin<MessageStatistics>(sessionId, 'statistics', '', { ...account, scope: scope || undefined, from, until })
       .then(r => {
         if (live) result(r);
@@ -95,7 +96,7 @@ export default function Statistics() {
                   </option>
                 ))}
               </NativeSelect>
-              <NativeSelect aria-label='统计周期' value={String(period)} onChange={e => setPeriod(+e.currentTarget.value)}>
+              <NativeSelect aria-label='统计周期' aria-describedby='stats-period-note' value={String(period)} onChange={e => setPeriod(+e.currentTarget.value)}>
                 {[1, 7, 30, 90].map(n => (
                   <option value={String(n)}>{n === 1 ? '今天' : '最近 ' + n + ' 天'}</option>
                 ))}
@@ -106,6 +107,7 @@ export default function Statistics() {
                 <option value='private'>私聊</option>
               </NativeSelect>
             </div>
+            <p id='stats-period-note' className='text-sm text-muted-foreground'>按 UTC 零点划分日期，包含今天截至查询时的数据。</p>
             <div className='flex flex-wrap gap-2'>
               {['消息统计', '用户统计', '指令统计'].map((label, i) => (
                 <Button aria-pressed={tab === i} variant={tab === i ? 'default' : 'outline'} onClick={() => choose(i)}>
@@ -186,15 +188,21 @@ export default function Statistics() {
                     ? '按机器人和用户标识去重。跨天、跨会话的同一用户在所选区间只计一次，缺失用户标识的消息不计活跃人数。'
                     : '处理异常 ' + data.errors + ' 条，尝试回复但未成功 ' + data.replyFailed + ' 条。已回复按收到的消息计数。'}
                 </p>
-                <h3>{users ? '每日活跃用户' : '每日消息量'} · UTC</h3>
-                <div className='stack max-h-96 overflow-auto'>
+                <h3 id='stats-trend-title'>{users ? '每日活跃用户' : '每日消息量'} · UTC</h3>
+                <div
+                  key={metric}
+                  role='region'
+                  aria-labelledby='stats-trend-title'
+                  tabIndex={0}
+                  className='stack max-h-96 overflow-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'
+                >
                   {data.trend
                     .slice()
                     .reverse()
                     .map(t => (
                       <div className='flex items-center gap-3 text-sm tabular-nums'>
                         <time>{new Date(t.date).toISOString().slice(0, 10)}</time>
-                        <div className='flex-1 rounded bg-muted'>
+                        <div aria-hidden='true' className='flex-1 rounded bg-muted'>
                           <div className='h-2 rounded bg-primary' style={{ width: (100 * t[metric]) / max + '%' }} />
                         </div>
                         <strong>{t[metric]}</strong>

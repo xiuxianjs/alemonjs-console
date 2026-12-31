@@ -205,3 +205,19 @@ export function draftImport(item: Rule | EventReply, assets: Assets) {
   const data = event ? { kind: 'alemonjs.event-replies', responses: [item] } : { rules: [item] };
   return { bundle: { version: 1, ...data, assets: retained }, replace: event };
 }
+
+export function DraftBackup({ item, assets }: { item: Rule | EventReply; assets: Assets }) {
+  const [expanded, expand] = useState(false);
+  return (
+    <div className='stack min-w-0'>
+      <Button variant='outline' aria-expanded={expanded} onClick={() => expand(!expanded)}>
+        {expanded ? '收起草稿配置' : '备份当前草稿'}
+      </Button>
+      {expanded && <>
+        <small>复制下方内容后，可刷新页面并在新增指令或对应事件中粘贴配置。本地图片需在当前服务中存在。</small>
+        <Textarea aria-label='当前草稿配置' rows={4} readOnly value={JSON.stringify(draftImport(item,assets).bundle,null,2)}
+          onFocus={event => event.currentTarget.select()} />
+      </>}
+    </div>
+  );
+}

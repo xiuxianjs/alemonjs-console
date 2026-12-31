@@ -1,4 +1,4 @@
-import { CopyReply, PasteReply, draftImport } from './SingleReply';
+import { CopyReply, PasteReply, draftImport, DraftBackup } from './SingleReply';
 import { GroupDiagnosis } from './GroupDiagnosis';
 import { ReplyWarnings } from './ReplyWarnings';
 import { ReplyMigration } from './ReplyMigration';
@@ -32,9 +32,11 @@ function Editor({ index, close }: { index: number; close: () => void }) {
   const { state, save, busy } = useConsole();
 
   const [pasting, togglePaste] = useState(false);
+  const [saveFailed, markFailed] = useState(false);
   const [assets, setAssets] = useState<Record<string, string>>({});
   const [generation, reset] = useState(0);
   const current = state.rules[index];
+  const confirmReplace = useConfirm();
   const [rule, set] = useState<Rule>(
     current ?? {
       blocks: [],
@@ -49,22 +51,27 @@ function Editor({ index, close }: { index: number; close: () => void }) {
   );
   const [aliases, setAliases] = useState(rule.aliases.join('，'));
   const patch = (value: Partial<Rule>) => set({ ...rule, ...value });
-  const names = [rule.trigger, ...aliases.split(/[,，\n]/)].map((s) => s.trim()).filter(Boolean);
+  const parsedAliases = aliases.split(/[,，\n]/).map(s => s.trim()).filter(Boolean);
+  const names = [rule.trigger.trim(), ...parsedAliases].filter(Boolean);
   const duplicate = index < 0 && names.find(name => state.rules.some(r => r.trigger === name || r.aliases.includes(name)));
   const conflicts = state.commands.filter((c) => names.includes(c.trigger));
   const submit = async () => {
     const rules = [...state.rules];
     rules[index < 0 ? rules.length : index] = {
       ...rule,
-      aliases: aliases
-        .split(/[,，\n]/)
-        .map((s) => s.trim())
-        .filter(Boolean)
+      aliases: parsedAliases
     };
+    if (generation && current && !(await confirmReplace({
+      title: '替换「' + current.trigger + '」的指令配置？',
+      description: '保存将替换该指令的回复、别名、权限和启用状态。请先核对当前草稿。',
+      action: '确认替换',
+      destructive: true
+    }))) return;
     const saved = generation
-      ? await save('rules-import', draftImport(rules[rules.length - 1], assets))
+      ? await save('rules-import', { ...draftImport(rules[current ? index : rules.length - 1], assets), replace: !!current })
       : await save('rules', rules);
     if (saved) close();
+    else markFailed(true);
   };
 
   const [overrides, sample] = useState<Samples>({});
@@ -109,6 +116,9 @@ function Editor({ index, close }: { index: number; close: () => void }) {
               {(control) => <Input {...control} value={aliases} placeholder='/早上好，/早' onInput={(e) => setAliases(e.currentTarget.value)} />}
             </Field>
           </Collapsible>
+          {generation > 0 && current && rule.trigger.trim() !== current.trigger && (
+            <Alert variant='warning' role='status'>恢复配置时请保留原触发词「{current.trigger}」。如需另存，请在新增指令中粘贴。</Alert>
+          )}
           {duplicate && <Alert variant='warning' role='status'>「{duplicate}」已被使用，请修改触发词或别名。原指令不会被覆盖。</Alert>}
           {conflicts.length > 0 && (
             <Alert variant='warning' role='status'>
@@ -159,13 +169,14 @@ function Editor({ index, close }: { index: number; close: () => void }) {
         </FieldGroup>
       </div>
       <ReplyWarnings state={state} rules={[{...rule, aliases:aliases.split(/[,，\n]/)}]} commandsOnly />
+      {saveFailed && <DraftBackup assets={assets} item={{ ...rule, aliases: parsedAliases }} />}
       <div className='row footer saveBar command-save'>
         <label>
           <Switch checked={rule.enabled} onCheckedChange={(enabled) => patch({ enabled })} /> 启用指令
         </label>
         <Button
           variant='default'
-          disabled={busy || pasting || !!duplicate || !rule.trigger.trim() || !blocks.length || (!!rule.blocks && blocks.some(problem))}
+          disabled={busy || pasting || (!!generation && !!current && rule.trigger.trim() !== current.trigger) || !!duplicate || !rule.trigger.trim() || !blocks.length || (!!rule.blocks && blocks.some(problem))}
           onClick={submit}
         >
           保存指令
@@ -175,8 +186,7 @@ function Editor({ index, close }: { index: number; close: () => void }) {
   );
   return (
     <Dialog title={index < 0 ? '新增指令' : '编辑指令'} close={guard(close)}>
-      {index < 0 && (
-        <Allowed action='rules rules-import'>
+      <Allowed action='rules rules-import'>
           <PasteReply open={pasting} toggle={togglePaste} apply={(item, files) => {
             set({ ...item, trigger: rule.trigger.trim() || item.trigger });
             setAliases(item.aliases.join('，'));
@@ -184,8 +194,7 @@ function Editor({ index, close }: { index: number; close: () => void }) {
             setAssets(files);
             reset(n => n + 1);
           }} />
-        </Allowed>
-      )}
+      </Allowed>
       <fieldset className='saving-fields contents' key={generation} disabled={pasting}>{editor}</fieldset>
     </Dialog>
   );

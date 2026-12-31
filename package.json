@@ -35,6 +35,7 @@
     "test:statistics": "node test/statistics-benchmark.mjs",
     "test:paired": "sh test/paired-core.sh",
     "test:consumer": "sh test/package-consumer.sh",
+    "test:web-ux": "npm run build-fe && node test/web-ux.mjs",
     "test:browser": "node test/browser.mjs && node test/permissions-browser.mjs && node test/delivery-browser.mjs",
     "test:operations": "node test/single-reply-browser.mjs && node test/operations-browser.mjs",
     "test:postgres": "sh test/postgres.sh",

@@ -22,6 +22,7 @@ const { outputFiles } = await build({
     import {SearchInput} from './frontend/src/components/ui/input-group';
     import {Chart} from './frontend/src/components/ui/chart';
     import {DataTable} from './frontend/src/components/ui/data-table';
+    import {Toast} from './frontend/src/components/ui/toast';
     function Example() {
       const [tab, select] = useState(0);
       const [value, choose] = useState(0);
@@ -47,9 +48,23 @@ const { outputFiles } = await build({
         <SearchInput placeholder="搜索群聊" value={query} onValueChange={search}/>
         <Chart label="请求" points={points} cursor={cursor} format={n=>n+'次'} inspect={time=>inspect(time/5000)} />
         <DataTable label="记录" rows={points} columns={[{label:'时间',value:p=>p.time},{label:'次数',value:p=>p.value}]}/>
+        <div id="notifications" style="pointer-events:none"></div>
       </>;
     }
-    render(<Example/>, document.body);
+    import {AlertDialogProvider,useConfirm} from './frontend/src/components/ui/alert-dialog';
+    function Review() {
+      const ask = useConfirm();
+      window.review = async () => {
+        window.controller = new AbortController();
+        return ask({title:'核对目标',description:'测试撤销',action:'确认提交',signal:window.controller.signal});
+      };
+      return null;
+    }
+    render(<AlertDialogProvider><Example/><Review/></AlertDialogProvider>, document.body);
+    window.notifyTest = () => {
+      const root = document.getElementById('notifications');
+      render(<Toast notice={{id:1,message:'已保存'}} dismiss={()=>render(null,root)}/>,root);
+    };
   ` }
 });
 await withChrome(async page => {
@@ -152,6 +167,29 @@ await withChrome(async page => {
   await page.waitForFunction(() => document.querySelector('[aria-label="记录滚动区"]')?.scrollLeft > 0, null, {timeout:2500});
   await page.setViewportSize({width:1366,height:840});
   await scroll.waitFor({state:'detached',timeout:2500});
+  await page.addStyleTag({content:'.pointer-events-auto{pointer-events:auto}'});
+  await page.clock.install();
+  await page.evaluate(() => window.notifyTest());
+  const closeNotice = page.getByRole('button',{name:'关闭通知'});
+  await closeNotice.focus();
+  await closeNotice.hover();
+  await page.mouse.move(1300,760);
+  await page.clock.runFor(4500);
+  await focused(closeNotice);
+  await page.keyboard.press('Shift+Tab');
+  await page.clock.runFor(4500);
+  assert.equal(await closeNotice.count(),0);
+  await page.evaluate(()=>{window.answer=window.review()});
+  const review = page.getByRole('alertdialog',{name:'核对目标'});
+  await review.waitFor();
+  await page.evaluate(()=>window.controller.abort());
+  await review.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>window.answer),false);
+  await page.evaluate(()=>{window.answer=window.review()});
+  await review.getByRole('button',{name:'确认提交'}).click();
+  assert.equal(await page.evaluate(()=>window.answer),true);
+  console.log('PASS invalidated confirmation');
+  console.log('PASS toast pause and dismiss');
   console.log('PASS chart and data table');
   console.log('PASS pagination and search');
   console.log('PASS tooltip, slider');

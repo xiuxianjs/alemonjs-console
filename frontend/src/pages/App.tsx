@@ -88,13 +88,13 @@ const pages = [
   '聊天室',
   '自动化工作流',
   '事件响应',
-  '好友管理',
-  '群聊管理',
-  '申请管理',
+  '联系人',
+  '联系人',
+  '联系人',
   '群管中心',
   '数据分析', '插件配置'
 ];
-const groups = { 工作台: [0], 社交管理: [8, 9, 5, 10, 1], 消息与内容: [2, 7, 4, 3], 自动化: [6], 统计: [12], 系统: [13] };
+const groups = { 工作台: [0], 社交管理: [8, 5, 1], 消息与内容: [2, 7, 4, 3], 自动化: [6], 统计: [12], 系统: [13] };
 const icons = [
   LayoutDashboard,
   Send,
@@ -144,7 +144,8 @@ function PageBoundary({ name, home, children }: { name: string; home: () => void
 function ConsoleApp() {
   const { drafts, allow } = useDraftGuard();
   const [connectionError, setConnectionError] = useState('');
-  const socialViews = useRef(new Map<string, { bot: string; query: string; page: number }>()).current;
+  const commandView = useRef({ query: '', page: 0 });
+  const socialViews = useRef(new Map<string, { bot: string; query: string; page: number; tools?: boolean; focusId?: string }>()).current;
   const [reload, remount] = useState(0);
   const [filter, setFilter] = useState('');
   const [roomKey, resetRoom] = useState(0);
@@ -163,8 +164,21 @@ function ConsoleApp() {
   const lastDirectory = useRef(8);
   if (requested === 8 || requested === 9) lastDirectory.current = requested;
   const page = allowed(requested) ? requested : 0;
-  const availablePages = destinations.filter(item => allowed(item.id) || (item.id === 9 && allowed(11)))
-    .map(item => item.id === 9 && !allowed(9) ? { ...item, id: 11 } : item);
+  const origin = history.state?.pushOrigin;
+  const hasOrigin = Number.isInteger(origin) && origin >= 0 && origin < pages.length && origin !== 1 && allowed(origin);
+  const returnPage = hasOrigin ? origin : allowed(lastDirectory.current) ? lastDirectory.current : allowed(9) ? 9 : 0;
+  const availablePages = destinations.filter(item => allowed(item.id) || (item.id === 8 && (allowed(9) || allowed(10) || allowed(11))))
+    .map(item => item.id === 8 && !allowed(8) ? { ...item, id: allowed(9) ? 9 : allowed(10) ? 10 : 11 } : item);
+  const shortcuts = [1, 8, 9, 10, 5, 7, 12, 2, 6, 4, 3, 13]
+    .filter(id => allowed(id) && (id !== 9 || !allowed(8)) && (id !== 10 || (!allowed(8) && !allowed(9))))
+    .slice(0, 5);
+  const searchPages = availablePages.flatMap(item => {
+    if (![8, 9, 10, 11].includes(item.id)) return [item];
+    const sections = ['好友管理', '群聊管理', '申请管理', '群管中心'];
+    return sections.flatMap((label, index) => allowed(index + 8)
+      ? [{ id: index + 8, group: '联系人', label, icon: <Icon i={index + 8} /> }]
+      : []);
+  });
   useEffect(() => {
     if (session && !allowed(requested)) {
       history.replaceState(null, '', '#/overview');
@@ -176,6 +190,7 @@ function ConsoleApp() {
   function reset() {
     showMenu('');
     active.current = undefined;
+    commandView.current = { query: '', page: 0 };
     socialViews.clear();
     pending(false);
     publish([]);
@@ -261,11 +276,14 @@ function ConsoleApp() {
     if (i !== page || status) setFilter(status);
     if (page === i) window.scrollTo(0, 0);
     const hash = i === 11 ? groupRoute(group) : '#/' + routes[i];
-    if (location.hash !== hash) history.pushState(null, '', hash);
+    if (location.hash !== hash) {
+      const origin = i === 1 && page !== 1 ? { pushOrigin: page } : null;
+      history.pushState(origin, '', hash);
+    }
     setRoom(group);
     go(i);
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     const change = async () => {
       const next = routeIndex();
       const i = allowed(next) ? next : 0;
@@ -337,7 +355,7 @@ function ConsoleApp() {
         <div className='shell'>
           <Sidebar
             items={availablePages}
-            current={page === 11 && allowed(9) ? 9 : page}
+            current={[9,10,11].includes(page) ? (allowed(8) ? 8 : allowed(9) ? 9 : allowed(10) ? 10 : 11) : page}
             select={navigate}
             mobileOpen={menu === '导航'}
             onMobileChange={toggleNavigation}
@@ -387,7 +405,7 @@ function ConsoleApp() {
             <header className='row'>
               <h1>{pages[page]}</h1>
               <div className='actions'>
-                <CommandMenu items={availablePages} select={navigate} />
+                <CommandMenu items={searchPages} select={navigate} />
                 <Theme />
                 {!online && <Badge variant='destructive'>服务离线</Badge>}
                 <Button
@@ -441,11 +459,11 @@ function ConsoleApp() {
                       )
                   )}
                 </div>
-                {[1, 8, 9, 5, 7].some(allowed) && (
+                {shortcuts.length > 0 && (
                   <Card>
                     <h2>快捷操作</h2>
                     <div className='quick-actions footer'>
-                      {[1, 8, 9, 5, 7].filter(allowed).map((i) => (
+                      {shortcuts.map((i) => (
                         <Button key={i} onClick={() => navigate(i)}>
                           <Icon i={i} />
                           {pages[i]}
@@ -474,10 +492,13 @@ function ConsoleApp() {
             <PageBoundary key={page} name={pages[page]} home={() => navigate(0)}>
               <Suspense fallback={<Loading>正在加载页面…</Loading>}>
                 {page === 2 && <Commands initialFilter={filter || 'all'} />}
-                {page === 3 && <AppCommands />}
+                {page === 3 && <AppCommands view={commandView.current} />}
                 {page === 4 && <Assets />}
                 {page === 5 && <Recent allow={allow} />}
-                {page === 1 && <PushHistory back={() => navigate(allowed(lastDirectory.current) ? lastDirectory.current : allowed(9) ? 9 : 0)} />}
+                {page === 1 && <PushHistory
+                  destination={returnPage === 8 ? '好友列表' : returnPage === 9 ? '群聊列表' : pages[returnPage]}
+                  back={() => hasOrigin ? history.back() : navigate(returnPage)}
+                />}
                 {page === 11 && <GroupAdmin key={roomKey} initialGroup={room}
                   back={allowed(9) ? () => navigate(9) : undefined}
                   changeGroup={g => {
@@ -486,7 +507,13 @@ function ConsoleApp() {
                   }} />}
                 {page === 12 && <Statistics />}
                 {page === 13 && <PluginSettings key={sessionId} />}
-                {page >= 8 && page <= 10 && <Social manageGroup={page === 9 && allowed(11) ? g => navigate(11, '', g) : undefined} views={socialViews} key={page} mode={['friends', 'groups', 'requests'][page - 8]} />}
+                {page >= 8 && page <= 10 && <Social
+                  tabs={<div className="contact-tabs" role="group" aria-label="联系人分类">
+                    {allowed(10) && <Button variant="ghost" aria-label="新朋友与新群聊" aria-pressed={page===10} onClick={() => navigate(10)}>新朋友与新群聊</Button>}
+                    <div>{['好友','群聊'].map((label,n) => allowed(n+8) &&
+                      <Button key={label} aria-pressed={page===n+8} variant="ghost" onClick={() => navigate(n+8)}>{label}</Button>)}</div>
+                  </div>}
+                  manageGroup={page === 9 && allowed(11) ? g => navigate(11, '', g) : undefined} views={socialViews} key={page} mode={['friends', 'groups', 'requests'][page - 8]} />}
                 {page === 7 && <EventReplies />}
                 {page === 6 && (
                   <SavingFields>

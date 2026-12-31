@@ -636,7 +636,11 @@ html {
     width: 100%;
   }
 }
+label:has(input[type='checkbox']) {
+  min-height: 24px;
+}
 button[role='switch'] {
+  min-height: 24px;
   padding: 0;
   vertical-align: middle;
 }

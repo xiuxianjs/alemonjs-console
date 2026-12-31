@@ -1,7 +1,7 @@
 import { useConsole } from './shared';
 import { Allowed } from './shared';
 import { Community } from './Community';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState, useRef } from 'preact/hooks';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -13,6 +13,8 @@ type Request = <T>(method: string, input: unknown) => Promise<T>;
 import type { GroupCapabilities as Capabilities } from '../../../src/features/groups/capabilities';
 export type { Capabilities };
 type Props = {
+  compactAdmin?: boolean;
+  initialUser?: string;
   caps: Capabilities;
   group: Group;
   migrate: boolean;
@@ -51,7 +53,7 @@ function Counters({ stats }: { stats: Totals }) {
     </div>
   );
 }
-export function GroupExtras({ caps, group: g, migrate, legacyGroups, request, wait, busy, move, refresh }: Props) {
+export function GroupExtras({ compactAdmin, initialUser, caps, group: g, migrate, legacyGroups, request, wait, busy, move, refresh }: Props) {
   const ask = useConfirm();
   const [status, report] = useState(''),
     [data, show] = useState<Legacy>(),
@@ -61,9 +63,21 @@ export function GroupExtras({ caps, group: g, migrate, legacyGroups, request, wa
   const [meta, describe] = useState<{ name: string; memberCount: number; description: string; ownerId: string }>(),
     [bot, identity] = useState<{ role: string; permissions: string[]; receiveMode: string; proactive: string }>(),
     [member, detail] = useState<{ name: string; role: string; joinedAt: number }>(),
-    [uid, fill] = useState('');
+    [uid, fill] = useState(initialUser || '');
   const [rules, configure] = useState<Rules>();
   const { can: permitted } = useConsole();
+  const memberField = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!initialUser || !compactAdmin) return;
+    const frame = requestAnimationFrame(()=>{
+      const field = memberField.current?.querySelector('input');
+      if (field && field.value===initialUser) {
+        field.scrollIntoView({block:'center'});
+        field.focus({preventScroll:true});
+      }
+    });
+    return ()=>cancelAnimationFrame(frame);
+  },[initialUser,compactAdmin]);
   const title = [g.platform, g.botId, g.groupId].join(' / ');
   useEffect(() => {
     let live = true;
@@ -273,7 +287,8 @@ export function GroupExtras({ caps, group: g, migrate, legacyGroups, request, wa
           </>
         ) : (
           <>
-            <h2>平台能力</h2>
+            <details open={!compactAdmin}>
+              <summary className="cursor-pointer font-semibold">平台能力</summary>
             <div className='grid gap-2 sm:grid-cols-2 lg:grid-cols-3'>
               {caps.items.map((x) => (
                 <div key={x.key} className='rounded-lg bg-muted px-3 py-2 text-sm'>
@@ -284,6 +299,7 @@ export function GroupExtras({ caps, group: g, migrate, legacyGroups, request, wa
                 </div>
               ))}
             </div>
+            </details>
             {!feature('rules') && <p>当前适配器未接入群管事件和处置流程。</p>}
             {feature('rules') && (
               <>
@@ -384,7 +400,7 @@ export function GroupExtras({ caps, group: g, migrate, legacyGroups, request, wa
                     )}
                   </p>
                 )}
-                <div className='grid gap-2 sm:grid-cols-[1fr_auto]'>
+                <div ref={memberField} className='grid gap-2 sm:grid-cols-[1fr_auto]'>
                   <Input
                     aria-label='成员 ID' placeholder='成员 ID'
                     value={uid}

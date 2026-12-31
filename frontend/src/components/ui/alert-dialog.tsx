@@ -4,7 +4,7 @@ import { AlertTriangle, Info } from 'lucide-preact';
 import { Button } from './button';
 import { DialogSurface } from './dialog';
 
-type Options = { title: string; description: string; action?: string; destructive?: boolean };
+type Options = { signal?: AbortSignal; title: string; description: string; action?: string; destructive?: boolean };
 type Ask = (options: Options) => Promise<boolean>;
 const Confirmation = createContext<Ask>(null!);
 export const useConfirm = () => useContext(Confirmation);
@@ -41,11 +41,16 @@ export function AlertDialogProvider({ children }: { children: ComponentChildren 
   const pending = useRef<(accepted: boolean) => void>();
   const ask: Ask = next =>
     new Promise(resolve => {
-      if (pending.current) {
+      if (pending.current || next.signal?.aborted) {
         resolve(false);
         return;
       }
-      pending.current = resolve;
+      const abort = () => finish(false);
+      next.signal?.addEventListener('abort', abort, { once: true });
+      pending.current = accepted => {
+        next.signal?.removeEventListener('abort', abort);
+        resolve(accepted);
+      };
       set(next);
     });
   useEffect(() => () => pending.current?.(false), []);

@@ -8,13 +8,16 @@ import { Card } from '@/components/ui/card';
 import { PermissionButton } from './Permissions';
 import { useConsole } from './shared';
 
-export default function AppCommands() {
+export default function AppCommands({ view }: { view: { query: string; page: number } }) {
   const { state } = useConsole();
-  const [query, search] = useState('');
+  const [query, search] = useState(view.query);
   const applicationHeading = useRef<HTMLHeadingElement>(null);
-  const [page, go] = useState(0);
-  const term = query.trim().toLowerCase();
-  const commands = state.commands.filter((c) => [c.app, c.trigger, c.description].join(' ').toLowerCase().includes(term));
+  const [page, go] = useState(view.page);
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const commands = state.commands.filter(c => {
+    const content = [c.app, c.trigger, c.description].join(' ').toLowerCase();
+    return terms.every(term => content.includes(term));
+  });
   const pages = Math.ceil(commands.length / 15);
   const current = Math.max(0, Math.min(page, pages - 1));
   return (
@@ -24,6 +27,8 @@ export default function AppCommands() {
           placeholder='搜索指令、描述或应用'
           value={query}
           onValueChange={(value) => {
+            view.query = value;
+            view.page = 0;
             search(value);
             go(0);
           }}
@@ -33,6 +38,7 @@ export default function AppCommands() {
         <h2 tabIndex={-1} ref={applicationHeading}>
           应用指令 · {commands.length}
         </h2>
+        <span className='sr-only' role='status'>{terms.length ? '匹配 ' + commands.length + ' 条应用指令' : ''}</span>
         <p>仅展示可枚举路由。插件内部的文本判断无法自动识别。</p>
         {!commands.length && <Empty>{query ? '没有匹配的应用指令' : '暂无可展示的应用指令'}</Empty>}
         {commands.slice(current * 15, current * 15 + 15).map((c) => (
@@ -51,7 +57,7 @@ export default function AppCommands() {
             </ItemActions>
           </Item>
         ))}
-        <Pagination pages={pages} page={current} onChange={go} start={applicationHeading} />
+        <Pagination pages={pages} page={current} onChange={index => { view.page = index; go(index); }} start={applicationHeading} />
       </Card>
     </>
   );
