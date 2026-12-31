@@ -129,3 +129,21 @@ test('失真 ID 不回填，待修正文件保留来源，审计文件禁止导�
     assert.throws(() => mapContactTable(audit, { kind: 'friends' }), /审计/);
   }
 });
+
+for (const [kind, primary, union, time] of [
+  ['friends', 'openid', 'union_openid', 'add_time'],
+  ['groups', 'group_openid', 'union_group_openid', 'join_time']
+]) {
+  test('QQ CSV 自动映射主 ID 并拒绝跨目录导入 ' + kind, async () => {
+    const id = '00112233445566778899AABBCCDDEEFF';
+    const table = await csv(`\uFEFF${primary},${union},${time}\r\n${id},other,1700000000\r\n`);
+    assert.equal(table.mapping.id, 0);
+    assert.deepEqual(mapContactTable(table, { kind, source }).contacts, [{ id, name: id, note: '' }]);
+    assert.throws(() => mapContactTable(table, { kind: kind === 'friends' ? 'groups' : 'friends', skipInvalid: true }), /列表导入/);
+    const reordered = await csv(`id,${time},${union},${primary}\n1,1700000000,other,${id}`);
+    assert.equal(reordered.mapping.id, 3);
+    assert.equal(mapContactTable(reordered, { kind }).contacts[0].id, id);
+    const missing = await csv(`${primary},${union},${time}\n,other,1700000000`);
+    assert.throws(() => mapContactTable(missing, { kind }), /缺少 ID/);
+  });
+}

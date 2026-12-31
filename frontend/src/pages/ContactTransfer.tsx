@@ -2,6 +2,7 @@ import { useState } from 'preact/hooks';
 import { admin } from '@/api/console';
 import {
   columns,
+  qqExportKind,
   readContactTable,
   inspectContactTable,
   createMappingPreset,
@@ -73,6 +74,7 @@ export default function ContactTransfer({ scope, busy, saved }: { scope: ListSco
   const exporting = can('contacts.export'),
     importing = can('contacts.import') && can('push.manageLists');
   if (!can('view.' + scope.kind) || (!exporting && !importing)) return null;
+  const qqKind = table && qqExportKind(table.headers);
   const label = scope.kind === 'friends' ? '好友' : '群聊';
   const call = <T,>(method: string, extra: object = {}) => admin<T>(sessionId, 'push', '', { method, input: { ...scope, ...extra } });
   const close = () => {
@@ -369,6 +371,7 @@ export default function ContactTransfer({ scope, busy, saved }: { scope: ListSco
                   <>
                     <div className='border-t pt-3'>
                       <strong>导入 Excel、CSV 或 JSON 名单</strong>
+                      <p>支持 QQ 导出的好友 CSV（openid）和群 CSV（group_openid）。请选择导出名单的机器人账号。</p>
                       <p>同一 ID 合并，同名分组和标签分别合并成员。不会清空其他记录，也不会发送消息。</p>
                     </div>
                     <label>
@@ -513,6 +516,16 @@ export default function ContactTransfer({ scope, busy, saved }: { scope: ListSco
                         {table && (
                           <>
                             <strong>字段映射 · {table.rows.length} 行</strong>
+                            {qqKind && (
+                              <p role='status'>
+                                已识别 QQ {qqKind === 'friends' ? '好友' : '群'}名单。
+                                {qqKind !== scope.kind
+                                  ? qqKind === 'friends'
+                                    ? '请切换到好友列表导入。'
+                                    : '请切换到群列表导入。'
+                                  : '默认只读取主 ID，未提供名称时用 ID 显示。'}
+                              </p>
+                            )}
                             <small>请选择 ID 列，其他列可忽略。每列仅可映射一次。长 ID 请在源表中存为文本。</small>
                             <div className='grid grid-cols-2 gap-2'>
                               {fields.map((k) => (
@@ -563,7 +576,7 @@ export default function ContactTransfer({ scope, busy, saved }: { scope: ListSco
                               </Button>
                             </div>
                             <Button
-                              disabled={mapping.id == null}
+                              disabled={mapping.id == null || (!!qqKind && qqKind !== scope.kind)}
                               onClick={() =>
                                 run(async () => {
                                   invalidate();

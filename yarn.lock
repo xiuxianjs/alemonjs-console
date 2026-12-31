@@ -1376,6 +1376,34 @@ aggregate-error@^4.0.1:
     clean-stack "^4.0.0"
     indent-string "^5.0.0"
 
+alemonjs@2.2.2:
+  version "2.2.2"
+  resolved "https://registry.npmjs.org/alemonjs/-/alemonjs-2.2.2.tgz#cefd4bc0a1def89d4cbae3eb28a4c6e70021a5f5"
+  integrity sha512-DSMuLIILS0/gz/0AL7iuQkaoqU2PNc0POgZArgtDf17K8nTQTBURO6ODPXrTFjf6HCAPCzKfAc3vP3pTl9M4wQ==
+  dependencies:
+    "@koa/cors" "^5.0.0"
+    "@napi-rs/canvas" "0.1.80"
+    axios "^1.14.0"
+    caller-path "^4.0.0"
+    commander "^13.1.0"
+    cron "^4.4.0"
+    cross-spawn "^7.0.6"
+    file-type "21.0.0"
+    flatted "^3.3.3"
+    https-proxy-agent "^9.0.0"
+    image-size "2.0.4"
+    koa "^3.0.1"
+    koa-router "^14.0.0"
+    lodash-es "^4.18.1"
+    log4js "^6.9.1"
+    mime-types "^3.0.1"
+    public-ip "^7.0.1"
+    qrcode "^1.5.4"
+    s3mini "1.0.3"
+    semver "^7.8.5"
+    ws "^8.18.0"
+    yaml "^2.5.1"
+
 ansi-regex@^5.0.1:
   version "5.0.1"
   resolved "https://registry.npmmirror.com/ansi-regex/-/ansi-regex-5.0.1.tgz#082cb2c89c9fe8659a311a53bd6a4dc5301db304"

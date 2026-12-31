@@ -31,7 +31,7 @@ export type ContactTable = {
   format: TableReadOptions['format'];
 };
 const aliases: Record<Field, string[]> = {
-  id: ['id', '编号', '用户id', '好友id', '群id', '群聊id', '账号', '群号', 'qq', 'qq号', 'openid', 'userid', 'groupid', 'uid', '联系人id'],
+  id: ['id', '编号', '用户id', '好友id', '群id', '群聊id', '账号', '群号', 'qq', 'qq号', 'openid', 'groupopenid', 'userid', 'groupid', 'uid', '联系人id'],
   name: ['名称', '名字', '昵称', '群名', '群名称', '好友名称', '群聊名称', '姓名', 'name', 'nickname', 'username', 'groupname'],
   note: ['备注', '备注名', '说明', 'note', 'notes', 'remark', 'memo', 'comment', 'remarks'],
   groups: ['分组', '所属分组', '组别', '分类', 'groups', 'group', 'category'],
@@ -39,11 +39,24 @@ const aliases: Record<Field, string[]> = {
   target: ['目标类型', 'target', 'targettype']
 };
 const metadata = ['ALemon目录', 'ALemon平台', 'ALemon机器人'];
+export function qqExportKind(headers: string[]): ContactBundle['kind'] | undefined {
+  const names = new Set(headers.map((name) => name.trim().toLowerCase()));
+  const friends = ['openid', 'union_openid', 'add_time'].every((name) => names.has(name));
+  const groups = ['group_openid', 'union_group_openid', 'join_time'].every((name) => names.has(name));
+  if (friends === groups) return undefined;
+  return friends ? 'friends' : 'groups';
+}
+
 function suggest(headers: string[]) {
   const mapping: ContactMapping = {};
   for (const field of fields) {
     const idx = headers.findIndex((h) => aliases[field].includes(h.toLowerCase().replace(/[ _-]/g, '')));
     mapping[field] = idx < 0 ? null : idx;
+  }
+  const kind = qqExportKind(headers);
+  if (kind) {
+    const primary = kind === 'groups' ? 'group_openid' : 'openid';
+    mapping.id = headers.findIndex((name) => name.toLowerCase() === primary);
   }
   return mapping;
 }
@@ -218,6 +231,8 @@ export function inspectContactTable(
 }
 function convert(table: ContactTable, options: TableMapOptions, issues: ContactIssue[], lines: number[]): ContactBundle {
   const { headers, rows, headerRow } = table;
+  const qqKind = qqExportKind(headers);
+  if (qqKind && qqKind !== options.kind) throw Error(qqKind === 'friends' ? '请在好友列表导入这份 QQ 好友名单' : '请在群列表导入这份 QQ 群名单');
   const index = { ...table.mapping, ...options.mapping };
   const assigned = new Set<number>();
   for (const field of fields) {
@@ -262,7 +277,7 @@ function convert(table: ContactTable, options: TableMapOptions, issues: ContactI
     const blocked =
       previous === 'source_mismatch' ||
       (own && (kind !== options.kind || !platform || !botId || (!!source && (source.platform !== platform || source.botId !== botId))));
-    if (!retry && ![...assigned].some((c) => read(c).trim()) && !unsafe) return;
+    if (!retry && !unsafe && !(qqKind ? row.some((cell) => cell.trim()) : [...assigned].some((c) => read(c).trim()))) return;
     try {
       if (previous === 'source_mismatch' || (own && (!platform || !botId))) throw Error('来源不匹配，请从原始名单重新导入');
       if (own) {
