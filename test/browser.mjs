@@ -795,7 +795,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('完成 1').waitFor();
   await text('匹配 22 / 22 项').waitFor();
   await text('下一页', page.getByRole('navigation',{name:'分页'})).click();
-  await text('2 / 2').waitFor();
+  await page.getByRole('navigation',{name:'分页'}).getByRole('status').filter({hasText:/第 *2 *页，共 *2 *页/}).waitFor();
   const searchCommand = page.getByLabel('搜索指令或应用');
   await searchCommand.fill('SAMPLE');
   await text('/sample').waitFor();
