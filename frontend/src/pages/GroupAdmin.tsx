@@ -626,7 +626,7 @@ export default function GroupAdmin() {
               )}
               {toggle('chat', '开启聊天管理指令')}
               <small>
-                群内始终可发送 /管理帮助 查看指令，开启后可使用其他管理指令。
+                群内始终可发送 /柠檬管理帮助 查看指令，开启后可使用其他管理指令。
                 {feature('legacy')
                   ? '群主、机器人主人、平台管理员和下方授权成员可执行管理操作。'
                   : '可核实的群主、机器人主人和本群授权成员可使用管理指令。'}
@@ -677,14 +677,14 @@ export default function GroupAdmin() {
                 {permitted('groups.listGroupChannels') && <DeliveryChannel key={label(target)} group={target} request={request} value={draft.channelId} set={channelId=>set({...draft,channelId})}/>}
               </>}
               <div className='grid gap-3 sm:grid-cols-3'>
-                {toggle('interactionMenu','/群聊互动 · 本群菜单')}
-                {toggle('activityRanking','/群活跃榜 · 持续参与')}
-                {toggle('memberProfile','/我的群名片 · 个人足迹')}
-                {toggle('publicRanking','/发言榜 · 公开排名')}
-                {toggle('personalStats','/我的发言 · 本人查询')}
-                {toggle('annualGroup','/群聊年度报告 · 全群回顾')}
-                {toggle('annualPersonal','/我的年度报告 · 本人回顾')}
-                {toggle('groupOverview','/群概况 · 群聊汇总')}
+                {toggle('interactionMenu','/柠檬互动 · 本群菜单')}
+                {toggle('activityRanking','/柠檬活跃榜 · 持续参与')}
+                {toggle('memberProfile','/柠檬我的群名片 · 个人足迹')}
+                {toggle('publicRanking','/柠檬发言榜 · 公开排名')}
+                {toggle('personalStats','/柠檬我的发言 · 本人查询')}
+                {toggle('annualGroup','/柠檬群年度报告 · 全群回顾')}
+                {toggle('annualPersonal','/柠檬我的年度报告 · 本人回顾')}
+                {toggle('groupOverview','/柠檬群概况 · 群聊汇总')}
               </div>
               {(draft.annualGroup||draft.annualPersonal)&&<small>开启任一年度报告后，按成员保存本年与前两个自然年的发言计数，自动归档仍在库的小时统计。个人报告仅本人可发起，回复群内可见。支持今年、去年、前年或四位年份。</small>}
               {draft.activityRanking&&<small>活跃榜按活跃天数、发言覆盖的小时数、消息量依次排序。活跃榜与群名片默认展示近 7 天。</small>}
@@ -696,7 +696,7 @@ export default function GroupAdmin() {
               </div>
               <GroupReports draft={draft} set={set}/>
               <small>按当地自然日统计，周一为每周起点。消息含指令，排除已识别的机器人。小时明细保留 90 天，不保存聊天正文。</small>
-              <small>回复在群内可见。{(draft.publicRanking||draft.activityRanking)&&<>发送 /{draft.publicRanking?'发言榜':'群活跃榜'} 退出 可同时隐藏两个公开榜的排名，发送 /{draft.publicRanking?'发言榜':'群活跃榜'} 加入 恢复。退出不影响群汇总。</>}</small>
+              <small>回复在群内可见。{(draft.publicRanking||draft.activityRanking)&&<>发送 /柠檬{draft.publicRanking?'发言榜':'活跃榜'} 退出 可同时隐藏两个公开榜的排名，发送 /柠檬{draft.publicRanking?'发言榜':'活跃榜'} 加入 恢复。退出不影响群汇总。</>}</small>
             </>}
             <Allowed action='groups.updateGroupRules'><Button variant='default' disabled={!dirty} onClick={save}>保存分群配置</Button></Allowed>
           </fieldset>

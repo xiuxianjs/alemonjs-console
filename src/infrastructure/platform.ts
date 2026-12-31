@@ -12,6 +12,6 @@ export async function discover() {
 }
 export async function fetchList(a: Account, kind: Directory, groupId = '', check = () => {}, ordinaryGroup = false): Promise<Batch> {
   const api = useSocial(context(a))[0];
-  return kind === 'members' ? api.members(groupId, { ordinaryGroup, check }) : api.directory(kind, check);
+  return kind === 'members' ? api.members(groupId, { ordinaryGroup, check }) : api.fetchDirectory(kind, check);
 }
 export const platform = { discover, fetchList, social };

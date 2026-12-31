@@ -49,7 +49,7 @@
     "@types/node": "^22",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "alemonjs": "2.2.0",
+    "alemonjs": "2.2.2",
     "autoprefixer": "^10.4.19",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
@@ -88,9 +88,6 @@
     "yaml": "2.9.1"
   },
   "peerDependencies": {
-    "alemonjs": "^2.2.0"
-  },
-  "optionalDependencies": {
-    "@napi-rs/canvas": "0.1.80"
+    "alemonjs": "^2.2.2"
   }
 }

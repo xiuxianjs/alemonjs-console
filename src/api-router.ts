@@ -206,7 +206,7 @@ koaRouter.all('/api/contacts', async (ctx) => {
     } else if (ctx.method === 'GET') {
       ctx.body = {
         data: {
-          ...(await list(kind, { ...a, groupId, search, offset: Number(offset), limit: Number(limit) })),
+          ...(await list(kind, { ...a, groupId, search, offset: Number(offset), limit: Number(limit) }, true)),
           recentEnabled: recentEnabled()
         }
       };

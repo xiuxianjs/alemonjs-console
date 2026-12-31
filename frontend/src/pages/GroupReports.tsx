@@ -34,7 +34,7 @@ export function GroupReports({ draft, set }: { draft: Rules; set: (value: Rules)
         );
         return (
           <div key={kind} className='grid gap-3 border rounded-lg p-3'>
-            {toggle('enabled', '/' + title)}
+            {toggle('enabled', '/柠檬' + title)}
             {p.enabled && (
               <>
                 <div className='grid grid-cols-2 gap-2 sm:grid-cols-4'>
@@ -43,7 +43,7 @@ export function GroupReports({ draft, set }: { draft: Rules; set: (value: Rules)
                   {toggle('trend', '发言趋势')}
                   {toggle('ranking', '公开排名')}
                 </div>
-                {!draft.publicRanking && <small>展示排名需先开启 /发言榜。</small>}
+                {!draft.publicRanking && <small>展示排名需先开启 /柠檬发言榜。</small>}
                 {!p.summary && !p.peak && !p.trend && !p.ranking && <small role='alert'>至少选择一项报表内容</small>}
                 {toggle('automatic', '自动推送到本群')}
                 {p.automatic && (

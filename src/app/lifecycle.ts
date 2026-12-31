@@ -13,6 +13,7 @@ import { config } from './config.js';
 import { startWorker, stopWorker } from '../features/contacts/worker.js';
 import { settleOperations, flushActivity } from '../features/moderation/index.js';
 import { sql, close, write } from '../infrastructure/sql.js';
+import { migrateContacts } from '../features/contacts/migrate-contacts.js';
 import { migrateLegacy } from '../infrastructure/storage.js';
 let activityTimer: NodeJS.Timeout | undefined;
 import { drain } from '../features/contacts/index.js';
@@ -144,6 +145,7 @@ export const lifecycle = {
       await sql();
       await startHistory();
       await migrateLegacy();
+      await migrateContacts();
       await recoverRequests();
       await loadRules();
       await startWorker();

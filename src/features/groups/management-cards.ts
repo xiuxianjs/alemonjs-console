@@ -1,7 +1,8 @@
 import type { Card } from './cards.js';
 import type { Rules } from './rules.js';
 
-export const action = (title: string, command = title) => ({ title, command });
+export const action = (title: string, command = title) => ({ type: 'command' as const, title, command });
+export const callback = (title: string, command: string, muteId?: string) => ({ type: 'call' as const, title, command, ...(muteId ? { muteId } : {}) });
 export const panel = action('管理面板', '面板');
 export const field = (label: string, value: string | number) => ({ label, value: String(value) });
 export const pageNumber = (raw?: string) => {
@@ -41,7 +42,7 @@ export function configCard(cmd: string, r: Rules, updated: boolean): Card {
   const title = guard ? '自动群管' : flood ? '刷屏设置' : '进群验证';
   const enabled = guard || flood ? r.guard : r.verify;
   const state = enabled ? '已开启' : '已关闭';
-  const toggle = action((enabled ? '关闭' : '开启') + (guard ? '群管' : '验证'), (guard ? '开关' : '进群验证') + (enabled ? ' 关' : ' 开'));
+  const toggle = callback((enabled ? '关闭' : '开启') + (guard ? '群管' : '验证'), (guard ? '开关' : '进群验证') + (enabled ? ' 关' : ' 开'));
   const controls = guard
     ? [toggle, action('违禁词'), action('刷屏设置')]
     : flood
@@ -57,7 +58,7 @@ export function configCard(cmd: string, r: Rules, updated: boolean): Card {
             field('统计窗口', r.floodSeconds + ' 秒'),
             field('允许消息', r.floodCount + ' 条'),
             field('禁言时长', r.floodMute + ' 秒'),
-            field('修改示例', '/管理刷屏设置 10 8 600')
+            field('修改示例', '/柠檬管理刷屏设置 10 8 600')
           ]
         : [field('入群验证', state), field('验证时限', r.timeout + ' 秒'), field('尝试次数', r.attempts + ' 次')],
     buttons: [...controls, panel]

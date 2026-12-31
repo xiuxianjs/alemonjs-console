@@ -28,13 +28,14 @@ export async function readBot(input: Group) {
   const r = await useGuild(context(g))[0].botInfo({ guildId: g.groupId });
   if (r.code !== ResultCode.Ok || !r.data) throw Error('平台未返回机器人权限');
   const x = r.data as any;
+  const enabled=x.allowsProactiveMessages??x.AllowProactiveMessages;
   return {
     removal: (x.adminPermissions as { permission: string; authorized: boolean }[] | undefined)?.find(
       (p) => p.permission === 'remove_member'
     )?.authorized,
     role: String(x.role ?? x.Role ?? ''),
     receiveMode: String(x.receiveMode ?? x.ReceiveMode ?? ''),
-    proactive: x.allowsProactiveMessages === undefined ? 'unknown' : x.allowsProactiveMessages ? 'yes' : 'no',
+    proactive: typeof enabled !== 'boolean' ? 'unknown' : enabled ? 'yes' : 'no',
     permissions: (x.adminPermissions ?? []).filter((p: any) => p.authorized === true).map((p: any) => String(p.permission)) as string[]
   };
 }

@@ -49,10 +49,10 @@ test('group chat, guard and interaction warnings distinguish silent blocks from 
 
 test('command aliases use the live status and group command matchers', () => {
   const groups = groupReplies([{ chat: true }]);
-  const cmd = { ...rule, trigger: '/other', aliases: ['/群成员', '/机器人状态 今日'] };
+  const cmd = { ...rule, trigger: '/other', aliases: ['/柠檬管理成员', '/柠檬状态 今日'] };
   assert.equal(replyConflicts([], [cmd], groups, true).length, 2);
   assert.equal(replyConflicts([], [{ ...cmd, permission: { enabled: true, scope: 'private' } }], groups, true).length, 1);
-  assert.deepEqual(replyConflicts([], [{ ...rule, trigger: '/管理未知', aliases: ['/机器人状态未知'] }], groups, true), []);
+  assert.deepEqual(replyConflicts([], [{ ...rule, trigger: '/柠檬管理未知', aliases: ['/柠檬状态未知'] }], groups, true), []);
   assert.deepEqual(replyConflicts([{ ...event, event: 'member.add' }], [cmd], groups), []);
 });
 test('diagnosis filters group permissions before reporting aliases and member overlaps', () => {
@@ -79,7 +79,7 @@ test('diagnosis filters group permissions before reporting aliases and member ov
 });
 test('custom middleware precedes status routes and follows forwarded event replies', () => {
   const group = { platform: 'onebot', botId: 'b', groupId: 'g', master: true };
-  const status = { enabled: true, trigger: '/机器人状态' };
+  const status = { enabled: true, trigger: '/柠檬状态' };
   const result = diagnoseGroup(group, [event], [status], {});
   assert.equal(result.warnings.length, 1);
   assert.match(result.hits[0].reasons.join(''), /自定义指令先于主人状态查询/);

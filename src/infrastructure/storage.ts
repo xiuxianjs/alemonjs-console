@@ -1,3 +1,4 @@
+import {socialContacts} from 'alemonjs';
 import { createFileStore } from '@alemonjs/db';
 import { createHash } from 'node:crypto';
 import { Op, fn, col, where, type Transaction } from 'sequelize';
@@ -5,7 +6,9 @@ import { sql, write } from './sql.js';
 
 export type Account = { platform: string; botId: string };
 export type Kind = 'friends' | 'groups' | 'recent' | 'members';
+export type Reach = import('alemonjs').SocialContactReach;
 export type Contact = {
+  reach?: Reach;
   id: string;
   name: string;
   note: string;
@@ -187,8 +190,13 @@ export async function storeSnapshot(
 }
 export async function savedAccounts() {
   const { sets } = await sql();
-  const rows = await sets.findAll({ attributes: ['platform', 'botId'], group: ['platform', 'botId'] });
-  return rows.map(row => account(row.get()));
+  const accounts = new Map<string, Account>();
+  for (const a of socialContacts.accounts()) accounts.set(owner(a),a);
+  for (const row of await sets.findAll({attributes:['platform','botId'],group:['platform','botId']})){
+    const a=account(row.get());
+    accounts.set(owner(a),a);
+  }
+  return [...accounts.values()];
 }
 export async function migrateLegacy() {
   const store = createFileStore('alemonjs-console');

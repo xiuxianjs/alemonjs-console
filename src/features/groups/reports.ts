@@ -1,3 +1,4 @@
+import { interactionCommand } from './interaction-command.js';
 import { randomUUID } from 'node:crypto';
 import { ResultCode } from 'alemonjs';
 import { claim, finish, childId, readRun, type ReportRun } from './report-history.js';
@@ -60,11 +61,11 @@ async function build(q: ReportQuery, now: number, fixed?: { from: number; until:
     card.trend = { label: daily ? '每小时消息量 · 00 至 23 时' : '每日消息量 · 按日期排列', counts };
     if (!card.rows.length) add('趋势峰值', Math.max(...counts) + ' 条');
   }
-  for (const k of kinds) if (r[k].enabled && k !== kind) card.buttons.push({ title: titles[k], command: '/' + titles[k] });
-  if (r.groupOverview) card.buttons.push({ title: '群概况', command: '/群概况' });
-  if (r.publicRanking) card.buttons.push({ title: '发言榜', command: '/发言榜' });
-  if (r.personalStats) card.buttons.push({ title: '我的发言', command: '/我的发言' });
-  card.buttons.push({ title: '刷新', command: '/' + titles[kind] });
+  for (const k of kinds) if (r[k].enabled && k !== kind) card.buttons.push({ type: 'command', title: titles[k], command: interactionCommand(titles[k]) });
+  if (r.groupOverview) card.buttons.push({ type: 'command', title: '群概况', command: '/柠檬群概况' });
+  if (r.publicRanking) card.buttons.push({ type: 'command', title: '发言榜', command: '/柠檬发言榜' });
+  if (r.personalStats) card.buttons.push({ type: 'command', title: '我的发言', command: '/柠檬我的发言' });
+  card.buttons.push({ type: 'command', title: '刷新', command: interactionCommand(titles[kind]) });
   return { kind, ...range, zone, revision, card };
 }
 export function getGroupReport(q: ReportQuery) {

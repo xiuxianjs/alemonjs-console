@@ -3,7 +3,7 @@ import { check } from 'alemonjs/panel';
 import type { Transaction } from 'sequelize';
 import { account, hash, owner, validId, type Account } from '../../infrastructure/storage.js';
 import { get, put } from './settings.js';
-import { mergedDirectory } from './manual.js';
+import { knownDirectory } from './manual.js';
 import { write } from '../../infrastructure/sql.js';
 
 export type ListScope = Account & { kind: 'friends' | 'groups' };
@@ -48,7 +48,7 @@ export function changeContactList(query: ListChange, authorize: () => void) {
       check(name.length > 0 && name.length <= 48 && !/[\u0000-\u001f]/.test(name), '名称需要 1 至 48 个字符');
       check(!book.lists.some((x) => x !== old && x.type === query.type && x.name === name), '名称已存在', 409);
       const members = ids(query.members);
-      const known = new Set((await mergedDirectory(account(query), query.kind)).items.map((x) => x.id));
+      const known = new Set((await knownDirectory(account(query), query.kind, undefined, undefined, true)).items.map((x) => x.id));
       for (const id of old?.members ?? []) known.add(id);
       check(
         members.every((id) => known.has(id)),

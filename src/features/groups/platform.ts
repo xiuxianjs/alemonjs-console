@@ -1,3 +1,4 @@
+import { buttonGroup, platformCallbacks } from '../card-delivery.js';
 import { support } from '../groups/support.js';
 import { validId } from '../../infrastructure/storage.js';
 
@@ -63,10 +64,16 @@ export const groupPlatform = {
     return result.code === ResultCode.Ok && (result.data as unknown) !== false;
   },
   async buttons(g: Group, event: Event) {
-    if (g.platform !== 'qq-bot') return false;
+    if (!platformCallbacks(g.platform)) return false;
     try {
       const caps = (await useMedia(event)[0].capabilities()).data?.combinations;
-      return caps?.markdown?.buttonGroup === true && !caps.buttonGroup?.asText;
+      const limits = caps?.buttonGroup;
+      const count = settings(g).rules.choiceCount;
+      // Verification requires every choice and an actor-bound callback.
+      return caps?.markdown?.buttonGroup === true && !limits?.asText && limits?.placement !== 'text' &&
+        limits?.permissions !== false && (limits?.maxButtons ?? Infinity) >= count &&
+        (limits?.maxColumns ?? 3) >= 3 && (limits?.maxRows ?? 5) >= Math.ceil(count / 3) &&
+        (limits?.callbackBytes ?? Infinity) >= 25;
     } catch {
       return false;
     }
@@ -88,18 +95,14 @@ export const groupPlatform = {
       const choices = new Set(quiz.answer);
       const alphabet = characters(rules);
       while (choices.size < rules.choiceCount) choices.add(alphabet[randomInt(alphabet.length)]);
-      const keys = Format.createButtonGroup(),
-        pool = [...choices];
+      const rows: Parameters<typeof buttonGroup>[0] = [];
+      const pool = [...choices];
       for (let i = 0; pool.length > 0; i++) {
-        if (i % 3 === 0) keys.addRow();
+        if (i % 3 === 0) rows.push([]);
         const char = pool.splice(randomInt(pool.length), 1)[0];
-        keys.addButton(char, 'acv:' + quiz.id.slice(0, 16) + ':' + char, {
-          type: 'call',
-          rawData: {},
-          permission: { type: 0, userIds: [quiz.userId] }
-        });
+        rows[rows.length - 1].push([char, 'acv:' + quiz.id.slice(0, 16) + ':' + char, 'call']);
       }
-      format.addMarkdown(md).addButtonGroup(keys);
+      format.addMarkdown(md).addButtonGroup(buttonGroup(rows, quiz.userId));
     } else {
       if (
         welcomeUser &&

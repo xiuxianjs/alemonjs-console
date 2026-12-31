@@ -1,3 +1,4 @@
+import { socialContacts } from 'alemonjs';
 import { recordSync, type FieldDecisions, type SyncRecord } from './sync-log.js';
 import { check } from 'alemonjs/panel';
 import { account, hash, validId, key, read, type Contact } from '../../infrastructure/storage.js';
@@ -60,7 +61,8 @@ async function loadProfile(q: ContactProfileQuery) {
   const local = book[q.kind].find((x) => x.id === q.id);
   const entry = await (await sql()).entries.findByPk(hash(key(a, q.kind), undefined, q.id), { attributes: ['name', 'note'] });
   const synced = entry ? { id: q.id, name: String(entry.get('name')), note: String(entry.get('note') ?? '') } : undefined;
-  const current = effective(synced, local);
+  const observed = !synced && (!local || local.origin==='profile') ? socialContacts.observedContact(a,q.kind,q.id) : undefined;
+  const current = effective(synced ?? observed, local);
   check(current, '联系人已不在当前目录，请刷新', 404);
   const fields = owners(local);
   const memberships = lists.lists.map(({ id, type, name, members }) => ({ id, type, name, selected: members.includes(q.id) }));
@@ -76,7 +78,7 @@ async function loadProfile(q: ContactProfileQuery) {
     conflicts,
     origin: local?.origin ?? ((local?.archived ? 'import' : local ? 'manual' : 'platform') as 'import' | 'manual' | 'platform'),
     lists: memberships,
-    digest: hash(a, q.kind, q.id, synced, local, lists.revision, memberships)
+    digest: hash(a, q.kind, q.id, synced ?? observed, local, lists.revision, memberships)
   };
   return { profile, book, lists, local };
 }

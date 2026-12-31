@@ -1,5 +1,6 @@
 export type Bot = { requiresMemberRole?: boolean; routingBlocked?: boolean; Platform: string; BotId: string; key: string; features: string[]; state: string };
 export type Row = {
+  reach?: import('alemonjs').SocialContactReach;
   server?: boolean;
   manual?: boolean;
   id: string;
@@ -10,7 +11,7 @@ export type Row = {
   lastSeen?: number;
   count?: number;
 };
-export type Snapshot = { updatedAt: number; partial?: boolean; items: Row[]; total: number; recentEnabled: boolean };
+export type Snapshot = { stats?:Record<"total"|"active"|"removed"|"yes"|"no"|"unknown",number>; updatedAt: number; partial?: boolean; items: Row[]; total: number; recentEnabled: boolean };
 export async function contacts<T>(
   sessionId: string,
   kind: string,

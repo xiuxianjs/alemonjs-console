@@ -21,6 +21,22 @@ import { AudienceDialog, RateDialog } from './PushAudience';
 import PushHistory, { pushNotice } from './PushHistory';
 import DirectMessage from './DirectMessage';
 
+function blocked(row:Row){
+  return !!row.reach?.blockedReason;
+}
+function ReachInfo({row,privateChat}:{row:Row;privateChat:boolean}){
+  const info=row.reach;
+  if(row.server)return <small>频道服务器 · 请指定子频道</small>;
+  const removed=info?.relation==='removed';
+  const state=removed?'不可发送':info?.proactive==='yes'?'允许':info?.proactive==='no'?'禁止':'未知';
+  const relation=removed?(privateChat?'已删除':'已退群'):info?.relation==='active'?'关系正常':'关系待确认';
+  const source=info?{event:'事件',sync:'平台同步',manual:'人工添加',import:'导入',history:'历史记录'}[info.source]:'本地名单';
+  return <>
+    <small><strong className={blocked(row)?'text-destructive':''}>主动消息 · {state}</strong>　{relation} · {source}{info?.permissionAt?' · 权限更新 '+new Date(info.permissionAt).toLocaleString():''}</small>
+    {info&&<small>{info.firstSeen?'首次记录 '+new Date(info.firstSeen).toLocaleDateString()+' · ':''}互动 {info.interactions} 次{info.lastInteraction?' · 最近 '+new Date(info.lastInteraction).toLocaleString():''}</small>}
+    {info?.lastPush&&<small>上次推送 · {{confirmed:'已确认',failed:'失败',unconfirmed:'未确认'}[info.lastPush.state]} · {new Date(info.lastPush.at).toLocaleString()} {info.lastPush.detail}</small>}
+  </>
+}
 export default function Directory({ recent }: { recent: boolean }) {
   const { sessionId, can } = useConsole();
   const [bots, setBots] = useState<Bot[]>([]),
@@ -306,7 +322,7 @@ export default function Directory({ recent }: { recent: boolean }) {
         </div>
       )}
       {bot?.routingBlocked && <p role='alert'>多个连接无法明确定位此机器人。仅显示本地记录，已暂停该账号的同步和发送。</p>}
-      {bot && !bot.routingBlocked && !recent && !bot.features.includes(kind) && <p>该平台不提供此列表。{canSend ? '可导入人工名单或指定目标。' : ''}</p>}
+      {bot && !bot.routingBlocked && !recent && !bot.features.includes(kind) && <p>平台不提供完整列表，当前显示已记录的联系人。{canSend ? '可导入人工名单或指定目标。' : ''}</p>}
       {bot && can('view.' + kind) && (
         <div className='row toolbar mt-4'>
           <SearchInput
@@ -343,15 +359,15 @@ export default function Directory({ recent }: { recent: boolean }) {
       {ids.length > 100 && <p role='alert'>每批最多 100 个目标</p>}
       {selectRows && data && data.items.length > 0 && (
         <div className='actions flex-wrap mt-3'>
-          {canSendAll && (privateChat || bot?.Platform !== 'qq-bot' || data.items.some(x => x.manual && !x.server)) && (
+          {canSendAll && (privateChat || bot?.Platform !== 'qq-bot' || !!data.stats?.total) && (
             <Button variant='outline' disabled={busy || loading} onClick={() => modal('lists')}>
               分组与标签
             </Button>
           )}
-          {canSendAll && (privateChat || bot?.Platform !== 'qq-bot' || data.items.some(x => x.manual && !x.server)) && (
+          {canSendAll && (privateChat || bot?.Platform !== 'qq-bot' || !!data.stats?.total) && (
             <Button variant='outline' disabled={busy || loading || !!query.trim()} onClick={all}>
               {data.partial ? '推送给本地' : '推送给全部'}
-              {!privateChat && bot?.Platform === 'qq-bot' ? '人工普通群' : allLabel + '（' + data.total + '）'}
+              {!privateChat && bot?.Platform === 'qq-bot' ? '普通群' : allLabel + '（' + data.total + '）'}
             </Button>
           )}
           {canSendAll && !!query.trim() && <small>清空搜索后可选择全部{allLabel}</small>}
@@ -359,7 +375,7 @@ export default function Directory({ recent }: { recent: boolean }) {
             variant='outline'
             disabled={busy}
             onClick={() => {
-              const combined = [...new Map([...selected, ...data.items].map(x => [x.id, x])).values()];
+              const combined = [...new Map([...selected, ...data.items.filter(x=>!x.server&&!blocked(x))].map(x => [x.id, x])).values()];
               if (combined.length > 100) return notify('选择本页后会超过 100 个目标，请逐个勾选或分批推送');
               notify('');
               choose(combined);
@@ -385,14 +401,19 @@ export default function Directory({ recent }: { recent: boolean }) {
             {data.updatedAt ? new Date(data.updatedAt).toLocaleString() : '暂无记录'} · {data.total} 条
             {data.partial ? ' · 本地名单可能含历史或人工条目' : ''}
           </p>
+          {!recent&&data.stats&&<div className="mb-3 space-y-1" aria-label="联系人统计">
+            <p>累计{privateChat?label:'群聊'} {data.stats.total} · 关系正常 {data.stats.active} · {privateChat?'已删除':'已退群'} {data.stats.removed} · 待确认 {data.stats.total-data.stats.active-data.stats.removed}</p>
+            <p>主动消息　允许 {data.stats.yes}　禁止 {data.stats.no}　未知 {data.stats.unknown}</p>
+            <small>已解除关系和明确禁止的目标将跳过。未知表示平台尚未确认，仍可尝试发送。</small>
+          </div>}
           {recent && !data.recentEnabled && <p>会话记录已关闭。可在插件配置中开启最近会话并重载插件。</p>}
           {!recent && !canSend && <p>账号离线或当前平台未开放此类主动消息，仅可查看列表。</p>}
           {!data.items.length && (
             <Empty>{query ? '未找到匹配项' : recent ? '暂无最近会话' : '暂无联系人，等待后台同步或手动刷新列表。'}</Empty>
           )}
           {data.items.map(row => (
-            <Item key={JSON.stringify([row.scope, row.id, row.destination])}>
-              {selectRows && (privateChat || bot?.Platform !== 'qq-bot' || (row.manual && !row.server)) && (
+            <Item key={JSON.stringify([row.scope, row.id, row.destination,row.server])}>
+              {selectRows && !blocked(row) && (privateChat || bot?.Platform !== 'qq-bot' || !row.server) && (
                 <input
                   type='checkbox'
                   aria-label={'选择 ' + row.name}
@@ -406,7 +427,8 @@ export default function Directory({ recent }: { recent: boolean }) {
                 <small>
                   {row.id}　{row.note}
                 </small>
-                {row.lastSeen && (
+                {(!recent||row.reach)&&<ReachInfo row={row} privateChat={recent?row.scope==='user':privateChat}/>}
+                {recent && row.lastSeen && (
                   <small>
                     {row.destination?.scope === 'direct'
                       ? '频道私信'
@@ -434,7 +456,7 @@ export default function Directory({ recent }: { recent: boolean }) {
                     本地资料
                   </Button>
                 )}
-              {(canSend ||
+              {!blocked(row) && (canSend ||
                 (recent &&
                   can('push.createPush') &&
                   !offline &&
@@ -446,7 +468,7 @@ export default function Directory({ recent }: { recent: boolean }) {
                     disabled={busy}
                     onClick={() => {
                       notify('');
-                      setDirect(recent || (!!row.manual && !row.server));
+                      setDirect(recent || ((!!row.manual||!!row.reach) && !row.server));
                       setBatch(undefined);
                       setAudience(undefined);
                       edit(row);

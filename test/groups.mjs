@@ -48,8 +48,15 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     const message = { name, UserId: user, UserName: '成员' + user, Platform: 'onebot', BotId: '42', GuildId: '901', MessageId: 'm' + ++count, ...extra };
     await emit(message, async () => {
       passed++;
-      const route = responseRouter.current.find(r => r.selects.includes(name) && r.regular.test(message.MessageText ?? ''));
-      if (route) await (await route.handler())(message, async () => {});
+      const routes = responseRouter.current.filter(r => r.selects.includes(name));
+      const dispatch = async () => {
+        const route = routes.shift();
+        if (!route) return;
+        let downstream;
+        await (await route.handler())(message, () => (downstream ??= dispatch()));
+        await downstream;
+      };
+      await dispatch();
     });
     assert.equal(passed, 1);
   };
@@ -302,7 +309,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     assert.equal((await reader('checkGroupPermission', { groupId: 'other', userId: '300' })).canManage, false);
     assert.deepEqual((await reader('getGroupAccess', { groupId: 'other' })).admins, []);
     await assert.rejects(admin('setGroupAccess', grant));
-    const chat = (u, cmd, extra = {}) => event('message.create', u, { MessageText: '/管理' + cmd, ...extra });
+    const chat = (u, cmd, extra = {}) => event('message.create', u, { MessageText: '/柠檬管理' + cmd, ...extra });
     const mutes = () => calls.filter((x) => x.action === 'member.mute').length;
     const before = mutes();
     await chat('301', '禁言 302 10m');
@@ -559,27 +566,28 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       const publicEvent = { ...ident, GuildId: room.groupId };
       const messages = () => calls.filter(c => c.action === 'message.send');
       const initial = messages().length;
-      await event('message.create', 'guest', { ...publicEvent, MessageText: '/群概况' });
+      await event('message.create', 'guest', { ...publicEvent, MessageText: '/柠檬群概况' });
       assert.equal(messages().length, initial + 1);
-      const callback = JSON.stringify(messages().at(-1).payload.params.format).match(/aci:[a-f0-9-]+/);
-      assert.ok(callback);
-      for (const user of ['other', 'guest', 'guest'])
-        await event('interaction.create', user, { ...publicEvent, MessageText: callback[0], InteractionId: 'public' + ++count });
-      assert.equal(messages().length, initial + 2);
+      const navigation = () => {
+        const format = messages().at(-1).payload.params.format;
+        assert.doesNotMatch(JSON.stringify(format), /aci:|acg:/);
+        return format.find(part => part.type === 'BT.group').value.flatMap(row => row.value.map(b => {
+          assert.equal(b.options.type, 'command');
+          assert.equal(b.options.autoEnter, true);
+          return b.options.data;
+        }));
+      };
+      assert.ok(navigation().some(cmd => cmd.startsWith('/柠檬群概况')));
       const delivery = await admin('sendGroupReport',{ ...room, kind:'daily', revision:1, confirm:true });
       assert.equal(delivery.mode, 'buttons');
-      const reportButton = JSON.stringify(messages().at(-1).payload.params.format).match(/aci:[a-f0-9-]+/);
-      assert.ok(reportButton);
-      for(const user of ['guest','other'])
-        await event('interaction.create', user, { ...publicEvent, MessageText: reportButton[0], InteractionId:'report'+ ++count });
-      assert.equal(messages().length,initial+4);
+      assert.ok(navigation().includes('/柠檬群概况'));
       assert.equal((await reader('getGroupInteraction',room)).messages, 1);
-      await event('message.create', 'guest', {...publicEvent, MessageText:'/群聊互动'});
-      const menuButtons=JSON.stringify(messages().at(-1).payload.params.format).match(/aci:[a-f0-9-]+/g);
-      assert.ok(menuButtons?.length>=8);
+      await event('message.create', 'guest', {...publicEvent, MessageText:'/柠檬互动'});
+      const menuButtons = navigation();
+      assert.ok(menuButtons.length >= 8);
       const menuStart=messages().length;
       for(const key of [...menuButtons.slice(1,3),...menuButtons.slice(5,7)])
-        await event('interaction.create','guest',{...publicEvent, MessageText:key, InteractionId:'menu'+ ++count});
+        await event('message.create','guest',{...publicEvent, MessageText:key});
       assert.equal(messages().length,menuStart+4);
 
       await assert.rejects(reader('sendGroupCard', { ...a, view: 'panel', confirm: true }));
@@ -613,7 +621,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       await press('a1', key);
       assert.equal(before(), countAfter);
       const mute = async (seconds) => {
-        await event('message.create', 'a1', { ...ident, MessageText: '/管理禁言 888 ' + seconds });
+        await event('message.create', 'a1', { ...ident, MessageText: '/柠檬管理禁言 888 ' + seconds });
         const sent = calls.filter((x) => x.action === 'message.send').at(-1).payload;
         return JSON.stringify(sent.params.format).match(/acg:[a-f0-9-]+/)[0];
       };
@@ -672,40 +680,40 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       for (const text of ['#管理帮助', '#管理帮助 文字', '#群信息', '#群成员', '#入群申请', '#进群验证']) await cmd(text);
       assert.equal(sent.length, beforeHash);
       assert.equal(cards.length, 0);
-      await cmd('/管理帮助');
+      await cmd('/柠檬管理帮助');
       await cmd('管理帮助');
       assert.deepEqual(cards.map(card => card.title), ['管理帮助']);
-      assert.ok(cards[0].subtitle.includes('/管理帮助 文字'));
+      assert.ok(cards[0].subtitle.includes('/柠檬管理帮助 文字'));
     } finally {
       transport.send = originalSend;
     }
     const beforeHelp = sent.length;
     await cmd('管理员在吗');
     assert.equal(sent.length, beforeHelp);
-    await cmd('/管理帮助 文字');
-    assert.match(sent.at(-1).text, /\/管理帮助/);
-    await cmd('/管理开关 开');
-    await cmd('/管理刷屏设置 12 7 90');
-    await cmd('/管理违禁词 添加 词一');
-    await cmd('/管理违禁词 清空');
+    await cmd('/柠檬管理帮助 文字');
+    assert.match(sent.at(-1).text, /\/柠檬管理帮助/);
+    await cmd('/柠檬管理开关 开');
+    await cmd('/柠檬管理刷屏设置 12 7 90');
+    await cmd('/柠檬管理违禁词 添加 词一');
+    await cmd('/柠檬管理违禁词 清空');
     const code = sent.at(-1).text.split(' ').at(-1);
-    await cmd('/管理违禁词 确认清空 invalid');
+    await cmd('/柠檬管理违禁词 确认清空 invalid');
     const rules = (await reader('getGroupRules')).rules;
     assert.equal(rules.floodSeconds, 12);
     assert.deepEqual(rules.words, ['词一']);
-    await cmd('/管理违禁词 确认清空 ' + code);
+    await cmd('/柠檬管理违禁词 确认清空 ' + code);
     assert.deepEqual((await reader('getGroupRules')).rules.words, []);
-    await cmd('/入群申请');
+    await cmd('/柠檬管理入群申请');
     assert.match(sent.at(-1).text, /仅群主/);
-    await cmd('/进群验证 关');
+    await cmd('/柠檬管理进群验证 关');
     await assert.rejects(admin('restartVerification', { userId: '9011', confirm: true }));
-    await cmd('/管理开启验证');
-    await cmd('/管理重新验证 9011');
+    await cmd('/柠檬管理开启验证');
+    await cmd('/柠檬管理重新验证 9011');
     const first = await verify('9011');
     assert.equal(first.state, 'pending');
     await admin('restartVerification', { userId: '9011', confirm: true });
     assert.equal((await records()).find((x) => x.id === first.id).state, 'cancelled');
-    await cmd('/管理绕过验证 9011');
+    await cmd('/柠檬管理绕过验证 9011');
     assert.ok((await records()).some((x) => x.userId === '9011' && x.state === 'passed'));
     await assert.rejects(admin('bypassVerification', { userId: '9011', confirm: true }));
     assert.ok((await reader('groupStats')).verified >= 1);

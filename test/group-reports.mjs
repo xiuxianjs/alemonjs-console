@@ -38,7 +38,7 @@ export async function reportsTest(t, { admin, reader, event, sent, group }) {
     assert.equal(card.rows[0].value, '2 条');
     assert.equal(card.trend.counts.length, 24);
     assert.ok(JSON.stringify(card).includes('公开昵称') && !JSON.stringify(card).includes('隐藏昵称'));
-    assert.ok(card.buttons.some(b => b.command === '/群周报'));
+    assert.ok(card.buttons.some(b => b.command === '/柠檬群周报'));
     const weekly = await reader('getGroupReport', { ...g, kind: 'weekly' });
     assert.equal(weekly.card.trend.counts.length, 7);
     assert.equal(weekly.card.rows.length, 1);
@@ -50,7 +50,7 @@ export async function reportsTest(t, { admin, reader, event, sent, group }) {
     await assert.rejects(admin('sendGroupReport', { ...send, confirm: false }));
     await admin('sendGroupReport', send);
     assert.match(sent.at(-1).text, /群日报/);
-    await event('message.create', '9012', { GuildId: g.groupId, MessageText: '/群月报' });
+    await event('message.create', '9012', { GuildId: g.groupId, MessageText: '/柠檬群月报' });
     assert.match(sent.at(-1).text, /群月报/);
     const history = (extra = {}) => reader('listGroupReportRuns', { ...g, ...extra });
     await assert.rejects(history({ from: 10, until: 3 }));

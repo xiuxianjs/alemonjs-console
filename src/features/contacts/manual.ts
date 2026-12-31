@@ -1,3 +1,4 @@
+import { socialContacts } from 'alemonjs';
 import { scientificId } from './sheets.js';
 import { logImport, restorePoint } from './import-log.js';
 import { socialTarget } from 'alemonjs';
@@ -67,6 +68,10 @@ export async function storeManualBook(
   const a = account(input),
     id = key(a);
   await put(id, book, transaction);
+  for (const k of kinds) {
+    const rows = book[k].filter(r => r.origin !== 'profile');
+    if (rows.length) transaction.afterCommit(() => socialContacts.recordSnapshot(a, k, rows, book.updatedAt, { manual: true }));
+  }
   await extra?.(transaction);
   if (book.friends.length || book.groups.length)
     await sets.upsert(
@@ -80,6 +85,13 @@ export async function mergedDirectory(a: Account, kind: Kind, tx?: Transaction, 
   const snapshot = await read(a, kind, '', tx);
   const manual = book ?? (await listManualContacts(a, tx));
   return mergeSnapshot(snapshot, manual, kind);
+}
+export async function knownDirectory(a: Account, kind: Kind, tx?: Transaction, book?: ManualBook, panel = false) {
+  const local = book ?? (await listManualContacts(a, tx));
+  const snapshot = socialContacts.enrich(await mergedDirectory(a, kind, tx, local), kind, panel);
+  const profiles = new Map(local[kind].filter(x => x.origin === 'profile').map(x => [x.id, x]));
+  if (profiles.size) snapshot.items = snapshot.items.map(row => (row.server ? row : effective(row, profiles.get(row.id))!));
+  return snapshot;
 }
 export function mergeSnapshot(snapshot: Snapshot, manual: ManualBook, kind: Kind): Snapshot {
   const saved = manual[kind];

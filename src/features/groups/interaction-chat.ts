@@ -1,10 +1,11 @@
+import { interactionCommand } from './interaction-command.js';
 import { getGroupAnnualCard } from './annual.js';
 import { getGroupActivityRanking, getGroupMemberProfile } from './activity.js';
 import { getGroupReport } from './reports.js';
 import { kinds, titles } from './report-settings.js';
 import { settings, type Group } from './rules.js';
 import { getGroupInteraction, inScope, periods, setVisibility, type InteractionQuery, type Period } from './interaction.js';
-import { takeButton, transport, type Card } from './cards.js';
+import { transport, type Card } from './cards.js';
 import { groupPlatform, type Event } from './platform.js';
 
 const views = {
@@ -35,8 +36,8 @@ export function getGroupInteractionMenu(g: Group): Card {
   const rows: Card['rows'] = [],
     buttons: Card['buttons'] = [];
   const add = (title: string, value: string) => {
-    rows.push({ label: '/' + title, value });
-    buttons.push({ title, command: '/' + title });
+    rows.push({ label: interactionCommand(title), value });
+    buttons.push({ type: 'command', title, command: interactionCommand(title) });
   };
   const descriptions = {
     ranking: '今日发言排行',
@@ -55,11 +56,11 @@ function navigation(q: InteractionCardQuery, period: Period, page = 1, pages = 1
   const { view } = q,
     title = views[view],
     buttons: Card['buttons'] = [];
-  const add = (label: string, command: string) => buttons.push({ title: label, command });
-  const base = '/' + title + ' ' + periods[period];
+  const add = (label: string, command: string) => buttons.push({ type: 'command', title: label, command });
+  const base = interactionCommand(title) + ' ' + periods[period];
   if (page > 1) add('上一页', base + ' ' + (page - 1));
   if (page < pages) add('下一页', base + ' ' + (page + 1));
-  if (allowed(q, 'menu')) add('群聊互动', '/群聊互动');
+  if (allowed(q, 'menu')) add('群聊互动', '/柠檬互动');
   add('刷新', base + (page > 1 ? ' ' + page : ''));
   const links: View[] =
     view === 'activity'
@@ -68,8 +69,8 @@ function navigation(q: InteractionCardQuery, period: Period, page = 1, pages = 1
       ? ['activity', 'personal', 'overview']
       : ['ranking', 'personal', 'overview', 'activity', 'profile'];
   for (const other of links)
-    if (other !== view && allowed(q, other) && buttons.length < 5) add(views[other], '/' + views[other] + ' ' + periods[period]);
-  for (const [key, label] of Object.entries(periods)) if (key !== period) add(label, '/' + title + ' ' + label);
+    if (other !== view && allowed(q, other) && buttons.length < 5) add(views[other], interactionCommand(views[other]) + ' ' + periods[period]);
+  for (const [key, label] of Object.entries(periods)) if (key !== period) add(label, interactionCommand(title) + ' ' + label);
   return buttons;
 }
 export async function getInteractionCard(q: InteractionCardQuery): Promise<Card> {
@@ -84,7 +85,7 @@ export async function getInteractionCard(q: InteractionCardQuery): Promise<Card>
       value: x.activeDays + '天 · ' + x.activeHours + '时 · ' + x.messages + '条'
     }));
     if (!rows.length) rows.push({ label: '暂无公开排名', value: '尚无可展示成员' });
-    rows.push({ label: '公开排行 · ' + d.page + ' / ' + pages + ' 页', value: '/群活跃榜 退出' });
+    rows.push({ label: '公开排行 · ' + d.page + ' / ' + pages + ' 页', value: '/柠檬活跃榜 退出' });
     return {
       title: periods[d.period] + ' · 群活跃榜',
       subtitle: '依次比较活跃天数、发言覆盖的小时数和消息量',
@@ -127,7 +128,7 @@ export async function getInteractionCard(q: InteractionCardQuery): Promise<Card>
     for (const x of data.items) add(x.rank + '. ' + x.name, x.messages + ' 次');
     if (!rows.length) add('暂无公开排名', data.messages ? '没有可展示的成员' : '尚未收到消息');
     if (userId && settings(q).rules.personalStats && !data.hidden) add('我的发言', data.mine + ' 次 · ' + ranking);
-    add('公开排行 · ' + page + ' / ' + totalPages + ' 页', '/发言榜 退出');
+    add('公开排行 · ' + page + ' / ' + totalPages + ' 页', '/柠檬发言榜 退出');
   } else if (view === 'personal') {
     add('我的发言', data.mine + ' 次');
     if (settings(q).rules.publicRanking) add('公开排名', ranking);
@@ -166,44 +167,79 @@ export async function getInteractionCard(q: InteractionCardQuery): Promise<Card>
   };
 }
 
-export function matchInteraction(raw: string, rules: ReturnType<typeof settings>['rules']) {
-  if (!rules.interaction) return;
-  const annual = /^\/(群聊年度报告|我的年度报告)(?:\s+(今年|去年|前年|\d{4}))?$/.exec(raw);
-  if (annual) return (annual[1] === '我的年度报告' ? rules.annualPersonal : rules.annualGroup) ? { annual } : undefined;
-  const kind = kinds.find(k => raw === '/' + titles[k]);
-  if (kind) return rules[kind].enabled ? { kind } : undefined;
-  if (raw === '/群聊互动' && rules.interactionMenu) return { menu: true };
-  const visibility = /^\/(发言榜|群活跃榜) (退出|加入)$/.exec(raw);
-  if (visibility) return (visibility[1] === '发言榜' ? rules.publicRanking : rules.activityRanking) ? { visibility } : undefined;
-  const match = /^\/(发言榜|我的发言|群概况|群活跃榜|我的群名片)(?:\s+(今日|昨日|本周|本月|近7天|近30天|7|30))?(?:\s+([1-9]\d{0,4}))?$/.exec(
-    raw
-  );
-  if (!match) return;
-  const view = (Object.keys(views) as View[]).find(k => views[k] === match[1]);
-  if (!view || !rules[switches[view]] || (match[3] && view !== 'ranking' && view !== 'activity')) return;
-  return { view, match };
+type InteractionRules = ReturnType<typeof settings>['rules'];
+export type InteractionRoute = { key: string; rawArgs: string[] };
+
+// Button payloads and offline diagnostics share the DSL argument checks.
+export function matchInteraction(raw: string, rules: InteractionRules) {
+  if (!raw.startsWith('/')) return;
+  const [key, ...rawArgs] = raw.trim().slice(1).split(/\s+/);
+  return parseInteraction({ key, rawArgs }, rules);
 }
-export async function handleInteraction(g: Group, u: string, e: Event) {
-  if (!inScope(g, e.ChannelId)) return;
-  const { revision, rules } = settings(g);
-  let raw = String(e.MessageText || '').trim();
-  if (e.name === 'interaction.create') {
-    if (g.platform !== 'qq-bot' || !rules.interactionCards || !/^(?:notAutoConfirmation:)?aci:/.test(raw)) return;
-    const button = takeButton(g, u, raw, true);
-    if (!button) return;
-    raw = button.command;
+
+function parseInteraction({ key, rawArgs: args }: InteractionRoute, rules: InteractionRules) {
+  if (!rules.interaction) return;
+  const original = definitions.find(item => interactionCommand(item.path) === '/' + key);
+  if (!original) return;
+  key = original.path;
+  if (key === '群聊年度报告' || key === '我的年度报告') {
+    const personal = key === '我的年度报告';
+    if (!(personal ? rules.annualPersonal : rules.annualGroup)) return;
+    const token = args[0] ?? '今年';
+    if (args.length === 1 && !/^(今年|去年|前年|\d{4})$/.test(token)) return;
+    if (args.length > 1) return;
+    return { annual: { personal, token } };
   }
+  const kind = kinds.find(k => key === titles[k]);
+  if (kind) return !args.length && rules[kind].enabled ? { kind } : undefined;
+  const view = (Object.keys(views) as View[]).find(k => views[k] === key);
+  if (!view || !rules[switches[view]]) return;
+  if (view === 'menu') return args.length ? undefined : { menu: true };
+  const ranking = view === 'ranking' || view === 'activity';
+  if (ranking && args.length === 1 && ['退出', '加入'].includes(args[0])) {
+    return { visibility: { title: key, hidden: args[0] === '退出' } };
+  }
+  const period = (Object.keys(periods) as Period[]).find(k => periods[k] === args[0] || k === args[0] + 'd');
+  const rest = period ? args.slice(1) : args;
+  if (rest.length && (!ranking || rest.length !== 1 || !/^[1-9]\d{0,4}$/.test(rest[0]))) return;
+  return { view, period: period ?? (view === 'profile' || view === 'activity' ? '7d' : 'today'), page: Number(rest[0] ?? 1) };
+}
+
+const definitions = [
+  { path: views.menu, description: '查看本群互动菜单' },
+  { path: views.ranking, description: '查看发言排行，或加入、退出公开排行' },
+  { path: views.activity, description: '查看活跃排行，或加入、退出公开排行' },
+  { path: views.personal, description: '查询我的发言统计' },
+  { path: views.overview, description: '查看群聊概况' },
+  { path: views.profile, description: '查看我的群名片' },
+  { path: '群聊年度报告', description: '查看指定年份的群聊回顾' },
+  { path: '我的年度报告', description: '查看指定年份的个人回顾' },
+  ...kinds.map(kind => ({ path: titles[kind], description: '查看' + titles[kind] }))
+];
+export const interactionRoutes = definitions.map(({ path, description }) => ({ path: interactionCommand(path).slice(1), description }));
+
+export async function handleInteraction(g: Group, u: string, e: Event, route?: InteractionRoute) {
+  if (!inScope(g, e.ChannelId)) return false;
+  const { revision, rules } = settings(g);
+  if (rules.blacklist.includes(u)) return false;
+  const parsed = route && parseInteraction(route, rules);
+  if (!parsed) return false;
+  await replyInteraction(g, u, e, parsed, revision, rules);
+  return true;
+}
+
+async function replyInteraction(
+  g: Group, u: string, e: Event, parsed: NonNullable<ReturnType<typeof matchInteraction>>,
+  revision: number, rules: ReturnType<typeof settings>['rules']
+) {
   const authorize = () => {
     if (settings(g).revision !== revision || !inScope(g, e.ChannelId)) throw Error('本群配置已变更');
   };
-  const parsed = matchInteraction(raw, rules);
-  if (!parsed) return;
   const { annual } = parsed;
   if (annual) {
-    const personal = annual[1] === '我的年度报告';
+    const { personal, token } = annual;
 
     const current = new Date(Date.now() + rules.interactionZone * 3600000).getUTCFullYear();
-    const token = annual[2] || '今年';
     const year = token === '今年' ? current : token === '去年' ? current - 1 : token === '前年' ? current - 2 : Number(token);
     if (year < current - 2 || year > current) {
       await groupPlatform.say(g, '可查询 ' + (current - 2) + ' 至 ' + current + ' 年的年度报告。', e);
@@ -229,24 +265,19 @@ export async function handleInteraction(g: Group, u: string, e: Event) {
   }
   const { visibility } = parsed;
   if (visibility) {
-    const title = visibility[1];
-
-    const hidden = visibility[2] === '退出';
+    const { title, hidden } = visibility;
     await setVisibility(g, u, hidden, revision);
     authorize();
     await groupPlatform.say(
       g,
-      hidden ? '已退出本群全部公开排行，发言仍计入群汇总。发送 /' + title + ' 加入 可恢复。' : '已恢复本群公开排行。',
+      hidden ? '已退出本群全部公开排行，发言仍计入群汇总。发送 ' + interactionCommand(title) + ' 加入 可恢复。' : '已恢复本群公开排行。',
       e
     );
     return;
   }
-  const { view, match } = parsed;
-  if (!view || !match) return;
-  const period =
-    (Object.keys(periods) as Period[]).find(k => periods[k] === match[2] || k === match[2] + 'd') ??
-    (view === 'profile' || view === 'activity' ? '7d' : 'today');
-  const card = await getInteractionCard({ ...g, view, period, userId: u, page: Number(match[3] || 1) });
+  const { view, period, page } = parsed;
+  if (!view) return;
+  const card = await getInteractionCard({ ...g, view, period, userId: u, page });
   authorize();
   await transport.send(g, card, e, u, authorize, true);
 }

@@ -1,3 +1,4 @@
+import { callback } from './management-cards.js';
 import { renderRequest } from './request-template.js';
 import { guildEventDetails, guildRequestDetails } from 'alemonjs';
 import { support } from '../groups/support.js';
@@ -198,8 +199,8 @@ export async function incoming(g: Group, e: Event, manualOnly = false) {
               { label: '申请说明', value: detail || '未填写' }
             ],
         buttons: [
-          { title: '同意入群', command: '同意 ' + id },
-          { title: '拒绝申请', command: '拒绝 ' + id }
+          callback('同意入群', '同意 ' + id),
+          callback('拒绝申请', '拒绝 ' + id)
         ]
       },
       e

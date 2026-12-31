@@ -265,7 +265,7 @@ const migration = obj({
 });
 const interactionPeriod = {...text, enum:['today','yesterday','week','month','7d','30d']};
 const interactionFields = {...scope, period:interactionPeriod,page:number,userId:id};
-const interactionCardSchema=obj({trend:obj({label:text,counts:{type:'array',items:number}}),title:text,subtitle:text,rows:{type:'array',items:obj({label:text,value:text})},buttons:{type:'array',items:obj({title:text,command:text})}},['title','subtitle','rows','buttons']);
+const interactionCardSchema=obj({trend:obj({label:text,counts:{type:'array',items:number}}),title:text,subtitle:text,rows:{type:'array',items:obj({label:text,value:text})},buttons:{type:'array',items:obj({title:text,command:text,type:{...text,enum:['command','call']}})}},['title','subtitle','rows','buttons']);
 const reportQuery={...scope,kind:{...text,enum:['daily','weekly','monthly']}};
 const runFields={kind:reportQuery.kind,id:text,state:{...text,enum:[...states]},source:text,started:number,finished:number,from:number,until:number,zone:number,channelId:text,revision:number,mode:text,reason:text,parent:text,test:bool};
 const runResult=obj(runFields);
@@ -408,7 +408,7 @@ const specs = {
       title: text,
       subtitle: text,
       rows: { type: 'array', items: obj({ label: text, value: text }) },
-      buttons: { type: 'array', items: obj({ title: text, command: text }) }
+      buttons: { type: 'array', items: obj({ title: text, command: text, type: { ...text, enum: ['command', 'call'] } }) }
     }),
     false
   ],

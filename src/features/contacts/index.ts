@@ -1,10 +1,11 @@
+import { socialContacts } from 'alemonjs';
 import { captureSync, failedSync } from './sync-log.js';
-import { mergedDirectory, listManualContacts } from './manual.js';
+import { knownDirectory, mergedDirectory, listManualContacts } from './manual.js';
 import { captureNames } from '../groups/stats.js';
 import { account, key, page, save, type Contact, type Kind, type Snapshot } from '../../infrastructure/storage.js';
 
 export type Query = { platform: string; botId: string; groupId?: string; search?: string; offset?: number; limit?: number };
-export async function list(kind: Kind, query: Query) {
+export async function list(kind: Kind, query: Query, panel = false) {
   const a = account(query);
   const { search = '', offset = 0, limit = 50 } = query;
   if (
@@ -19,14 +20,21 @@ export async function list(kind: Kind, query: Query) {
     throw Error('查询参数无效');
   if (kind === 'friends' || kind === 'groups') {
     const book = await listManualContacts(a);
-    if (book[kind].length) {
-      const snapshot = await mergedDirectory(a, kind, undefined, book);
+    if (panel || book[kind].length) {
+      const snapshot = panel ? await knownDirectory(a, kind, undefined, book, true) : await mergedDirectory(a, kind, undefined, book);
+      const stats = panel ? socialContacts.summarize(snapshot.items) : undefined;
       const q = search.trim().toLowerCase();
-      const items = snapshot.items.filter((x) => !q || [x.id, x.name, x.note].some((s) => s.toLowerCase().includes(q)));
-      return { ...snapshot, total: items.length, offset, limit, items: items.slice(offset, offset + limit) };
+      const items = snapshot.items.filter(x => !q || [x.id, x.name, x.note].some(s => s.toLowerCase().includes(q)));
+      return { ...snapshot, ...(panel ? { stats } : {}), total: items.length, offset, limit, items: items.slice(offset, offset + limit) };
     }
   }
-  return page(a, kind, query.groupId ?? '', search, offset, limit);
+  const result = await page(a, kind, query.groupId ?? '', search, offset, limit);
+  if (panel && kind === 'recent')
+    for (const item of result.items) {
+      const to = item.destination;
+      if (to && !to.topic) item.reach = socialContacts.get(a, to)?.reach;
+    }
+  return result;
 }
 
 const inflight = new Map<string, Promise<{ snapshot: Snapshot; groupIds: string[] }>>();
@@ -74,6 +82,7 @@ export function syncBatch(
       kind === 'members' ? undefined : captureSync({ ...a, kind }, source, app, partial ? new Set(unique.keys()) : undefined),
       check
     );
+    if (kind !== 'members') socialContacts.recordSnapshot(a, kind, [...unique.values()], snapshot.updatedAt, { complete: !partial });
     if (kind === 'members')
       await captureNames({ ...a, groupId: query.groupId! }, [...unique.values()]).catch(() =>
         console.warn('[alemonjs-console] 昵称同步失败')

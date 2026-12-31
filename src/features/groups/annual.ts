@@ -1,3 +1,4 @@
+import { interactionCommand } from './interaction-command.js';
 import { Op } from 'sequelize';
 import { hash, validId } from '../../infrastructure/storage.js';
 import { sql, write } from '../../infrastructure/sql.js';
@@ -190,13 +191,13 @@ export async function getGroupAnnualCard(q: AnnualQuery): Promise<Card> {
   add('发言高峰', d.peakHour < 0 ? '—' : d.peakHour + ':00');
   add('最活跃月份', d.messages ? d.monthly.indexOf(Math.max(...d.monthly)) + 1 + ' 月' : '—');
   for (let year = d.currentYear; year >= d.currentYear - 2; year--)
-    if (year !== d.year) buttons.push({ title: year + ' 年', command: '/' + title + ' ' + year });
+    if (year !== d.year) buttons.push({ type: 'command', title: year + ' 年', command: interactionCommand(title) + ' ' + year });
   if (d.personal ? r.annualGroup : r.annualPersonal) {
     const other = d.personal ? '群聊年度报告' : '我的年度报告';
-    buttons.push({ title: other, command: '/' + other + ' ' + d.year });
+    buttons.push({ type: 'command', title: other, command: interactionCommand(other) + ' ' + d.year });
   }
-  if (r.interactionMenu) buttons.push({ title: '群聊互动', command: '/群聊互动' });
-  buttons.push({ title: '刷新', command: '/' + title + ' ' + d.year });
+  if (r.interactionMenu) buttons.push({ type: 'command', title: '群聊互动', command: '/柠檬互动' });
+  buttons.push({ type: 'command', title: '刷新', command: interactionCommand(title) + ' ' + d.year });
   return {
     title: d.year + ' · ' + title,
     subtitle: d.messages

@@ -1,44 +1,21 @@
 import { statusCommand } from '../command-patterns.js';
 import { deliverCard, replyTarget } from './card-delivery.js';
-import { randomUUID } from 'node:crypto';
 import { Format, socialConversation, useMessage } from 'alemonjs';
 import { robotStatus, type RobotStatus } from './runtime-status.js';
 import type { Card } from './groups/cards.js';
 
 type Event = Record<string, any>;
 const views = ['概览', '账号', '应用', '今日', '异常'];
-const tokens = new Map<string, { owner: string; view: string; until: number }>();
-function issue(owner: string, view: string) {
-  const id = 'acs:' + randomUUID();
-  if (tokens.size >= 1000) tokens.delete(tokens.keys().next().value!);
-  tokens.set(id, { owner, view, until: Date.now() + 300000 });
-  return id;
-}
-function identity(e: Event) {
-  return JSON.stringify([e.Platform, e.BotId, e.UserId]);
-}
-export function statusView(e: Event) {
+export function statusView(e: Event, args?: readonly string[]) {
   if (e.IsMaster !== true || e.IsBot || !e.Platform || !e.BotId || !e.UserId) return;
   if (e.name !== 'message.create' && (e.GuildId || e.ChannelId || /^(GROUP|GUILD):/.test(e.SpaceId || ''))) return;
   const raw = String(e.MessageText ?? '').trim();
-  if (e.name === 'private.interaction.create') {
-    const key = raw.replace(/^notAutoConfirmation:/, '');
-    const ticket = tokens.get(key);
-    if (
-      !ticket ||
-      ticket.owner !== identity(e) ||
-      ticket.until <= Date.now() ||
-      e.IsPrivate !== true ||
-      e.Target?.scope !== 'c2c' ||
-      e.Target.targetId !== e.UserId ||
-      (e.Target.BotId && e.Target.BotId !== e.BotId)
-    )
-      return;
-    tokens.delete(key);
-    return ticket.view;
+  if (!args) {
+    const match = statusCommand.exec(raw);
+    if (!match) return;
+    args = match[1] ? [match[1]] : [];
   }
-  const match = statusCommand.exec(raw);
-  if (!match) return;
+  if (args.length > 1 || (args.length && !views.includes(args[0]))) return;
   if (e.name === 'message.create') return '群聊';
   if (
     e.name === 'private.message.create' &&
@@ -49,7 +26,7 @@ export function statusView(e: Event) {
         e.Target.targetId === e.UserId &&
         (!e.Target.BotId || e.Target.BotId === e.BotId)))
   )
-    return match[1] || '概览';
+    return args[0] || '概览';
 }
 export function statusCard(s: RobotStatus, view: string): Card {
   const rows: Card['rows'] = [];
@@ -106,33 +83,29 @@ export function statusCard(s: RobotStatus, view: string): Card {
     title: '机器人状态 · ' + view,
     subtitle: new Date(s.at).toISOString().slice(0, 19).replace('T', ' ') + ' UTC',
     rows,
-    buttons: [...views.filter(v => v !== view), view].map(v => ({ title: v === view ? '刷新' : v, command: v }))
+    buttons: [...views.filter(v => v !== view), view].map(v => ({ type: 'command', title: v === view ? '刷新' : v, command: v }))
   };
 }
-export async function handleStatus(e: Event) {
-  const view = statusView(e);
+export async function handleStatus(e: Event, args?: readonly string[]) {
+  const view = statusView(e, args);
   if (!view) return false;
   const message = useMessage(e)[0];
   const text = (content: string) => message.send({ format: Format.create().addText(content), ...replyTarget(e) });
   if (view === '群聊') {
-    await text('机器人当前可响应，详细运行状态请私聊发送 /机器人状态。');
+    await text('机器人当前可响应，详细运行状态请私聊发送 /柠檬状态。');
     return true;
   }
   const card = statusCard(await robotStatus(), view);
-  const fallback = () =>
-    text(
-      [card.title, card.subtitle, ...card.rows.map(r => r.label + '  ' + r.value), '/机器人状态 账号、应用、今日、异常（任选一项）'].join(
-        '\n'
-      )
-    );
+  const fallback = [card.title, card.subtitle, ...card.rows.map(r => r.label + '  ' + r.value), '/柠檬状态 账号、应用、今日、异常（任选一项）'].join('\n');
   const result = await deliverCard({
     source: e,
-    card: e.Platform === 'qq-bot' ? card : { ...card, subtitle: '/机器人状态 + 空格 + 账号、应用、今日或异常' },
+    card,
     footer: '运行监控',
+    fallback,
     actor: e.UserId,
-    issue: b => issue(identity(e), b.command),
-    commands: card.buttons.map(b => '/机器人状态 ' + b.command)
+    keyboard: { command: b => '/柠檬状态 ' + b.command },
+    commands: card.buttons.map(b => '/柠檬状态 ' + b.command)
   });
-  if (!result) await fallback();
+  if (!result) await text(fallback);
   return true;
 }

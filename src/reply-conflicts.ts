@@ -79,7 +79,7 @@ export function replyConflicts(events: readonly Response[], commands: readonly C
         ((reachable(c, false) && !blocked('message.create')) || (reachable(c, true) && !blocked('private.message.create')))
     )
   )
-    warnings.push('指令或别名与 /机器人状态 重名。自定义指令先匹配，会覆盖同名的机器人状态查询。');
+    warnings.push('指令或别名与 /柠檬状态 重名。自定义指令先匹配，会覆盖同名的机器人状态查询。');
   if (commandsOnly && !blocked('message.create') && commands.some(c => reachable(c, false) && names(c).some(n => helpCommand.test(n) || (groups?.chat && groupCommand(n)))))
     warnings.push('指令或别名与群管理指令重名。自定义指令会覆盖同名群管指令，包括默认可用的管理帮助。');
   for (const rule of events) {
@@ -167,7 +167,7 @@ export function diagnoseGroup(
       else {
         if (message?.blocks.length) reasons.push('可能重复：群消息自动回复');
         if (helpCommand.test(trigger) || (rules.chat && groupCommand(trigger))) reasons.push('优先级覆盖：自定义指令先于同名群管指令');
-        if (rules.interaction && interactionMatch(trigger)) reasons.push('可能重复：群聊互动指令重名');
+        if (rules.interaction && interactionMatch(trigger)) reasons.push('优先级覆盖：自定义指令先于同名群聊互动指令');
         if (target.master !== false && statusCommand.test(trigger))
           reasons.push('优先级覆盖：自定义指令先于主人状态查询');
       }

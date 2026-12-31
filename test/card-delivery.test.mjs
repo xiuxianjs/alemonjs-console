@@ -4,9 +4,9 @@ import { createResult, getConfig, ResultCode } from 'alemonjs';
 import { createTestApp } from 'alemonjs/testing';
 import { GROUP_AT_MESSAGE_CREATE, C2C_MESSAGE_CREATE } from '../node_modules/@alemonjs/qq-bot/lib/sends.js';
 import { closeRenderer } from '../lib/features/groups/render.js';
-import { cardButtons, deliverCard, replyTarget } from '../lib/features/card-delivery.js';
+import { cardButtons, deliverCard, layoutButtons, replyTarget } from '../lib/features/card-delivery.js';
 
-test('QQ group and C2C cards use a single upload, keyboard and scoped callback', async t => {
+test('QQ group and C2C cards use a single upload, keyboard and scoped DSL commands', async t => {
   const app = createTestApp();
   t.after(async () => {
     await closeRenderer();
@@ -53,7 +53,7 @@ test('QQ group and C2C cards use a single upload, keyboard and scoped callback',
     const route = event.name.startsWith('private.') ? C2C_MESSAGE_CREATE : GROUP_AT_MESSAGE_CREATE;
     return route(client, event, format, { replyId });
   });
-  const buttons = ['今日', '昨日', '本周', '本月', '刷新'].map(title => ({ title, command: '/发言榜 ' + title }));
+  const buttons = ['今日', '昨日', '本周', '本月', '刷新'].map(title => ({ type: 'command', title, command: '/柠檬发言榜 ' + title }));
   const card = { title: '发言榜', subtitle: '仅一次', rows: [{ label: '第一名', value: '3 次' }], buttons };
   for (const factory of ['groupMessage', 'privateMessage']) {
     const event = app.events[factory]({ platform: 'qq-bot', userId: 'u', groupId: 'g', botId: 'local' });
@@ -61,7 +61,7 @@ test('QQ group and C2C cards use a single upload, keyboard and scoped callback',
       attempts.length = uploads.length = requests.length = 0;
       let result;
       const call = await app.runHandler(async source => {
-        result = await deliverCard({ source, card, actor: 'u', footer: '群聊互动', issue: b => 'aci:' + buttons.indexOf(b), commands: ['/发言榜 今日'] });
+        result = await deliverCard({ source, card, actor: 'u', footer: '群聊互动', fallback: '发言榜', keyboard: { command: b => b.command }, commands: ['/柠檬发言榜 今日'] });
       }, event);
       assert.deepEqual(call.errors, []);
       assert.ok(attempts.every(id => id === event.MessageId));
@@ -85,16 +85,16 @@ test('QQ group and C2C cards use a single upload, keyboard and scoped callback',
     const actions = rows.flatMap(row => row.buttons.map(button => button.action));
     assert.deepEqual(
       actions.map(a => a.data),
-      buttons.map((_, i) => 'aci:' + i)
+      buttons.map(b => b.command)
     );
-    assert.ok(actions.every(a => a.type === 1 && a.permission.specify_user_ids[0] === 'u'));
+    assert.ok(actions.every(a => a.type === 2 && a.enter && a.permission.specify_user_ids[0] === 'u'));
     rejection = [{ code: ResultCode.Fail, media: { stage: 'prepare', reason: 'MESSAGE_COMBINATION_UNSUPPORTED' } }];
     assert.equal((await run()).mode, 'image');
     assert.equal(attempts.length, 2);
     assert.equal(requests.length, 1);
     assert.equal(requests[0].media.file_info, 'console-image');
     assert.equal(requests[0].keyboard, undefined);
-    assert.equal(requests[0].content, '/发言榜 今日');
+    assert.equal(requests[0].content, '/柠檬发言榜 今日');
     rejection = [{ code: ResultCode.Fail, message: 'timeout' }];
     assert.equal((await run()).state, 'unconfirmed');
     assert.equal(attempts.length, 1);
@@ -103,7 +103,11 @@ test('QQ group and C2C cards use a single upload, keyboard and scoped callback',
     assert.equal(requests.length, 1);
     assert.equal(requests[0].msg_type, 2);
     assert.match(requests[0].markdown.content, /card\.webp/);
-    assert.equal(requests[0].keyboard.content.rows[0].buttons[0].action.data, 'aci:0');
+    assert.equal(requests[0].keyboard.content.rows[0].buttons[0].action.data, '/柠檬发言榜 今日');
+    combinations = { image: { buttonGroup: false }, markdown: { buttonGroup: true }, buttonGroup: { maxButtons: 2 } };
+    assert.equal((await run()).mode, 'buttons');
+    assert.equal(requests[0].keyboard.content.rows[0].buttons.length, 2);
+    assert.match(requests[0].markdown.content, /柠檬发言榜 本周/);
     combinations = { image: { buttonGroup: false }, markdown: { buttonGroup: false } };
     assert.equal((await run()).mode, 'image');
     assert.equal(attempts.length, 1);
@@ -111,15 +115,15 @@ test('QQ group and C2C cards use a single upload, keyboard and scoped callback',
   }
 });
 
-test('approval pairs and annual navigation keep their full callback arguments', () => {
+test('approval pairs hide request IDs and annual navigation preserves its DSL arguments', () => {
   const approvals = Array.from({ length: 5 }, (_, i) =>
-    ['同意', '拒绝'].map(title => ({ title: title + ' ' + (i + 1), command: title + ' request-' + i }))
+    ['同意', '拒绝'].map(title => ({ type: 'call', title: title + ' ' + (i + 1), command: title + ' request-' + i }))
   ).flat();
   const issued = [];
-  const keyboard = cardButtons(approvals, 'admin', b => {
+  const keyboard = cardButtons(approvals, 'admin', { command: () => undefined, issue: b => {
     issued.push(b.command);
     return 'acg:' + issued.length;
-  });
+  } });
   assert.equal(keyboard.value.value.length, 5);
   assert.ok(keyboard.value.value.every(row => row.value.length === 2));
   assert.deepEqual(
@@ -127,11 +131,55 @@ test('approval pairs and annual navigation keep their full callback arguments', 
     approvals.map(b => b.command)
   );
   assert.ok(!JSON.stringify(keyboard.value).includes('request-'));
-  const annual = { title: '我的年度报告', command: '/我的年度报告 2025' };
-  const nav = cardButtons([annual], 'u', b => {
-    assert.equal(b.command, '/我的年度报告 2025');
-    return 'aci:annual';
-  });
+  assert.ok(keyboard.value.value.every(row => row.value.every(b => b.options.type === 'call' && !b.options.autoEnter)));
+  const annual = { type: 'command', title: '我的年度报告', command: '/柠檬我的年度报告 2025' };
+  const nav = cardButtons([annual], 'u', { command: b => b.command });
+  assert.equal(nav.value.value[0].value[0].options.data, annual.command);
   assert.equal(nav.value.value[0].value[0].value, '我的年报');
   assert.deepEqual(replyTarget({ name: 'private.interaction.create', MessageId: 'm', EventId: 'e', Platform: 'qq-bot' }), { eventId: 'e' });
+});
+
+test('layout respects limits, keeps command arguments and never exposes callback payloads', () => {
+  const first = { type: 'command', title: '成员', command: '/柠檬管理成员 2' };
+  const second = { type: 'command', title: '刷新成员', command: '/柠檬管理刷新成员' };
+  const sensitive = { type: 'call', title: '同意', command: '同意 secret' };
+  const keyboard = { command: b => b.command, issue: () => assert.fail('unsupported callback') };
+  const result = layoutButtons([first, first, sensitive, second], keyboard, { permissions: false, maxButtons: 1 });
+  assert.deepEqual(result.rows, [[[first.title, first.command, 'command']]]);
+  assert.deepEqual(result.overflow, [second.command]);
+  assert.equal(layoutButtons([first, second], keyboard, { maxColumns: 1 }).rows.length, 2);
+  assert.deepEqual(layoutButtons([first], keyboard, { callbackBytes: 4 }).overflow, [first.command]);
+});
+
+test('non-QQ native image buttons and safe text fallback after rejected upload', async t => {
+  const app = createTestApp();
+  t.after(async () => {
+    await closeRenderer();
+    await app.dispose();
+    getConfig().dispose?.();
+  });
+  const event = app.events.groupMessage({ platform: 'discord', userId: 'u', groupId: 'g', botId: 'local' });
+  const formats = [];
+  app.actions.on('media.resource.capabilities', () => [
+    createResult(ResultCode.Ok, 'fixture', { usages: {}, combinations: { image: { buttonGroup: true }, text: { buttonGroup: true } } })
+  ]);
+  app.actions.on('message.send', ({ payload }) => {
+    formats.push(payload.params.format);
+    return formats.length === 1 ? [{ code: ResultCode.Fail, media: { stage: 'prepare' } }] : [createResult(ResultCode.Ok, 'sent')];
+  });
+  const nav = { type: 'command', title: '刷新成员', command: '/柠檬管理刷新成员' };
+  const card = { title: '管理面板', subtitle: '请求', rows: [], buttons: [nav, { type: 'call', title: '审批', command: '同意 secret' }] };
+  const call = await app.runHandler(async source => {
+    const result = await deliverCard({ source, card, actor: 'u', footer: '群聊管理', keyboard: { command: b => b.command },
+      commands: [nav.command], fallback: '管理面板' });
+    assert.equal(result.state, 'confirmed');
+    assert.equal(result.mode, 'text');
+  }, event);
+  assert.deepEqual(call.errors, []);
+  assert.deepEqual(formats.map(f => f.map(part => part.type)), [['Image', 'BT.group'], ['Text', 'BT.group']]);
+  for (const format of formats) {
+    const keys = JSON.stringify(format[1]);
+    assert.match(keys, /柠檬管理刷新成员/);
+    assert.doesNotMatch(keys, /secret|acg:/);
+  }
 });

@@ -1,3 +1,4 @@
+import { socialContacts } from 'alemonjs';
 import { routable, type BotRoute } from '../../infrastructure/routing.js';
 import {
   dispatchReports,
@@ -68,7 +69,7 @@ import {
   cancelContactImportJob
 } from './import-jobs.js';
 import { inspectContactImport, exportContactBundle, previewContactImport, importContactBundle } from './transfer.js';
-import { mergedDirectory, previewContactIds, importContactIds, listManualContacts, removeManualContacts } from './manual.js';
+import { knownDirectory, previewContactIds, importContactIds, listManualContacts, removeManualContacts } from './manual.js';
 import { account, owner, hash, validId, type Account } from '../../infrastructure/storage.js';
 import { sql, write } from '../../infrastructure/sql.js';
 import { config } from '../../app/config.js';
@@ -291,6 +292,11 @@ async function deliver(id: string) {
   if (!claimed) return;
   const item = claimed.items[index];
   const authorized = () => !claimed.app || permitted(claimed.app);
+  let denied = '';
+  const allowed = async () => {
+    denied = socialContacts.reason(claimed,item.target);
+    if(denied)throw Error(denied);
+  };
   let attempted = false,
     error = '账号离线或无法唯一定位';
   try {
@@ -298,6 +304,7 @@ async function deliver(id: string) {
       error = '插件推送权限已撤销';
       throw Error();
     }
+    await allowed();
     // Only local text preparation may use an observed connection. Each actual
     // bubble below always refreshes, including after a wait or account change.
     const cached = claimed.items.length > 1 && claimed.types.every((type) => type === 'text');
@@ -343,6 +350,7 @@ async function deliver(id: string) {
         error = '服务停止或推送权限已撤销';
         throw Error();
       }
+      await allowed();
       attempted = true;
       if (!(await parts[k]())) throw Error();
       // Acknowledge each bubble separately. Do not repeat a confirmed prefix.
@@ -360,6 +368,7 @@ async function deliver(id: string) {
       const live = j.items[index];
       if (live.state !== 'sending') return false;
       if (attempted) mark(live, 'unconfirmed', '平台未完整确认，重试可能重复发送');
+      else if (denied) mark(live,'failed',denied);
       else if (authorized() && live.automatic < j.maxRetries) {
         live.nextAt = Date.now() + 30000 * 2 ** live.automatic++;
         mark(live, 'waiting', error);
@@ -367,6 +376,12 @@ async function deliver(id: string) {
       return true;
     });
   }
+  try {
+    const result=(await load(id)).items[index];
+    if(result.state==='confirmed'||result.state==='failed'||result.state==='unconfirmed'){
+      socialContacts.recordDelivery(claimed,item.target,{at:Date.now(),state:result.state,detail:result.error||''});
+    }
+  } catch {console.warn('[alemonjs-console] 推送结果同步失败')}
 }
 type Options = Omit<PushInput, 'targets'>;
 export type DirectoryQuery = Account & AudienceFilter & { kind: 'friends' | 'groups' };
@@ -451,8 +466,10 @@ function filterKey(input: AudienceFilter) {
 async function audience(input: DirectoryQuery, transaction?: import('sequelize').Transaction): Promise<DirectoryPreview> {
   const a = account(input);
   const scope = directoryScope(input);
-  const data = await mergedDirectory(a, input.kind, transaction);
-  const targets = a.platform === 'qq-bot' && scope === 'group' ? data.items.filter((x) => x.manual && !x.server) : data.items;
+  const data = await knownDirectory(a, input.kind, transaction);
+  const candidates=data.items.filter(x=>!x.server);
+  const targets=candidates.filter(x=>!socialContacts.blocked(x.reach));
+  check(!candidates.length||targets.length,'所有目标均已解除关系或禁止主动消息');
   const all = [...new Map(targets.map(({ id, name }) => [id, { id, name }])).values()];
   check(all.length, '没有已同步的推送对象，请先同步列表或导入 ID');
   const { items, filter, labels, excluded } = await filterAudience(input, all, transaction);
@@ -463,7 +480,7 @@ async function audience(input: DirectoryQuery, transaction?: import('sequelize')
     items,
     filter,
     labels,
-    excluded,
+    excluded: excluded+candidates.length-targets.length,
     partial,
     count: items.length,
     updatedAt: data.updatedAt,
@@ -544,6 +561,11 @@ async function create(input: PushInput, app?: string, authorize: () => void = ()
     const content = prepareContent(blocks, list, formats);
     const createdAt = Date.now();
     const j = makeJob(a, app, requestId, createdAt, scheduleAt, maxRetries, content, list);
+    authorize();
+    for(const item of j.items){
+      const denial=socialContacts.reason(a,item.target);
+      if(denial)mark(item,'failed',denial);
+    }
     authorize();
     if (notice) j.notice = notice;
     await campaigns.create({ id, owner: owner(a), caller: callerKey(app), createdAt, fingerprint, ...fields(j) });

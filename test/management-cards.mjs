@@ -82,7 +82,7 @@ export async function checkCards({ admin, event, runAdapter, scope, sent, db, ob
             UserId: 'operator',
             IsMaster: true,
             MessageId: 'cc' + ++count,
-            MessageText: '/管理' + command
+            MessageText: '/柠檬管理' + command
           },
           key
         )
@@ -92,7 +92,7 @@ export async function checkCards({ admin, event, runAdapter, scope, sent, db, ob
           format.map(x => x.type),
           ['Image', 'Text']
         );
-        for (const b of card.buttons) assert.ok(JSON.stringify(format[1]).includes('/管理' + b.command));
+        for (const b of card.buttons) assert.ok(JSON.stringify(format[1]).includes('/柠檬管理' + b.command));
         return;
       }
       const reply = sent.length > before ? sent.at(-1).text : '';
@@ -100,7 +100,7 @@ export async function checkCards({ admin, event, runAdapter, scope, sent, db, ob
         assert.ok(reply);
         return reply;
       }
-      const keys = [...new Set(JSON.stringify(format || []).match(/acg:[a-f0-9-]+/g))];
+      const keys = format?.[1]?.value?.flatMap(row => row.value.map(b => b.options.data)) ?? [];
       if (!card || !keys.length || keys.length !== card.buttons.length)
         failures.push([command, reply.slice(0, 60), card?.title, keys.length, card?.buttons.length]);
       else {
@@ -115,10 +115,23 @@ export async function checkCards({ admin, event, runAdapter, scope, sent, db, ob
           assert.equal(card.offset, 10);
           assert.equal(card.rows.length, 2, command);
         }
-        if (command === '入群申请 2') assert.equal(card.buttons.length, 9);
+        if (command === '入群申请 2') {
+          assert.equal(card.buttons.length, 9);
+          assert.ok(keys.some(k => k.startsWith('/柠檬管理入群申请 ')));
+          assert.ok(keys.some(k => k.startsWith('acg:')));
+          card.buttons.forEach((button, i) => {
+            if (/^(同意|拒绝) /.test(button.command)) assert.match(keys[i], /^acg:/);
+          });
+        }
+        if (command === '成员 2') {
+          assert.ok(keys.includes('/柠檬管理成员 1'));
+          assert.ok(keys.includes('/柠檬管理刷新成员'));
+          assert.ok(keys.every(k => k.startsWith('/柠檬管理')));
+        }
+        if (card.layout === 'cleanup' && card.rows.length) assert.ok(keys.every(k => k.startsWith('acg:')));
         if (command === '成员 2') assert.equal(card.rows[0].value, '4020');
         assert.deepEqual(
-          keys.map(k => takeButton(g, 'operator', k)?.command),
+          keys.map(k => k.startsWith('/柠檬管理') ? k.slice('/柠檬管理'.length) : takeButton(g, 'operator', k)?.command),
           card.buttons.map(b => b.command)
         );
         const output = process.env.CONSOLE_CARD_PREVIEW_DIR;

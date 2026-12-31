@@ -1,13 +1,14 @@
 import type { EventKeys, Events } from 'alemonjs';
 import { eventNames } from './engine/event-replies.js';
 import { runRules } from './engine/index.js';
-import { helpCommand, managementCommands, statusCommand } from './command-patterns.js';
+import { cleanupRoute, commandFromRoute, groupCommand, managementRoutes } from './command-patterns.js';
 import { handleStatus } from './features/status-command.js';
 import { observeRequest } from './features/contacts/management.js';
-import { dispatchGroupCommand, processEvent } from './features/groups/engine.js';
+import { interactionRoutes } from './features/groups/interaction-chat.js';
+import { dispatchGroupButton, dispatchGroupCommand, dispatchInteraction, groupButtonPattern, processEvent } from './features/groups/engine.js';
 import { observe } from './features/contacts/worker.js';
 import { recordActivity } from './features/moderation/index.js';
-import { defineMiddleware, defineRouter, socialConversation } from 'alemonjs';
+import { defineMiddleware, defineRouter, Router, socialConversation, useEvent, useRoute } from 'alemonjs';
 import { remember, recentEnabled } from './app/lifecycle.js';
 async function observeEvent(event: Record<string, unknown>) {
   try {
@@ -63,20 +64,47 @@ export const middlewareRouter = defineMiddleware([
   }
 ]);
 
-type Handler = (event: Record<string, unknown>) => Promise<boolean>;
-function response(handle: Handler) {
-  return async () => async (event: Record<string, unknown>, next: () => Promise<void>) => {
-    if (!(await handle(event))) return next();
-  };
-}
+const router = Router.create();
+const slash = { prefixes: ['/'], stripPrefix: true };
+const fallback = { suggest: false };
 
+// Numeric day counts are embedded in the verb, not separate DSL arguments.
+router.res({ events: ['message.create'], routeText: slash, regular: cleanupRoute }, async () => async () => {
+  const [{ current }, next] = useEvent({ selects: ['message.create'] });
+  const [route] = useRoute();
+  if (!route.matched || !(await dispatchGroupCommand(current, groupCommand('/' + route.text)))) next();
+});
+
+const management = router.group({ events: ['message.create'], routeText: slash, fallback });
+management.use(managementRoutes.map(({ path, description }) => ({ path, description })), async () => async () => {
+  const [{ current }, next] = useEvent({ selects: ['message.create'] });
+  const [route] = useRoute();
+  if (!route.matched || !(await dispatchGroupCommand(current, commandFromRoute(route.key, route.rawArgs)))) next();
+});
+
+const interaction = router.group({ events: ['message.create'], routeText: slash, fallback });
+interaction.use(interactionRoutes, async () => async (event: Events['message.create']) => {
+  // useEvent().current is a snapshot; the eligibility check belongs to the original event.
+  const [, next] = useEvent({ selects: ['message.create'] });
+  const [route] = useRoute();
+  if (!route.matched || !(await dispatchInteraction(event, route))) next();
+});
+
+const status = router.group({ events: ['message.create', 'private.message.create'], routeText: slash, fallback });
+status.use({ path: '柠檬状态', description: '主人查看机器人运行状态' }, async () => async () => {
+  const [{ current }, next] = useEvent({ selects: ['message.create', 'private.message.create'] });
+  const [route] = useRoute();
+  if (!route.matched || !(await handleStatus(current, route.rawArgs))) next();
+});
+
+// Button IDs are opaque. Router.res applies the app's text prefix to interactions too.
 export const responseRouter = defineRouter([
-  { selects: ['message.create'], regular: helpCommand, handler: response(dispatchGroupCommand) },
-  ...managementCommands.map(regular => ({
-    selects: ['message.create' as const],
-    regular,
-    handler: response(dispatchGroupCommand)
-  })),
-  { selects: ['message.create', 'private.message.create'], regular: statusCommand, handler: response(handleStatus) },
-  { selects: ['private.interaction.create'], regular: /^(?:notAutoConfirmation:)?acs:/, handler: response(handleStatus) }
+  ...router.define.current,
+  {
+    selects: ['interaction.create'],
+    regular: groupButtonPattern,
+    handler: async () => async (event: Events['interaction.create'], next: () => Promise<void>) => {
+      if (!(await dispatchGroupButton(event))) return next();
+    }
+  }
 ]);

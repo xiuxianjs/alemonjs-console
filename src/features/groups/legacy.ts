@@ -82,7 +82,7 @@ function convert(c: any, s: any, g: Group) {
       : approved.template ?? '',
     ownerApproval: approved.approval === 'owner',
     welcomeMention: c.welcome?.enabled !== false && c.welcome?.mention !== false,
-    welcome: c.welcome?.enabled === false ? '' : c.welcome?.text ?? '欢迎 {user} 加入本群，可以发 /管理帮助 查看群管功能',
+    welcome: c.welcome?.enabled === false ? '' : c.welcome?.text ?? '欢迎 {user} 加入本群，可以发 /柠檬管理帮助 查看群管功能',
     leave: c.leave?.enabled ? c.leave.text ?? '{user} 退出了群聊' : '',
     verify: s.verify?.enabled ?? (v.enabled === true || v.openGroups?.map(String).includes(g.groupId) === true),
     timeout,

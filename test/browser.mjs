@@ -143,8 +143,8 @@ async function verify(page, password, screenshot, entryUrl) {
   await nav('群管中心');
   await page.getByRole("button",{name:"群聊互动",exact:true}).click();
   await text("启用本群互动与发言统计").click();
-  for(const name of ['/群聊互动 · 本群菜单','/群活跃榜 · 持续参与','/我的群名片 · 个人足迹','/群聊年度报告 · 全群回顾','/我的年度报告 · 本人回顾'])await text(name).click();
-  await text('/群周报').click();
+  for(const name of ['/柠檬互动 · 本群菜单','/柠檬活跃榜 · 持续参与','/柠檬我的群名片 · 个人足迹','/柠檬群年度报告 · 全群回顾','/柠檬我的年度报告 · 本人回顾'])await text(name).click();
+  await text('/柠檬群周报').click();
   await text('自动推送到本群').click();
   await page.getByLabel('群周报推送日期').selectOption('3');
   await page.getByLabel('群周报推送时间').fill('10:32');

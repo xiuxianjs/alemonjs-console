@@ -1,7 +1,8 @@
+import { platformCallbacks } from '../card-delivery.js';
 import { groupCommand, helpCommand } from '../../command-patterns.js';
 import {runReports,pruneReports} from './reports.js';
 import { countInteraction, inScope, pruneInteraction } from './interaction.js';
-import { handleInteraction } from './interaction-chat.js';
+import { handleInteraction, type InteractionRoute } from './interaction-chat.js';
 import { guildMemberSubjects, guildEventDetails } from 'alemonjs';
 import { support } from '../groups/support.js';
 import { clearReplies } from './details.js';
@@ -279,19 +280,59 @@ function groupContext(e: Event) {
   return { g, profile, request, userId, time, isBot };
 }
 
-export async function dispatchGroupCommand(e: Event) {
-  if (e.name !== 'message.create') return false;
+export async function dispatchGroupCommand(e: Event, parsed: ReturnType<typeof groupCommand>) {
+  if (!parsed || e.name !== 'message.create') return false;
   const context = groupContext(e);
   if (!context || context.request) return false;
   const { g, userId, isBot } = context;
   if (!validId(userId) || userId === g.botId || isBot || e.IsBot) return false;
   return serial(g, userId, async () => {
-    if (stopped || (!settings(g).rules.chat && !helpCommand.test(String(e.MessageText || '')))) return false;
-    return handleChat(g, userId, e);
+    if (stopped || (!settings(g).rules.chat && parsed.cmd !== '帮助' && parsed.cmd !== '总帮助')) return false;
+    return handleChat(g, userId, e, undefined, parsed);
+  });
+}
+
+// Only messages that passed verification and moderation may reach the interaction DSL.
+const interactionReady = new WeakMap<Event, { revision: number; actor: string }>();
+const failedReceipts = new Map<string, number>();
+
+export async function dispatchInteraction(e: Event, route: InteractionRoute) {
+  const ready = interactionReady.get(e);
+  interactionReady.delete(e);
+  const context = groupContext(e);
+  if (!ready || !context || e.name !== 'message.create') return false;
+  const { g, userId } = context;
+  if (ready.actor !== hash(directory(g), userId, String(e.ChannelId || ''))) return false;
+  return serial(g, userId, async () => {
+    if (stopped || settings(g).revision !== ready.revision) return false;
+    return handleInteraction(g, userId, e, route);
+  });
+}
+
+export const groupButtonPattern = /^(?:notAutoConfirmation:)?ac[vg]:/;
+export async function dispatchGroupButton(e: Event) {
+  const raw = String(e.MessageText || '');
+  if (e.name !== 'interaction.create' || !groupButtonPattern.test(raw)) return false;
+  const context = groupContext(e);
+  if (!context || context.request) return false;
+  const { g, userId, time, isBot } = context;
+  if (!platformCallbacks(g.platform) || !validId(userId) || userId === g.botId || isBot || e.IsBot) return false;
+  if (time > 0 && Date.now() - (time < 1e12 ? time * 1000 : time) > 120000) return false;
+  await rememberGroup(g, e);
+  return serial(g, userId, async () => {
+    const { rules, revision } = settings(g);
+    if (stopped || !revision) return false;
+    const key = raw.replace(/^notAutoConfirmation:/, '');
+    if (key.startsWith('acv:')) return rules.verify && answer(g, userId, e);
+    if (!rules.chat || !rules.cards) return false;
+    const button = takeButton(g, userId, raw);
+    return !!button && handleChat(g, userId, { ...e, MessageText: '/柠檬管理' + button.command }, raw);
   });
 }
 
 export async function processEvent(e: Event) {
+  if (e.name === 'interaction.create') return;
+  interactionReady.delete(e);
   if (stopped || !e.Platform || !e.BotId) return;
 
   const subjects = guildMemberSubjects(e);
@@ -315,7 +356,6 @@ export async function processEvent(e: Event) {
     await serial(g, 'requests', () => incoming(g, e));
     return;
   }
-  if (e.name === 'interaction.create' && !/^(?:notAutoConfirmation:)?ac[vgi]:/.test(String(e.MessageText || ''))) return;
   await rememberGroup(g, e);
 
   if (!validId(userId) || userId === g.botId || isBot || e.IsBot) return;
@@ -329,23 +369,28 @@ export async function processEvent(e: Event) {
   if (e.name === 'member.update' || !settings(g).revision) return;
   await serial(g, userId, async () => {
     if (stopped) return;
-    const { rules } = settings(g);
-    if (e.name === 'interaction.create' && /^(?:notAutoConfirmation:)?aci:/.test(String(e.MessageText || ''))) {
-      if(!rules.blacklist.includes(userId))await handleInteraction(g,userId,e);
-      return;
-    }
-    let counted=false;
-    if(e.name==='message.create' && inScope(g,e.ChannelId)){
-      const now=Date.now();
-      const stamp=time>0?(time<1e12?time*1000:time):Number(e.Timestamp);
-      counted=await countInteraction(g,userId,name,String(e.MessageId||''),String(e.ChannelId||g.groupId),
-        Number.isFinite(stamp)&&stamp<=now&&stamp>now-120000?stamp:now).catch(()=>{console.warn('[alemonjs-console] 群聊互动统计写入失败');return false;});
-    }
-    if (e.name === 'interaction.create' && /^(?:notAutoConfirmation:)?acg:/.test(String(e.MessageText || ''))) {
-      if (!rules.chat || !rules.cards || g.platform !== 'qq-bot') return;
-      const button = takeButton(g, userId, String(e.MessageText));
-      if (button) await handleChat(g, userId, { ...e, MessageText: '/管理' + button.command }, String(e.MessageText));
-      return;
+    const { rules, revision } = settings(g);
+    let eligible = false;
+    if (e.name === 'message.create' && inScope(g, e.ChannelId)) {
+      const now = Date.now();
+      const stamp = time > 0 ? (time < 1e12 ? time * 1000 : time) : Number(e.Timestamp);
+      const mid = String(e.MessageId || '');
+      const channel = String(e.ChannelId || g.groupId);
+      const receipt = mid && hash(directory(g), channel, mid);
+      const retry = receipt && (failedReceipts.get(receipt) ?? 0) > now;
+      try {
+        const fresh = await countInteraction(g, userId, name, mid, channel,
+          Number.isFinite(stamp) && stamp <= now && stamp > now - 120000 ? stamp : now);
+        eligible = fresh && !retry;
+      } catch {
+        console.warn('[alemonjs-console] 群聊互动统计写入失败');
+        // A failed transaction leaves no SQL receipt. Suppress immediate redelivery locally.
+        eligible = !retry;
+        if (receipt && !retry) {
+          if (failedReceipts.size >= 2000) failedReceipts.delete(failedReceipts.keys().next().value!);
+          failedReceipts.set(receipt, now + 120000);
+        }
+      }
     }
     if (e.name === 'member.remove') {
       markMute(g, userId);
@@ -367,7 +412,9 @@ export async function processEvent(e: Event) {
     else if (rules.verify && (await answer(g, userId, e))) return;
     else if (e.name === 'message.create') {
       if(await guard(g, userId, name, e))return;
-      if(counted&&!rules.blacklist.includes(userId))await handleInteraction(g,userId,e);
+      if (eligible && !rules.blacklist.includes(userId)) {
+        interactionReady.set(e, { revision, actor: hash(directory(g), userId, String(e.ChannelId || '')) });
+      }
     }
   });
 }
@@ -479,6 +526,7 @@ export async function stopEngine() {
   clearButtons();
   clearReplies();
   expireMutes(Infinity);
+  failedReceipts.clear();
   resetChat();
   clearObserved();
 }

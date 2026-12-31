@@ -72,9 +72,9 @@ function Badge({ label, qq }: { label: string; qq: boolean }) {
 function Tools({ card, qq }: { card: Card; qq: boolean }) {
   const help = card.title === '管理帮助';
   const queries = [
-    ['发言榜', '/管理发言榜 7'],
-    ['潜水榜', '/管理潜水榜 7'],
-    ['管理面板', '/管理面板']
+    ['发言榜', '/柠檬管理发言榜 7'],
+    ['潜水榜', '/柠檬管理潜水榜 7'],
+    ['管理面板', '/柠檬管理面板']
   ];
   return (
     <>
@@ -99,7 +99,7 @@ function Tools({ card, qq }: { card: Card; qq: boolean }) {
             <Badge label={label} qq={qq} />
             <div>
               <b>{label}</b>
-              <small>{help ? '/管理' + value : value}</small>
+              <small>{value}</small>
             </div>
           </div>
         ))}

@@ -1,4 +1,4 @@
-import { Format, ResultCode, useMedia, useMessage } from 'alemonjs';
+import { type MediaCapabilities, Format, getConfigValue, ResultCode, useMedia, useMessage } from 'alemonjs';
 import { imageSize } from 'image-size';
 import type { Card } from './groups/cards.js';
 import { renderCard } from './groups/render.js';
@@ -11,8 +11,12 @@ type Options = {
   card: Card;
   footer: string;
   actor: string;
-  issue?: (button: Button) => string;
+  keyboard?: {
+    command: (button: Button) => string;
+    issue?: (button: Extract<Button, { type: 'call' }>) => string;
+  };
   commands: string[];
+  fallback: string;
   authorize?: () => void;
   direct?: (format: Format) => Promise<readonly Receipt[]>;
   delivered?: (receipts: readonly Receipt[]) => void;
@@ -29,18 +33,86 @@ const titles = new Map([
   ['我的年度报告', '我的年报']
 ]);
 
-export function cardButtons(buttons: Card['buttons'], actor: string, issue: (button: Button) => string) {
+export function commandText(text: string) {
+  const apps = getConfigValue().apps;
+  const app = apps && !Array.isArray(apps) && apps['alemonjs-console'];
+  const policy = app && typeof app === 'object' && app.command;
+  return policy && text.startsWith('/') ? policy.prefix + (policy.space ? ' ' : '') + text.slice(1) : text;
+}
+
+type Rules = NonNullable<MediaCapabilities['combinations']>;
+type Limits = NonNullable<Rules['buttonGroup']>;
+type Keyboard = NonNullable<Options['keyboard']>;
+
+// Keep this in sync with the incoming interaction route. Media support alone
+// does not mean an adapter can return a verified group action.
+export const platformCallbacks = (platform: string) => platform === 'qq-bot';
+
+export function layoutButtons(buttons: Card['buttons'], keyboard: Keyboard, limits: Limits = {}) {
+  const seen = new Set<string>();
+  const rows: ButtonRow[] = [];
+  const overflow: string[] = [];
+  const columns = Math.min(5, limits.maxColumns ?? 5);
+  const maxRows = Math.min(5, limits.maxRows ?? 5);
+  const maxButtons = Math.min(columns * maxRows, limits.maxButtons ?? 25);
+  let used = 0;
+  let width = 0;
+  let previous: Button['type'] | undefined;
+  for (const button of buttons) {
+    const { type } = button;
+    if (type === 'call' && (!keyboard.issue || limits.permissions === false || (limits.callbackBytes ?? Infinity) < 40)) continue;
+    const value = type === 'command' ? commandText(keyboard.command(button)) : button.command;
+    const key = type + ':' + value;
+    if (!value.trim() || seen.has(key)) continue;
+    seen.add(key);
+    const label = titles.get(button.title) ?? button.title;
+    const size = Array.from(label).length + 1;
+    const last = rows.at(-1);
+    const newRow =
+      !last || type !== previous || last.length >= Math.min(columns, type === 'call' ? 2 : 3) ||
+      (type === 'command' && width + size > 12);
+    if (
+      used >= maxButtons ||
+      (newRow && rows.length >= maxRows) ||
+      (type === 'command' && Buffer.byteLength(value) > (limits.callbackBytes ?? Infinity))
+    ) {
+      if (type === 'command') overflow.push(value);
+      continue;
+    }
+    if (newRow) {
+      rows.push([]);
+      width = 0;
+    }
+    const data = type === 'command' ? value : keyboard.issue!(button);
+    rows[rows.length - 1].push([label, data, type]);
+    previous = type;
+    width += size;
+    used++;
+  }
+  return { rows, overflow };
+}
+
+export function cardButtons(buttons: Card['buttons'], actor: string, keyboard: Keyboard) {
+  return buttonGroup(layoutButtons(buttons, keyboard).rows, actor);
+}
+
+type ButtonRow = [title: string, data: string, type: 'command' | 'call'][];
+
+export function buttonGroup(rows: ButtonRow[], actor: string) {
   const group = Format.createButtonGroup();
-  // Keep approval pairs together. Short navigation labels can share a three-column row.
-  const columns = buttons.every(b => Array.from(b.title).length <= 2) ? 3 : 2;
-  buttons.slice(0, columns * 5).forEach((button, index) => {
-    if (index % columns === 0) group.addRow();
-    group.addButton(titles.get(button.title) ?? button.title, issue(button), {
-      type: 'call',
-      style: index < columns ? 'blue' : 'gray',
-      rawData: {},
-      permission: actor ? { type: 0, userIds: [actor] } : { type: 1 }
-    });
+  rows.forEach((row, index) => {
+    group.addRow();
+    for (const [title, data, type] of row) {
+      group.addButton(title, data, {
+        type,
+        // The public prefix was already applied, including for scheduled messages.
+        commandTarget: false,
+        autoEnter: type === 'command',
+        style: index === 0 ? 'blue' : 'gray',
+        rawData: {},
+        permission: actor ? { type: 0, userIds: [actor] } : { type: 1 }
+      });
+    }
   });
   return group;
 }
@@ -49,26 +121,51 @@ const retryReasons = new Set(['MESSAGE_COMBINATION_UNSUPPORTED', 'MEDIA_QUOTA_EX
 
 // Only an explicit pre-delivery failure or a local rendering error allows a text fallback.
 export async function deliverCard(options: Options) {
-  const { source, card, footer, actor, issue, commands, authorize, direct, delivered } = options;
-  const media = source.Platform === 'qq-bot' && issue && card.buttons.length ? useMedia(source)[0] : undefined;
-  const [image, capabilities] = await Promise.all([renderCard(card, footer, 'webp', source.Platform).catch(() => undefined), media?.capabilities().catch(() => null)]);
+  const { source, card, footer, actor, keyboard: actions, commands, authorize, direct, delivered } = options;
+  const media = actions && card.buttons.length ? useMedia(source)[0] : undefined;
+  const [image, capabilities] = await Promise.all([
+    renderCard(card, footer, 'webp', source.Platform).catch(() => undefined),
+    media?.capabilities().catch(() => null)
+  ]);
   const caps = capabilities?.data?.combinations;
-  const keyboard = media && !caps?.buttonGroup?.asText && (caps?.image?.buttonGroup !== false || caps?.markdown?.buttonGroup === true);
-  if (!image) return;
+  const limits = caps?.buttonGroup;
+  const native = actions && !limits?.asText && limits?.placement !== 'text';
+  const imageKeys = native && caps?.image?.buttonGroup === true && !limits?.textFor?.includes('image') && limits?.maxImages !== 0;
+  const markdownKeys = native && !imageKeys && caps?.markdown?.buttonGroup === true;
   const message = useMessage(source)[0];
-  for (const buttons of keyboard ? [true, false] : [false]) {
+  const plainCommands = [...new Set(commands.map(commandText))];
+  const attempts: ('imageKeys' | 'image' | 'textKeys')[] = [];
+  if (image) {
+    if (imageKeys || markdownKeys) attempts.push('imageKeys');
+    attempts.push('image');
+  }
+  if (native && caps?.text?.buttonGroup === true) attempts.push('textKeys');
+  let skipImage = false;
+  for (const attempt of attempts) {
+    if (skipImage && attempt === 'image') continue;
+    const text = attempt === 'textKeys';
     const format = Format.create();
-    if (buttons && media && caps?.image?.buttonGroup === false) {
+    const layout = attempt !== 'image' && actions
+      ? layoutButtons(card.buttons, text ? { command: actions.command } : actions, limits)
+      : undefined;
+    if (layout && !layout.rows.length) continue;
+    if (text) {
+      // Never issue approval or moderation tickets without the original preview.
+      const missing = layout?.overflow.filter(command => !options.fallback.split('\n').includes(command)) ?? [];
+      format.addText([options.fallback, ...missing].join('\n'));
+    } else if (layout && markdownKeys && media && image) {
       const md = Format.createMarkdown();
       const { width, height } = imageSize(image);
       md.addImage(media.create({ data: image.toString('base64') }), { width, height });
+      if (layout.overflow.length) md.addContent('\n' + layout.overflow.join('\n'));
       format.addMarkdown(md);
-    } else {
+    } else if (image) {
       format.addImage(image);
-      if (!buttons && (media || card.layout === 'cleanup') && commands.length) format.addText(commands.join('\n'));
+      const hints = layout ? layout.overflow : media || card.layout === 'cleanup' ? plainCommands : [];
+      if (hints.length) format.addText(hints.join('\n'));
     }
-    if (buttons && issue) format.addButtonGroup(cardButtons(card.buttons, actor, issue));
-    const mode = buttons ? 'buttons' : 'image';
+    if (layout) format.addButtonGroup(buttonGroup(layout.rows, limits?.permissions === false ? '' : actor));
+    const mode = text ? 'text' : layout ? 'buttons' : 'image';
     authorize?.();
     let receipts: readonly Receipt[];
     try {
@@ -82,6 +179,6 @@ export async function deliverCard(options: Options) {
     const first = receipts.length === 1 ? receipts[0] : undefined;
     const rejected = first && (first.media?.stage === 'prepare' || first.media?.rejectedBeforeDelivery === true || first.message === '媒体上传失败');
     if (!rejected) return { state: 'unconfirmed', mode, code: first?.code } as const;
-    if (!buttons || !retryReasons.has(first.media?.reason ?? '')) return;
+    if (attempt === 'imageKeys') skipImage = !retryReasons.has(first.media?.reason ?? '');
   }
 }

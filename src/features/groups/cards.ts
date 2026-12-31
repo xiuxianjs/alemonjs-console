@@ -1,5 +1,5 @@
-import { action, pages, panel } from './management-cards.js';
-import { deliverCard } from '../card-delivery.js';
+import { action, callback, pages, panel } from './management-cards.js';
+import { commandText, deliverCard, platformCallbacks } from '../card-delivery.js';
 import { support } from './support.js';
 import { rememberReply } from './details.js';
 import { randomUUID } from 'node:crypto';
@@ -13,7 +13,7 @@ import { getJoinPolicy } from './policy.js';
 
 export type CardQuery = Group & { view: 'help' | 'panel' | 'ranking' | 'inactive' | 'requests' | 'policy'; days?: number; page?: number };
 type Row = { label: string; value: string };
-type Button = { title: string; command: string; muteId?: string };
+type Button = ReturnType<typeof action> | ReturnType<typeof callback>;
 export type Card = {
   layout?: 'list' | 'result' | 'words' | 'cleanup';
   offset?: number;
@@ -24,10 +24,10 @@ export type Card = {
   trend?: { label: string; counts: number[] };
 };
 const navigation = [
-  { title: '发言榜', command: '发言榜 7' },
-  { title: '潜水榜', command: '潜水榜 7' },
-  { title: '入群申请', command: '入群申请' },
-  { title: '审批策略', command: '自动审批' }
+  action('发言榜', '发言榜 7'),
+  action('潜水榜', '潜水榜 7'),
+  action('入群申请', '入群申请'),
+  action('审批策略', '自动审批')
 ];
 export async function getGroupCard(input: CardQuery): Promise<Card> {
   const g = group(input),
@@ -47,15 +47,15 @@ export async function getGroupCard(input: CardQuery): Promise<Card> {
   if (view === 'help')
     return {
       title: '管理帮助',
-      subtitle: '指令以 /管理 开头 · 发送 /管理帮助 文字 查看完整列表',
+      subtitle: '指令以 /柠檬管理 开头 · 发送 /柠檬管理帮助 文字 查看完整列表',
       rows: [
-        { label: '查看群状态', value: '面板' },
-        ...(support(g.platform).managed ? [{ label: '按成员管理', value: '禁言 ID 10m' }] : []),
-        ...(approval ? [{ label: '查看申请', value: '入群申请' }] : []),
-        { label: '发言统计', value: '发言榜 7' },
-        { label: '昵称历史', value: '查昵称 ID' }
+        { label: '查看群状态', value: '/柠檬管理面板' },
+        ...(support(g.platform).managed ? [{ label: '按成员管理', value: '/柠檬管理禁言 ID 10m' }] : []),
+        ...(approval ? [{ label: '查看申请', value: '/柠檬管理入群申请' }] : []),
+        { label: '发言统计', value: '/柠檬管理发言榜 7' },
+        { label: '昵称历史', value: '/柠檬管理查昵称 ID' }
       ],
-      buttons: [{ title: '管理面板', command: '面板' }, { title: '发言榜', command: '发言榜 7' }, ...shortcuts]
+      buttons: [action('管理面板', '面板'), action('发言榜', '发言榜 7'), ...shortcuts]
     };
   if (view === 'ranking' || view === 'inactive') {
     const inactive = view === 'inactive',
@@ -88,8 +88,8 @@ export async function getGroupCard(input: CardQuery): Promise<Card> {
       buttons: !r.requestButtons
         ? []
         : items.slice(0, 5).flatMap((x, i) => [
-            { title: '同意 ' + (i + 1), command: '同意 ' + x.id },
-            { title: '拒绝 ' + (i + 1), command: '拒绝 ' + x.id }
+            callback('同意 ' + (i + 1), '同意 ' + x.id),
+            callback('拒绝 ' + (i + 1), '拒绝 ' + x.id)
           ])
     };
   }
@@ -98,10 +98,10 @@ export async function getGroupCard(input: CardQuery): Promise<Card> {
       { label: '本地白名单审批', value: r.autoApprove ? '已开启' : '已关闭' },
       { label: '白名单成员', value: r.allow.length + ' 人' }
     ];
-    const buttons = [panel];
+    const buttons: Button[] = [panel];
     if (g.platform === 'qq-bot') {
       const p = await getJoinPolicy(g);
-      if (!p.shared) buttons.push(p.enabled ? action('关闭审批', '自动审批 关闭') : action('开启审批', '自动审批 开启'));
+      if (!p.shared) buttons.push(p.enabled ? callback('关闭审批', '自动审批 关闭') : callback('开启审批', '自动审批 开启'));
       rows.push(
         { label: 'QQ 平台策略', value: p.enabled ? '已开启' : '已关闭' },
         { label: '策略范围', value: p.shared ? '多群共享' : p.id ? '当前群' : '未设置' }
@@ -142,9 +142,9 @@ export function takeButton(g: Group, u: string, raw: string, consume = false) {
   if (consume) tokens.delete(key);
   return b;
 }
-export function issueButton(g: Group, actor: string, command: string, muteId?: string, interactive = false) {
+export function issueButton(g: Group, actor: string, command: string, muteId?: string) {
   if (tokens.size >= 2000) tokens.delete(tokens.keys().next().value!);
-  const key = (interactive ? 'aci:' : 'acg:') + randomUUID();
+  const key = 'acg:' + randomUUID();
   tokens.set(key, { actor, command, muteId, scope: directory(g), until: Date.now() + 300000, revision: settings(g).revision });
   return key;
 }
@@ -155,26 +155,17 @@ export const transport = {
     const rules = settings(g).rules;
     const showCard = interactive ? rules.interactionCards : rules.cards;
     const cleanup = card.layout === 'cleanup' && !!card.rows.length;
-    const commands = cleanup
-      ? card.buttons.map(b => '/管理' + b.command)
-      : card.buttons
-          .filter(
-            b =>
-              !b.muteId &&
-              (interactive
-                ? b.command.startsWith('/')
-                : /^(?:(?:面板|统计|群信息|进群验证|开关|刷屏设置|自动审批|违禁词)|(?:成员|管理员|黑名单|禁言状态|验证状态|入群申请|(?:发言榜|潜水榜)(?: \d+)?|违禁词 列表)(?: \d+)?)$/.test(
-                    b.command
-                  )) &&
-              !card.rows.some(row => row.label === b.command)
-          )
-          .map(b => (interactive ? b.command : '/管理' + b.command));
+    const command = (b: Button) => interactive ? b.command : '/柠檬管理' + b.command;
+    // Cleanup plans have a separate, actor-bound confirmation code for clients without buttons.
+    const commands = card.buttons
+      .filter(b => cleanup || (b.type === 'command' && !card.rows.some(row => row.label === b.command)))
+      .map(command);
     const fallback = [
       card.title,
       card.subtitle,
       ...card.rows.map((x, i) => (interactive ? '' : (card.offset ?? 0) + i + 1 + '. ') + x.label + '  ' + x.value),
       ...(card.trend ? [card.trend.label + '：' + card.trend.counts.join(' · ')] : []),
-      ...commands
+      ...commands.map(commandText)
     ].join('\n');
     if (showCard || (!event && !interactive)) {
       const platform = support(g.platform);
@@ -186,7 +177,12 @@ export const transport = {
         authorize,
         commands,
         footer: interactive ? '群聊互动' : '群聊管理',
-        issue: enabled ? b => issueButton(g, actor, b.command, b.muteId, interactive) : undefined,
+        fallback,
+        keyboard: enabled ? {
+          command,
+          // Only adapters with a matching interaction route may receive opaque tickets.
+          issue: platformCallbacks(g.platform) ? b => issueButton(g, actor, b.command, b.muteId) : undefined
+        } : undefined,
         direct:
           platform.room || platform.guild || platform.v12
             ? format => MessageDirect.create().sendToChannel({ SpaceId: source.ChannelId, BotId: g.botId, format })
