@@ -1,0 +1,11 @@
+import { type Account } from '../../infrastructure/storage.js';
+import { platform } from '../../infrastructure/platform.js';
+export declare function available(a: Account): boolean;
+export declare function routingBlocked(a: Account): boolean;
+export declare function observe(a: Account, event: string, groupId?: string): void;
+export declare function refreshGroup(a: Account, groupId: string): void;
+export declare function reconcileAccounts(found: Awaited<ReturnType<typeof platform.discover>>): void;
+export declare function queueDue(signal: AbortSignal, now?: number): Promise<void>;
+export declare function wakeSync(): void;
+export declare function startWorker(): Promise<void>;
+export declare function stopWorker(): Promise<void>;

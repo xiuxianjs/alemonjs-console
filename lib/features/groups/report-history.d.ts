@@ -1,0 +1,53 @@
+import { type Group } from './rules.js';
+import { type ReportKind } from './report-settings.js';
+export declare const states: readonly ["pending", "confirmed", "failed", "unconfirmed"];
+export type ReportRun = {
+    id: string;
+    kind: ReportKind;
+    started: number;
+    state: (typeof states)[number];
+    source: 'scheduled' | 'manual' | 'test' | 'retry' | 'resend' | 'legacy';
+    from: number;
+    until: number;
+    zone: number;
+    channelId: string;
+    revision: number;
+    mode: string;
+    reason: string;
+    parent: string;
+    test: boolean;
+    finished: number;
+};
+export type ReportHistoryQuery = Group & {
+    kind?: ReportKind;
+    state?: ReportRun['state'];
+    from?: number;
+    until?: number;
+    offset?: number;
+    limit?: number;
+};
+export declare function childId(id: string): string;
+export declare function readRun(g: Group, id: string): Promise<ReportRun | undefined>;
+export declare function listGroupReportRuns(q: ReportHistoryQuery): Promise<{
+    total: number;
+    items: {
+        retryable: boolean;
+        id: string;
+        kind: ReportKind;
+        started: number;
+        state: (typeof states)[number];
+        source: "scheduled" | "manual" | "test" | "retry" | "resend" | "legacy";
+        from: number;
+        until: number;
+        zone: number;
+        channelId: string;
+        revision: number;
+        mode: string;
+        reason: string;
+        parent: string;
+        test: boolean;
+        finished: number;
+    }[];
+}>;
+export declare function claim(g: Group, r: ReportRun, check: () => void): Promise<void>;
+export declare function finish(r: ReportRun): Promise<ReportRun>;

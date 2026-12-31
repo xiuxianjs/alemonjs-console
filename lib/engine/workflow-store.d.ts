@@ -1,0 +1,21 @@
+import type { WorkflowAction, Workflow, Operation, Destination } from './types.js';
+export declare const hookFile: (id: string) => string;
+export declare function outputText(value: unknown): string;
+export declare function capabilities(): {
+    id: string;
+    app: string;
+    title: string;
+    example: string;
+    action: WorkflowAction;
+}[];
+export declare function field(v: unknown, label: string, max?: number, optional?: boolean): string;
+export declare function destination(d: Destination): Destination;
+export declare function operations(steps: Workflow['steps']): Operation[];
+export declare function validateFlow(w: Workflow): Workflow;
+type Kind = Workflow['trigger']['kind'];
+export declare function watchSchedule(listener?: (enabled: boolean) => void): void;
+export declare function activeFlows(kind: Kind): readonly Workflow[];
+export declare function storedTimers(): Workflow[];
+export declare function flows(refresh?: boolean): Workflow[];
+export declare function saveFlows(input: unknown): void;
+export {};
