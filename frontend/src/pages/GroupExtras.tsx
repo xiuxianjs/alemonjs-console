@@ -16,6 +16,7 @@ type Props = {
   caps: Capabilities;
   group: Group;
   migrate: boolean;
+  legacyGroups: { groupId: string; imported: boolean }[];
   request: Request;
   wait: (v: boolean) => void;
   busy: boolean;
@@ -50,12 +51,12 @@ function Counters({ stats }: { stats: Totals }) {
     </div>
   );
 }
-export function GroupExtras({ caps, group: g, migrate, request, wait, busy, move, refresh }: Props) {
+export function GroupExtras({ caps, group: g, migrate, legacyGroups, request, wait, busy, move, refresh }: Props) {
   const ask = useConfirm();
   const [status, report] = useState(''),
     [data, show] = useState<Legacy>(),
     [summary, count] = useState<Totals>(),
-    [options, place] = useState<{ groupId: string; imported: boolean }[]>([]),
+    [options, place] = useState(legacyGroups),
     [search, find] = useState('');
   const [meta, describe] = useState<{ name: string; memberCount: number; description: string; ownerId: string }>(),
     [bot, identity] = useState<{ role: string; permissions: string[]; receiveMode: string; proactive: string }>(),
@@ -66,18 +67,7 @@ export function GroupExtras({ caps, group: g, migrate, request, wait, busy, move
   const title = [g.platform, g.botId, g.groupId].join(' / ');
   useEffect(() => {
     let live = true;
-    if (migrate)
-      request<{ items: typeof options }>('listLegacyGroups', { platform: g.platform, botId: g.botId })
-        .then((x) => {
-          if (live) {
-            place(x.items);
-            if (!x.items.length) report('未发现旧群文件，请核对 legacyRoot 是否指向运行中的旧插件目录。');
-          }
-        })
-        .catch((e) => {
-          if (live) report(String(e));
-        });
-    else if (caps.items.some((x) => x.key === 'rules'))
+    if (!migrate && caps.items.some((x) => x.key === 'rules'))
       Promise.all([
         permitted('groups.groupStats') ? request<Totals>('groupStats', g) : undefined,
         permitted('groups.getGroupRules') ? request<{ rules: Rules }>('getGroupRules', g) : undefined
@@ -396,7 +386,7 @@ export function GroupExtras({ caps, group: g, migrate, request, wait, busy, move
                 )}
                 <div className='grid gap-2 sm:grid-cols-[1fr_auto]'>
                   <Input
-                    placeholder='成员 ID'
+                    aria-label='成员 ID' placeholder='成员 ID'
                     value={uid}
                     onInput={(e) => {
                       fill(e.currentTarget.value.trim());
@@ -428,6 +418,7 @@ export function GroupExtras({ caps, group: g, migrate, request, wait, busy, move
                     <h3>{feature('card') ? '群与成员设置' : '修改群名'}</h3>
                     {feature('card') && <small>成员操作使用上方成员 ID。名片和头衔留空可清除。平台管理员与插件授权独立。</small>}
                     <Input
+                      aria-label={feature('card') ? '新群名、名片或头衔' : '新群名'}
                       placeholder={feature('card') ? '新群名、名片或头衔' : '新群名'}
                       maxLength={128}
                       value={value}

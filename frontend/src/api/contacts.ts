@@ -27,6 +27,7 @@ export async function contacts<T>(
     ...(kind === 'requestAccounts' ? { requests: 'true' } : {}),
     groupId,
     all: all ? '1' : '0',
+    delivery: all && (kind === 'friends' || kind === 'groups') ? '1' : '0',
     platform: bot?.Platform ?? '',
     botId: bot?.BotId ?? '',
     search,

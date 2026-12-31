@@ -74,7 +74,7 @@ export function DataTable<T>({ label, columns, rows, filterKey }: Props<T>) {
               const n = columns.indexOf(c) + 1;
               const Icon = sort === n ? ArrowUp : sort === -n ? ArrowDown : ArrowUpDown;
               return (
-                <TableHead key={c.label} scope='col' aria-sort={sort === n ? 'ascending' : sort === -n ? 'descending' : 'none'}>
+                <TableHead key={c.label} scope='col' aria-sort={sort === n ? 'ascending' : sort === -n ? 'descending' : undefined}>
                   <Button variant='ghost' size='sm' onClick={() => change(sort === n ? -n : sort === -n ? 0 : n)}>
                     {c.label}
                     <Icon aria-hidden='true' />

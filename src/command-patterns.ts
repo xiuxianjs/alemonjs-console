@@ -47,13 +47,16 @@ export const managementRoutes = [
   { path: '柠檬帮助', cmd: '总帮助', description: '查看柠檬插件帮助' },
   ...Object.entries(commands).map(([cmd, description]) => ({ path: '柠檬管理' + cmd, cmd, description }))
 ];
+export const shortGroupRoute = new RegExp('^群管(?:' + Object.keys(commands).join('|') + ')?(?:\\s+.*)?$', 'u');
 const paths = new Map(managementRoutes.map(({ path, cmd }) => [path, cmd]));
 export const cleanupCommand = /^(?:查看|清理)(从未|\d+天未)发言的人$/;
-export const cleanupRoute = /^柠檬管理(?:查看|清理)(?:从未|\d+天未)发言的人(?:\s+.*)?$/u;
-export const helpCommand = /^\/柠檬(?:帮助|管理帮助(?:\s+文字)?)$/u;
+export const cleanupRoute = /^(?:群管|柠檬管理)(?:查看|清理)(?:从未|\d+天未)发言的人(?:\s+.*)?$/u;
+export const helpCommand = /^\/(?:柠檬帮助|群管|(?:柠檬管理|群管)帮助(?:\s+文字)?)$/u;
 export const statusCommand = /^\/柠檬状态(?:\s+(概览|账号|应用|今日|异常))?$/;
 
 export function commandFromRoute(path: string, args: string[]) {
+  if (path === '群管') path = '群管帮助';
+  if (path.startsWith('群管')) path = '柠檬管理' + path.slice(2);
   const cmd = paths.get(path) ?? (cleanupRoute.test(path) ? path.slice('柠檬管理'.length) : undefined);
   if (!cmd || (cmd === '总帮助' && args.length)) return;
   if (cmd === '帮助' && args.length && (args.length !== 1 || args[0] !== '文字')) return;
@@ -62,7 +65,7 @@ export function commandFromRoute(path: string, args: string[]) {
 
 export function groupCommand(text: string) {
   const raw = text.trim();
-  if (!raw.startsWith('/柠檬')) return;
+  if (!raw.startsWith('/柠檬') && !raw.startsWith('/群管')) return;
   const [path, ...args] = raw.slice(1).split(/\s+/);
   return commandFromRoute(path, args);
 }

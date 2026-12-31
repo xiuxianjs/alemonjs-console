@@ -1,5 +1,5 @@
 import { Op } from 'sequelize';
-import { config } from '../../app/config.js';
+import { collecting } from '../../app/config.js';
 import { hash, validId } from '../../infrastructure/storage.js';
 import { sql, write } from '../../infrastructure/sql.js';
 import { directory, group, type Group } from './rules.js';
@@ -35,7 +35,7 @@ function changed(g: Group, userId: string, raw: string, old?: Speaker) {
   return row;
 }
 export async function trackSpeaker(g: Group, u: string, name: string, message: boolean, mid: string) {
-  if (!config().activity) return;
+  if (!collecting('activity')) return;
   const { speakers } = await sql();
   await write(async () => {
     const old = (await speakers.findByPk(hash(directory(g), u)))?.get() as Speaker | undefined;
@@ -51,7 +51,7 @@ export async function trackSpeaker(g: Group, u: string, name: string, message: b
   });
 }
 export async function captureNames(g: Group, rows: { id: string; name: string }[]) {
-  if (!config().activity) return;
+  if (!collecting('activity')) return;
   const { speakers } = await sql();
   for (let i = 0; i < rows.length; i += 200) {
     const part = rows.slice(i, i + 200).filter((r) => r.name && r.name !== r.id && r.id !== g.botId);
@@ -69,7 +69,7 @@ export async function getNicknameHistory(input: Group & { userId: string }) {
     u = input.userId;
   if (!validId(u)) throw Error('请指定成员 ID');
   const row = await (await sql()).speakers.findByPk(hash(directory(g), u));
-  return { enabled: !!config().activity, userId: u, items: JSON.parse(String(row?.get('history') || '[]')) as Nick[] };
+  return { enabled: !!collecting('activity'), userId: u, items: JSON.parse(String(row?.get('history') || '[]')) as Nick[] };
 }
 export async function listSpeakers(input: Group & { days?: number; inactive?: boolean; limit?: number; offset?: number }) {
   const g = group(input),
@@ -105,7 +105,7 @@ export async function listSpeakers(input: Group & { days?: number; inactive?: bo
     offset
   });
   return {
-    enabled: !!config().activity,
+    enabled: !!collecting('activity'),
     total: count,
     items: rows.map((x) => ({
       userId: String(x.get('userId')),

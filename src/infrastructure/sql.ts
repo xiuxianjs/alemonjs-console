@@ -25,6 +25,12 @@ async function open() {
     return db.models[name] ?? db.define(name, fields, { ...settings, indexes: indexes.map((fields) => ({ fields })) });
   }
   try {
+    const chatMessages = model('ac_chat_messages', {
+      id: { ...primary },
+      room: D.STRING(64),
+      at: D.BIGINT,
+      body: D.TEXT
+    }, [['room', 'at', 'id'], ['at']]);
     const sets = model(
       'ac_directories',
       {
@@ -348,6 +354,7 @@ async function open() {
       speakers,
       imports,
       coverage,
+      chatMessages,
       rooms,
       rules,
       requests,
@@ -401,6 +408,7 @@ async function open() {
       speakers,
       imports,
       coverage,
+      chatMessages,
       rooms,
       rules,
       requests,

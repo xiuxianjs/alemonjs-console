@@ -16,6 +16,12 @@ try {
   const { sync } = await import('../lib/features/contacts/index.js');
   const a = { platform: 'onebot', botId: '42' };
   const {remember,flush}=await import('../lib/app/lifecycle.js');
+  const { recordChat } = await import('../lib/features/contacts/chat.js');
+  const address = {...a,scope:'group',id:'777',destination:{scope:'group',id:'777'}};
+  const event = {UserId:'333',UserName:'测试成员',MessageText:'网页关闭期间收到的群消息',MessageId:'browser-offline'};
+  await recordChat(address,event);
+  await recordChat(address,event);
+  await recordChat({...address,scope:'user',destination:{scope:'user',id:'777'}},{...event,MessageText:'私聊隔离测试'});
   remember(a,'user','777','会话好友','','',{scope:'user',id:'777'});
   remember(a,'group','777','会话群聊','','',{scope:'group',id:'777'});
   remember({platform:'zulip',botId:'42'},'group','project','话题会话','','',{scope:'group',id:'project',topic:'事故调查'});
@@ -140,7 +146,27 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('已确认本次异常',alertDialog).waitFor();
   await alertDialog.getByRole('button',{name:'关闭'}).click();
   await warning.waitFor({state:'hidden'});
-  await nav('群管中心');
+  assert.equal(await text('群管中心', page.locator('nav')).count(), 0);
+  await nav('群聊管理');
+  const manage = name => page.getByRole('button', { name, exact: true }).click();
+  const searchGroup = page.getByPlaceholder('搜索名称或 ID');
+  await manage('群管理');
+  await page.waitForURL('**/#/moderation?platform=onebot&botId=42&groupId=19');
+  await page.reload();
+  await text('累计处置').waitFor();
+  const sections = page.getByRole('group', { name: '群管理功能' });
+  assert.deepEqual(await sections.locator('button').allTextContents(), ['群概览','群管理设置','入群申请','成员管理','活跃统计','处置记录']);
+  await manage('返回群列表');
+  await searchGroup.fill('测试群');
+  await manage('群管理');
+  await text('累计处置').waitFor();
+  await page.goBack();
+  await page.waitForFunction(() => document.querySelector('input[placeholder="搜索名称或 ID"]')?.value === '测试群');
+  await searchGroup.fill('');
+  await page.goForward();
+  await manage('处置记录');
+  await page.getByLabel('筛选记录状态').waitFor();
+  await manage('群管理设置');
   await page.getByRole("button",{name:"群聊互动",exact:true}).click();
   await text("启用本群互动与发言统计").click();
   for(const name of ['/柠檬互动 · 本群菜单','/柠檬活跃榜 · 持续参与','/柠檬我的群名片 · 个人足迹','/柠檬群年度报告 · 全群回顾','/柠檬我的年度报告 · 本人回顾'])await text(name).click();
@@ -172,6 +198,8 @@ async function verify(page, password, screenshot, entryUrl) {
   if (await page.getByLabel('群周报推送日期').inputValue() !== '3' || await page.getByLabel('群周报推送时间').inputValue() !== '10:32') throw Error('周报时间未保存');
   await page.getByRole("button",{name:"分群配置",exact:true}).click();
   await text('启用入群验证').click();
+  await manage('返回群列表');
+  await text('取消',page.getByRole('alertdialog')).click();
   for (const name of ['平台审批', '平台黑名单', '按钮数量', '申请通知和列表显示审批按钮'])
     if (await text(name).count()) throw Error('OneBot 展示了不支持的功能 ' + name);
   await text('欢迎或验证成功时提及新成员').click();
@@ -199,6 +227,8 @@ async function verify(page, password, screenshot, entryUrl) {
   if (!(await text('修改群名').isEnabled())) throw Error('缺少修改群名操作');
   await text('修改群名').click();
   await page.getByRole('alertdialog').getByRole('button', { name: '取消' }).click();
+  await manage('群管理设置');
+  await text('高级设置').click();
   await text('旧版迁移').click();
   await text('预览当前群').click();
   await page.getByText(/保留本群全部现有规则/).waitFor();
@@ -217,20 +247,24 @@ async function verify(page, password, screenshot, entryUrl) {
     (await page.getByLabel('本地黑名单 ID（每行一个）').inputValue()) !== '1002'
   )
     throw Error('group access lost');
-  await text('发言与昵称').click();
+  await manage('活跃统计');
   await text('发言榜').click();
   await text('查昵称').first().click();
   await page
     .getByText(/测试旧昵称/)
     .first()
     .waitFor();
-  await text('管理卡片').click();
+  await manage('群概览');
+  await text('手动发送群消息').click();
   await text('预览卡片').click();
   await page.waitForFunction(() => document.querySelector('img[alt="管理卡片预览"]')?.naturalWidth === 820);
   const cardUrl = await page.locator('img[alt="管理卡片预览"]').getAttribute('src');
   const mime = await page.evaluate(async url => (await (await fetch(url)).blob()).type, cardUrl);
   if (mime !== 'image/png') throw Error('管理卡片预览未保留 PNG 格式');
-  await text('成员清理').click();
+  await manage('成员管理');
+  await manage('昵称历史');
+  await text('查询昵称历史').waitFor();
+  await manage('成员清理');
   await page.waitForFunction(url => fetch(url).then(() => false, () => true), cardUrl, { timeout: 5000, polling: 100 });
   await text('生成清理预览').click();
   await text('取消清理').click();
@@ -239,13 +273,14 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('确认清理').click();
   await text('确认移出', page.getByRole('alertdialog')).click();
   await text('16 平台已确认').waitFor();
-  await text('分群配置').click();
+  await manage('群管理设置');
   await page.getByLabel('本群管理员 ID（每行一个）').waitFor();
   await page.setViewportSize({ width: 320, height: 800 });
   if (!(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))) throw Error('group center overflow');
   await page.setViewportSize({ width: 1366, height: 840 });
   for (const platform of ['discord', 'kook', 'douyin']) {
-    const manual = page.locator('details').filter({ hasText: '手动指定群聊' });
+    if (!(await text('手动指定群聊').isVisible())) await text('切换群聊').click();
+    const manual = page.locator('details').filter({ hasText: '手动指定群聊' }).last();
     if (!(await manual.getByLabel('平台标识').isVisible())) await text('手动指定群聊').click();
     await manual.getByLabel('平台标识').fill(platform);
     await manual.getByLabel('机器人 ID').fill('42');
@@ -427,7 +462,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('成员').first().click();
   await text('已同步成员').waitFor();
   await page.getByRole('dialog', { name: '测试群 · 群成员' }).getByRole('button', { name: '关闭' }).click();
-  await nav('消息推送');
+  await nav('好友管理');
   await text('推送频率').click();
   const rate = page.getByRole('dialog', { name: '推送频率' });
   await rate.getByLabel('最小发送间隔（秒）').fill('0.1');
@@ -436,11 +471,11 @@ async function verify(page, password, screenshot, entryUrl) {
   await rate.waitFor({ state: 'hidden' });
   for (const [i, title] of ['发送私信', '发送群消息'].entries()) {
     if (i) {
-      await text('群聊').click();
-      await text('同步列表').click();
+      await nav('群聊管理');
+      await text('刷新列表').click();
       await text('测试群').waitFor();
     }
-    await text('发送消息').first().click();
+    await text(title).first().click();
     const modal = page.getByRole('dialog', { name: title, exact: true });
     await text('新增气泡', modal).click();
     const canvas = page.getByRole('dialog', { name: '气泡设计器' });
@@ -485,9 +520,9 @@ async function verify(page, password, screenshot, entryUrl) {
   for (const platform of ['discord', 'telegram']) {
     await page.getByLabel('选择机器人', { exact: true }).selectOption(JSON.stringify([platform, '42']));
     if (platform === 'discord') {
-      await text('同步列表').click();
+      await text('刷新列表').click();
       await text('测试群').waitFor();
-      await text('发送消息').first().click();
+      await text('发送群消息').first().click();
       await page.getByLabel('文字频道', { exact: true }).selectOption('501');
     } else {
       await page.getByLabel('群聊或会话 ID').fill('-822');
@@ -514,7 +549,81 @@ async function verify(page, password, screenshot, entryUrl) {
   await compose.locator('input[type=datetime-local]').fill('2099-12-31T12:00');
   await text('确认定时推送', compose).click();
   await page.getByText(/已创建定时推送/).waitFor();
-  await text('推送记录').click();
+  const retries = [];
+  await page.route('**/api/push', async route => {
+    const body = route.request().postDataJSON();
+    if (body.method === 'retryPush') {
+      retries.push(body.input);
+      return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({data:{}})});
+    }
+    const response = await route.fetch();
+    const json = await response.json();
+    const record = json.data.items.find(r => r.items.length === 2 && r.message?.[0]?.text === '定时发送示例');
+    if (!record) return route.fulfill({response, json});
+    json.data.items = [record];
+    record.batches = [
+      { ...record.batches[0], items: [record.items[0]] },
+      { ...record.batches[0], requestId: 'batch-second', revision: 19, items: [record.items[1]] }
+    ];
+    record.state = 'failed';
+    record.items[0].state = 'failed';
+    record.items[1].state = 'unconfirmed';
+    await route.fulfill({response, json});
+  });
+  await nav('推送记录');
+  const retry = text('重试失败目标（1）').first();
+  const mail = page.locator('details').filter({hasText:'定时发送示例'}).first();
+  await mail.locator('summary').first().click();
+  await text('定时发送示例', mail).first().waitFor();
+  await mail.getByLabel('搜索发送对象').fill('-992');
+  assert.equal(await mail.getByText(/群聊 · -991/).count(), 0);
+  await mail.getByLabel('搜索发送对象').fill('');
+  await retry.click();
+  const prompt = page.getByRole('alertdialog');
+  await prompt.getByText(/跳过 1 个回执不明/).waitFor();
+  await text('确认重试', prompt).click();
+  await text('已提交重试请求').waitFor();
+  assert.equal(retries[0].acceptDuplicateRisk, false);
+  assert.equal(retries[0].index, undefined);
+  const uncertainRetry = text('核实后重试').first();
+  await uncertainRetry.click();
+  await prompt.getByRole('button', {name:'取消',exact:true}).waitFor();
+  assert.ok(await prompt.getByRole('button', {name:'取消',exact:true}).evaluate(el => document.activeElement === el));
+  for (const [key, label] of [['Tab','确认重试'], ['Tab','取消'], ['Shift+Tab','确认重试'], ['Shift+Tab','取消']]) {
+    await page.keyboard.press(key);
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), label, key);
+  }
+  await page.keyboard.press('Escape');
+  await prompt.waitFor({state:'hidden'});
+  assert.equal(retries.length, 1);
+  assert.ok(await uncertainRetry.evaluate(el => document.activeElement === el));
+  await uncertainRetry.click();
+  await prompt.getByText(/继续可能产生重复消息/).waitFor();
+  await text('确认重试', prompt).click();
+  await page.waitForResponse(r => r.url().endsWith('/api/push') && r.request().postDataJSON().method === 'listPushes');
+  assert.equal(retries[1].acceptDuplicateRisk, true);
+  assert.equal(retries[1].index, 0);
+  assert.equal(retries[1].requestId, 'batch-second');
+  assert.equal(retries[1].revision, 19);
+  await mail.getByLabel('发送结果').selectOption('failed');
+  await text('单独重试', mail).click();
+  await prompt.getByText(/群聊 · -991/).waitFor();
+  await text('确认重试', prompt).click();
+  await page.waitForResponse(r => r.url().endsWith('/api/push') && r.request().postDataJSON().method === 'listPushes');
+  assert.equal(retries.length, 3);
+  assert.equal(retries[2].index, 0);
+  assert.equal(retries[2].acceptDuplicateRisk, false);
+  await page.unroute('**/api/push');
+  await text('刷新记录').click();
+  await text('已定时').first().waitFor();
+  await page.locator('details[open] > summary').first().click();
+  await text('已定时').first().waitFor();
+  await page.route('**/api/push', route => route.fulfill({status:503,json:{message:'模拟读取异常'}}), {times:1});
+  await text('刷新记录').click();
+  await page.getByText(/模拟读取异常/).waitFor();
+  await text('刷新记录').click();
+  await text('记录已刷新').waitFor();
+  assert.equal(await page.getByText(/模拟读取异常/).count(), 0);
   await text('已定时').first().click();
   await text('取消此目标', page.locator('details[open]')).first().click();
   const confirmation = page.getByRole('alertdialog');
@@ -525,14 +634,17 @@ async function verify(page, password, screenshot, entryUrl) {
   await confirmation.getByText(/可取消目标 2 个/).waitFor();
   await text('确认取消', page.getByRole('alertdialog')).click();
   await text('已取消').first().waitFor();
-  await text('返回推送').click();
+  await page.getByRole('main').getByText('返回', {exact:true}).click();
+  await nav('好友管理');
+  await pickBot.selectOption(JSON.stringify(['telegram','42']));
   await text('批量识别 ID').click();
   await page.getByLabel('批量 ID', { exact: true }).fill('99888，-99889 99888');
   await text('识别 ID').click();
   await text('导入所选（2）').click();
   await text('确认导入', page.getByRole('alertdialog')).click();
   await text('99888').first().waitFor();
-  await text('群聊').first().click();
+  await nav('群聊管理');
+  await pickBot.selectOption(JSON.stringify(['telegram','42']));
   await text('-99889').first().waitFor();
   await text('名单导入导出').click();
   const transfer = page.getByRole('dialog', { name: '群聊名单导入导出' });
@@ -634,8 +746,18 @@ async function verify(page, password, screenshot, entryUrl) {
   await transfer.getByText(/已取消 · 千行/).waitFor();
   await transfer.getByRole('button', { name: '关闭', exact: true }).click();
 
-  await nav('最近会话');
+  await nav('聊天室');
+  await page.waitForURL('**/#/chat');
   await page.getByLabel('选择机器人',{exact:true}).selectOption(JSON.stringify(['onebot','42']));
+  await page.getByRole('complementary',{name:'当前页会话'}).getByText('会话群聊',{exact:true}).click();
+  await text('网页关闭期间收到的群消息').waitFor();
+  assert.equal(await text('网页关闭期间收到的群消息').count(),1);
+  assert.equal(await text('私聊隔离测试').count(),0);
+  await page.getByLabel('消息内容',{exact:true}).fill('聊天发送回归');
+  await page.getByRole('button',{name:'发送消息',exact:true}).click();
+  await text('聊天发送回归').waitFor();
+  await text('返回会话').click();
+  assert.equal(app.fixture.sends.pop().group, '777');
   for(const [name,title,platform] of [['会话好友','发送私信'],['会话群聊','发送群消息'],['频道会话','发送群消息','discord'],['话题会话','发送群消息','zulip'],['QQ好友会话','发送私信','qq-bot'],['QQ普通群','发送群消息','qq-bot'],['QQ文字频道','发送群消息','qq-bot'],['QQ频道私信','发送私信','qq-bot']]){
     if(platform)await page.getByLabel('选择机器人',{exact:true}).selectOption(JSON.stringify([platform,'42']));
     if(platform==='zulip'){
@@ -663,7 +785,10 @@ async function verify(page, password, screenshot, entryUrl) {
   await page.getByLabel('归档状态').selectOption('failed');
   await text('返回实时记录').click();
   await text('查看历史归档').waitFor();
+  await page.route('**/api/statistics', route => route.fulfill({status:503,json:{message:'模拟账号列表加载失败'}}),{times:1});
   await nav('数据分析');
+  await page.getByText(/模拟账号列表加载失败/).waitFor();
+  await text('重试读取账号').click();
   await text('每日消息量 · UTC').waitFor();
   await text('指令统计').click();
   await text('/sample').waitFor();
@@ -682,7 +807,13 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('匹配 22 / 22 项').waitFor();
   await text('用户统计').click();
   await text('每日活跃用户 · UTC').waitFor();
+  await page.route('**/api/statistics', route => route.fulfill({status:503,json:{message:'模拟统计查询失败'}}),{times:1});
   await page.getByLabel('会话范围',{exact:true}).selectOption('private');
+  await page.getByText(/模拟统计查询失败/).waitFor();
+  await text('重试当前查询').click();
+  assert.equal(await page.getByLabel('会话范围',{exact:true}).inputValue(),'private');
+  await text('每日活跃用户 · UTC').waitFor();
+  assert.equal(await page.getByText(/模拟统计查询失败/).count(),0);
   await text('活跃用户').locator('..').getByText('0',{exact:true}).waitFor();
   await page.setViewportSize({width:360,height:790});
   if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('统计页横向溢出');

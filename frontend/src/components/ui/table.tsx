@@ -1,13 +1,33 @@
 import { forwardRef } from 'preact/compat';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentProps } from 'preact';
 
 import { cn } from '@/lib/utils';
 
-const Table = forwardRef<HTMLTableElement, ComponentProps<'table'>>(({ className, ...props }, ref) => (
-  <div className='relative w-full overflow-auto'>
-    <table ref={ref} className={cn('w-full border-collapse caption-bottom text-sm', className)} {...props} />
-  </div>
-));
+const Table = forwardRef<HTMLTableElement, ComponentProps<'table'>>(({ className, ...props }, ref) => {
+  const wrapper = useRef<HTMLDivElement>(null);
+  const [scrollable, setScrollable] = useState(false);
+  useLayoutEffect(() => {
+    const panel = wrapper.current!;
+    const observer = new ResizeObserver(() => {
+      setScrollable(panel.scrollWidth > panel.clientWidth || panel.scrollHeight > panel.clientHeight);
+    });
+    observer.observe(panel);
+    observer.observe(panel.querySelector('table')!);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div
+      ref={wrapper}
+      role={scrollable ? 'region' : undefined}
+      aria-label={scrollable ? (props['aria-label'] || '表格') + '滚动区' : undefined}
+      tabIndex={scrollable ? 0 : undefined}
+      className='relative w-full overflow-auto focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring'
+    >
+      <table ref={ref} className={cn('w-full border-collapse caption-bottom text-sm', className)} {...props} />
+    </div>
+  );
+});
 Table.displayName = 'Table';
 
 const TableHeader = forwardRef<HTMLTableSectionElement, ComponentProps<'thead'>>(({ className, ...props }, ref) => (

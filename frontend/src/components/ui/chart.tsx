@@ -25,7 +25,7 @@ export function Chart({
 
   if (!points.length) return null;
   const last = points.length - 1;
-  const at = cursor ?? last;
+  const at = cursor !== undefined && Number.isInteger(cursor) && cursor >= 0 && cursor <= last ? cursor : last;
   const start = points[0].time;
   const duration = points[last].time - start;
   const peak = points.reduce((best, p, i) => (p.value > points[best].value ? i : best), 0);
@@ -85,6 +85,21 @@ export function Chart({
         {!compact && <line x1={x} x2={x} y1='0' y2='74' stroke={color} opacity='.6' strokeDasharray='3 3' />}
         <circle cx={x} cy={y} r='3.5' fill={color} />
       </svg>
+      {inspect && last > 0 && (
+        <label className='flex flex-wrap items-center gap-2 text-sm'>
+          <span>{text(at)}</span>
+          <input
+            type='range'
+            aria-label={label + '采样点'}
+            aria-valuetext={text(at)}
+            min={0}
+            max={last}
+            value={at}
+            className='min-w-0 flex-1 accent-primary'
+            onInput={event => inspect(points[Number(event.currentTarget.value)].time)}
+          />
+        </label>
+      )}
       {!compact && (
         <div className='row'>
           <small>峰值 {format(points[peak].value)}</small>

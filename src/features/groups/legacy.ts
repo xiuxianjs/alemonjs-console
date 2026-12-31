@@ -21,7 +21,7 @@ async function root() {
       if (e.code !== 'ENOENT') throw Error('旧插件目录不可读');
     }
   }
-  throw Error('请在宿主配置 alemonjs-console.legacyRoot 指向旧插件根目录');
+  if (configured) throw Error('请在宿主配置 alemonjs-console.legacyRoot 指向旧插件根目录');
 }
 async function source(base: string, path: string, folder = false) {
   try {
@@ -40,8 +40,7 @@ async function source(base: string, path: string, folder = false) {
     throw Error('无法解析旧文件 ' + path + '，请检查格式、权限及路径');
   }
 }
-async function files() {
-  const base = await root();
+async function files(base: string) {
   const [speech, names, roles, folder, custom] = await Promise.all(
     ['data/speak.json', 'data/nickname.json', 'data/roles.json', 'data/groups', 'config/config.yaml'].map((p) =>
       source(base, p, p === 'data/groups')
@@ -57,7 +56,9 @@ async function files() {
 }
 export async function listLegacyGroups(input: { platform: string; botId: string }) {
   const a = group({ ...input, groupId: 'legacy' });
-  const { ids } = await files();
+  const base = await root();
+  if (!base) return { items: [] };
+  const { ids } = await files(base);
   const imported = await (await sql()).imports.findAll({ where: { platform: a.platform, botId: a.botId }, attributes: ['groupId'] });
   const done = new Set(imported.map((x) => String(x.get('groupId'))));
   return { items: ids.map((groupId) => ({ groupId, imported: done.has(groupId) })) };
@@ -102,7 +103,9 @@ function convert(c: any, s: any, g: Group) {
   return rules;
 }
 async function inspect(g: Group) {
-  const { base, cfg, names, roles, speech, ids } = await files();
+  const base = await root();
+  if (!base) throw Error('请在宿主配置 alemonjs-console.legacyRoot 指向旧插件根目录');
+  const { cfg, names, roles, speech, ids } = await files(base);
   if (!idOK(g.groupId) || !ids.includes(g.groupId)) throw Error('未找到与当前群 ID 匹配的旧数据');
   const saved = (await source(base, 'data/groups/' + g.groupId + '.json')) ?? {};
   const rules = convert(cfg, saved, g),

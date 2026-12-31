@@ -21,7 +21,7 @@
 | 指令、应用指令、事件、工作流、素材 | 分别为 `view.commands`、`view.app-commands`、`view.events`、`view.workflows`、`view.assets`。读取图片与画布预览需素材权限 |
 | 工作流试运行、执行记录 | 分别为 `flow-preview`、`flow-history` |
 | 好友、群聊与成员、申请、最近会话 | 分别为 `view.friends`、`view.groups`、`view.requests`、`view.recent` |
-| 推送页面、推送历史 | `view.push`、`push.history`。重试与取消还需历史权限。列表按好友、群聊授权分别开放 |
+| 通讯录推送、推送记录 | 好友和群聊名单分别要求 `view.friends` 和 `view.groups`。仅有 `view.push` 和发送或频率管理权限时，只开放相应操作，不显示名单。记录要求 `push.history`，重试与取消另需操作权限。 |
 | 群管中心 | `view.moderation` 开放群列表与平台能力。各查询还需 `groups.` 加方法名，例如 `groups.listJoinRequests`。卡片预览需 `groups.getGroupCard` 及对应来源权限 |
 | 事件导出、导入 | `view.events` 加 `events-export` 或 `events-import`。导入还需 `event-reply`，新增素材需 `upload` |
 | 通讯录同步 | `contacts.sync` 加对应列表的读取权限 |

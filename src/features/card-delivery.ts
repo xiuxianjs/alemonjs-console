@@ -124,7 +124,7 @@ export async function deliverCard(options: Options) {
   const { source, card, footer, actor, keyboard: actions, commands, authorize, direct, delivered } = options;
   const media = actions && card.buttons.length ? useMedia(source)[0] : undefined;
   const [image, capabilities] = await Promise.all([
-    renderCard(card, footer, 'webp', source.Platform).catch(() => undefined),
+    card.text ? undefined : renderCard(card, footer, 'webp', source.Platform).catch(() => undefined),
     media?.capabilities().catch(() => null)
   ]);
   const caps = capabilities?.data?.combinations;
@@ -141,30 +141,40 @@ export async function deliverCard(options: Options) {
     if (imageKeys || markdownKeys) attempts.push('imageKeys');
     attempts.push('image');
   }
-  if (native && caps?.text?.buttonGroup === true) attempts.push('textKeys');
+  const textKeyboard = caps?.text?.buttonGroup === true;
+  const markdownReply = card.text && !textKeyboard && caps?.markdown?.buttonGroup === true;
+  if (native && (textKeyboard || markdownReply || (card.text && !caps && source.Platform === 'qq-bot'))) attempts.push('textKeys');
   let skipImage = false;
   for (const attempt of attempts) {
     if (skipImage && attempt === 'image') continue;
     const text = attempt === 'textKeys';
     const format = Format.create();
     const layout = attempt !== 'image' && actions
-      ? layoutButtons(card.buttons, text ? { command: actions.command } : actions, limits)
+      ? layoutButtons(card.buttons, text && !card.text ? { command: actions.command } : actions, limits)
       : undefined;
     if (layout && !layout.rows.length) continue;
     if (text) {
-      // Never issue approval or moderation tickets without the original preview.
+      // Only standalone text receipts may carry their own action tickets.
       const missing = layout?.overflow.filter(command => !options.fallback.split('\n').includes(command)) ?? [];
-      format.addText([options.fallback, ...missing].join('\n'));
+      const body = card.text && layout?.rows.flat().length === card.buttons.length ? card.text : options.fallback;
+      const content = [body, ...missing].join('\n');
+      if (markdownReply) {
+        const md = Format.createMarkdown();
+        md.addContent(content);
+        format.addMarkdown(md);
+      } else format.addText(content);
     } else if (layout && markdownKeys && media && image) {
       const md = Format.createMarkdown();
       const { width, height } = imageSize(image);
       md.addImage(media.create({ data: image.toString('base64') }), { width, height });
-      if (layout.overflow.length) md.addContent('\n' + layout.overflow.join('\n'));
+      const body = [card.caption, ...layout.overflow].filter(Boolean);
+      if (body.length) md.addContent('\n' + body.join('\n'));
       format.addMarkdown(md);
     } else if (image) {
       format.addImage(image);
       const hints = layout ? layout.overflow : media || card.layout === 'cleanup' ? plainCommands : [];
-      if (hints.length) format.addText(hints.join('\n'));
+      const body = [card.caption, ...hints].filter(Boolean);
+      if (body.length) format.addText(body.join('\n'));
     }
     if (layout) format.addButtonGroup(buttonGroup(layout.rows, limits?.permissions === false ? '' : actor));
     const mode = text ? 'text' : layout ? 'buttons' : 'image';

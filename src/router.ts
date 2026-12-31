@@ -1,7 +1,8 @@
+import { recordChat } from './features/contacts/chat.js';
 import type { EventKeys, Events } from 'alemonjs';
 import { eventNames } from './engine/event-replies.js';
 import { runRules } from './engine/index.js';
-import { cleanupRoute, commandFromRoute, groupCommand, managementRoutes } from './command-patterns.js';
+import { shortGroupRoute, cleanupRoute, commandFromRoute, groupCommand, managementRoutes } from './command-patterns.js';
 import { handleStatus } from './features/status-command.js';
 import { observeRequest } from './features/contacts/management.js';
 import { interactionRoutes } from './features/groups/interaction-chat.js';
@@ -39,7 +40,9 @@ async function observeEvent(event: Record<string, unknown>) {
       const user = event.name === 'private.message.create';
       const destination = socialConversation(event);
       const id = destination?.id ?? (user ? event.UserId : event.ChannelId || event.GuildId);
-      if (id)
+      if (id) {
+        const address = { platform: String(event.Platform), botId: String(event.BotId), scope: user ? 'user' as const : 'group' as const, id: String(id), destination };
+        await recordChat(address, event).catch(() => console.warn('[alemonjs-console] 聊天记录写入失败'));
         remember(
           { platform: String(event.Platform), botId: String(event.BotId) },
           user ? 'user' : 'group',
@@ -49,6 +52,7 @@ async function observeEvent(event: Record<string, unknown>) {
           String(event.UserId ?? ''),
           destination
         );
+      }
     }
   } catch {
     console.warn('[alemonjs-console] 最近会话采集失败');
@@ -69,7 +73,7 @@ const slash = { prefixes: ['/'], stripPrefix: true };
 const fallback = { suggest: false };
 
 // Numeric day counts are embedded in the verb, not separate DSL arguments.
-router.res({ events: ['message.create'], routeText: slash, regular: cleanupRoute }, async () => async () => {
+router.res({ events: ['message.create'], routeText: slash, regular: new RegExp(cleanupRoute.source + '|' + shortGroupRoute.source, 'u') }, async () => async () => {
   const [{ current }, next] = useEvent({ selects: ['message.create'] });
   const [route] = useRoute();
   if (!route.matched || !(await dispatchGroupCommand(current, groupCommand('/' + route.text)))) next();

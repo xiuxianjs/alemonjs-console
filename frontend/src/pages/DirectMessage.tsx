@@ -25,6 +25,9 @@ type Props = {
 };
 export default function DirectMessage({ audience, batch, direct, bot, target, privateChat, members, busy, message, close, send }: Props) {
   const context = useConsole();
+  const [recipientQuery, setRecipientQuery] = useState('');
+  const term = recipientQuery.trim().toLowerCase();
+  const matches = batch?.filter(row => row.name.toLowerCase().includes(term) || row.id.includes(term)) ?? [];
   const [blocks, set] = useState<ReplyBlock[]>([]);
   const variables = [
     { key: 'platform', title: '平台', example: bot.Platform },
@@ -56,7 +59,7 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
         report(rows.length ? '请选择文字频道' : '未找到可发送的文字频道');
       })
       .catch(() => {
-        if (live) report('读取失败，请检查权限或在消息推送中手动输入频道 ID');
+        if (live) report('读取失败，请检查权限或在群聊管理中按频道 ID 发送');
       });
     return () => {
       live = false;
@@ -157,8 +160,13 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
           {batch && (
             <details>
               <summary>核对推送对象（{batch.length}）</summary>
-              <div className='max-h-44 overflow-auto break-all'>
-                {batch.map(x => (
+              <label className='block my-2'>
+                查找收件人
+                <Input type='search' placeholder='输入名称或 ID 核对' value={recipientQuery} onInput={e => setRecipientQuery(e.currentTarget.value)} />
+              </label>
+              <p role='status'>匹配 {matches.length} 个，发送范围仍为 {batch.length} 个</p>
+              <div className='max-h-44 overflow-auto break-all' tabIndex={0} aria-label='收件人名单' role='region'>
+                {matches.map(x => (
                   <p key={x.id}>
                     {x.name} · {x.id}
                   </p>

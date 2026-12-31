@@ -1,3 +1,5 @@
+import { recordChat } from './chat.js';
+import { collecting } from '../../app/config.js';
 import { socialContacts } from 'alemonjs';
 import { routable, type BotRoute } from '../../infrastructure/routing.js';
 import {
@@ -120,10 +122,11 @@ type Job = Account & {
   types: string[];
   audience?: { kind: DirectoryQuery['kind']; labels: string[]; excluded: number; tagMode: 'all' | 'any'; batch: number; batches: number };
   blocks?: ReplyBlock[];
+  savedMessage?: ReplyBlock[];
   revision: number;
   items: Delivery[];
 };
-export type PushRecord = Omit<Job, 'blocks'> & { state: string };
+export type PushRecord = Omit<Job, 'blocks' | 'savedMessage'> & { state: string };
 type Method =
   | 'listContactTemplates'
   | 'changeContactTemplate'
@@ -210,7 +213,7 @@ function decode(row: Model): Job {
   return JSON.parse(String(row.get('payload')));
 }
 function view(j: Job): PushRecord {
-  const { blocks, ...data } = j;
+  const { blocks, savedMessage, ...data } = j;
   const states = new Set(j.items.map((i) => i.state));
   const state = states.has('sending')
     ? 'sending'
@@ -226,7 +229,10 @@ function view(j: Job): PushRecord {
 function fields(j: Job) {
   const waiting = j.items.filter((i) => i.state === 'waiting');
   const state = j.items.some((i) => i.state === 'sending') ? 'sending' : waiting.length ? 'waiting' : 'done';
-  if (j.items.every((i) => i.state === 'confirmed' || i.state === 'cancelled')) delete j.blocks;
+  if (j.items.every(i => i.state === 'confirmed' || i.state === 'cancelled')) {
+    if (!j.notice && (!j.audience || j.audience.batch === 1) && j.blocks) j.savedMessage = j.blocks;
+    delete j.blocks;
+  }
   return { revision: j.revision, state, dueAt: waiting.length ? Math.min(...waiting.map((i) => i.nextAt)) : 0, payload: JSON.stringify(j) };
 }
 function mark(item: Delivery, state: State, detail = '') {
@@ -379,6 +385,16 @@ async function deliver(id: string) {
   try {
     const result=(await load(id)).items[index];
     if(result.state==='confirmed'||result.state==='failed'||result.state==='unconfirmed'){
+      if (result.state === 'confirmed' && collecting('recent') && claimed.items.length === 1 && claimed.blocks && !claimed.notice) {
+        const destination = item.target;
+        const scope = destination.scope === 'user' || destination.scope === 'direct' ? 'user' : 'group';
+        const text = claimed.blocks.map(block => block.type === 'text' ? block.text : '（非文本消息）').join('');
+        await recordChat({
+          platform: claimed.platform, botId: claimed.botId, scope, id: destination.id, destination
+        }, {
+          IsBot: true, UserId: claimed.botId, MessageId: 'console:' + id, MessageText: text
+        }).catch(() => console.warn('[alemonjs-console] 发件记录写入失败'));
+      }
       socialContacts.recordDelivery(claimed,item.target,{at:Date.now(),state:result.state,detail:result.error||''});
     }
   } catch {console.warn('[alemonjs-console] 推送结果同步失败')}
@@ -602,6 +618,59 @@ async function update(method: 'retryPush' | 'cancelPush', input: PushChange, app
   });
   return view(j!);
 }
+// The panel groups directory batches. Plugin APIs keep their original per-job revisions.
+export type PushMail = PushRecord & {
+  message?: ReplyBlock[];
+  batches: PushRecord[];
+};
+export async function mailPage(input: PushList) {
+  const { limit = 10, offset = 0 } = input;
+  check(Number.isInteger(limit) && limit >= 1 && limit <= 50 && Number.isSafeInteger(offset) && offset >= 0, '分页参数无效');
+  const { campaigns } = await sql();
+  const where = input.platform !== undefined || input.botId !== undefined ? { owner: owner(account(input)) } : {};
+  // The directory fingerprint includes the original request ID. Independent sends can
+  // share a fingerprint, so verify their batch metadata before combining them.
+  const rows = await campaigns.findAll({
+    where,
+    attributes: ['id', 'owner', 'caller', 'createdAt', 'fingerprint'],
+    order: [['createdAt', 'DESC'], ['id', 'ASC']]
+  });
+  const candidates = new Map<string, string[]>();
+  for (const row of rows) {
+    const key = JSON.stringify(['owner', 'caller', 'createdAt', 'fingerprint'].map(field => row.get(field)));
+    const ids = candidates.get(key) ?? [];
+    ids.push(String(row.get('id')));
+    candidates.set(key, ids);
+  }
+  const groups: string[][] = [];
+  for (const ids of candidates.values()) {
+    if (ids.length === 1) {
+      groups.push(ids);
+      continue;
+    }
+    const batches: string[] = [];
+    for (const row of await campaigns.findAll({ where: { id: ids } })) {
+      const job = decode(row);
+      if (job.audience) batches[job.audience.batch - 1] = String(row.get('id'));
+      else groups.push([String(row.get('id'))]);
+    }
+    if (batches.length) groups.push(batches.filter(Boolean));
+  }
+  const page = groups.slice(offset, offset + limit);
+  const records = new Map<string, Job>();
+  const ids = page.flat();
+  for (let i = 0; i < ids.length; i += 200) {
+    for (const row of await campaigns.findAll({ where: { id: ids.slice(i, i + 200) } })) records.set(String(row.get('id')), decode(row));
+  }
+  const items = page.map(keys => {
+    const jobs = keys.map(key => records.get(key)!);
+    const root = jobs[0];
+    const message = jobs.map(job => job.savedMessage ?? job.blocks).find(Boolean);
+    return { ...view({ ...root, items: jobs.flatMap(job => job.items) }), message, batches: jobs.map(view) };
+  });
+  return { total: groups.length, items };
+}
+
 export async function pushPage(input: PushList, app?: string) {
   const { limit = 15, offset = 0 } = input;
   check(Number.isInteger(limit) && limit >= 1 && limit <= 50 && Number.isSafeInteger(offset) && offset >= 0, '分页参数无效');
@@ -848,7 +917,7 @@ export function pushCall(method: Method, input: any, app?: string, verifySession
         case 'getPush':
           return getPush(input, app);
         case 'listPushes':
-          return pushPage(input, app);
+          return !app && input.grouped === true ? mailPage(input) : pushPage(input, app);
         case 'cancelPush':
         case 'retryPush':
           return update(method, input, app, authorize);

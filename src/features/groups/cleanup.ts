@@ -1,6 +1,6 @@
 import { support } from '../groups/support.js';
 import { randomUUID } from 'node:crypto';
-import { config } from '../../app/config.js';
+import { collecting } from '../../app/config.js';
 import { sql } from '../../infrastructure/sql.js';
 import { platform } from '../../infrastructure/platform.js';
 import { key, hash, validId } from '../../infrastructure/storage.js';
@@ -23,7 +23,7 @@ export function expirePlans(now: number) {
   for (const [id, p] of plans) if (p.plan.expiresAt <= now) plans.delete(id);
 }
 async function scan(g: Group, days: number) {
-  if (!config().activity) throw Error('请先启用 activity 发言统计并积累记录');
+  if (!collecting('activity')) throw Error('请先启用 activity 发言统计并积累记录');
   if (!available(g) || !support(g.platform).managed) throw Error('账号不可用');
   const { coverage, activity } = await sql();
   const since = Number((await coverage.findByPk(directory(g)))?.get('since'));
@@ -50,6 +50,11 @@ async function scan(g: Group, days: number) {
     items.push({ userId: x.id, name: x.name, joinedAt, lastSeen });
   }
   return { items, since, versions };
+}
+export async function listInactive(input: Group & { days: number }) {
+  const g = group(input);
+  if (!Number.isInteger(input.days) || input.days < 0 || input.days > 3650) throw Error('天数应为 0–3650');
+  return (await scan(g, input.days)).items;
 }
 export async function previewCleanup(input: Group & { days: number }, caller: string) {
   const g = group(input),

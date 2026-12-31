@@ -3,7 +3,7 @@ import { ResultCode, useMember } from 'alemonjs';
 import { groupPlatform } from '../groups/platform.js';
 import { markMute } from '../groups/mutes.js';
 import { exempt, ordinaryMember } from '../groups/guard.js';
-import { config } from '../../app/config.js';
+import { collecting, config } from '../../app/config.js';
 import { account, hash, key, owner, validId, type Account } from '../../infrastructure/storage.js';
 import { sql, write } from '../../infrastructure/sql.js';
 import { available, refreshGroup } from '../contacts/worker.js';
@@ -120,7 +120,7 @@ export function clearVersions() {
 }
 const active = new Map<string, { id: string; owner: string; groupKey: string; userId: string; name: string; lastSeen: number }>();
 export function recordActivity(a: Account, g: string, u: string, name: string) {
-  if (config().activity !== true || !validId(g) || !validId(u)) return;
+  if (!collecting('activity') || !validId(g) || !validId(u)) return;
   const groupKey = key(a, 'members', g),
     id = hash(groupKey, u);
   versions.set(id, (versions.get(id) ?? 0) + 1);

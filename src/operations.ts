@@ -1,3 +1,4 @@
+import { collecting } from './app/config.js';
 import { pluginSettings } from './app/settings.js';
 import {panelWriter} from './engine/writer.js';
 import {recentFlows, previewFlow,timerPanel} from './engine/workflow.js';
@@ -30,6 +31,8 @@ import {
   assetPattern,
   catalog,
   policies,
+  validateBlocks,
+  validateSocialBlocks,
   validateCanvas,
   renderPreview
 } from 'alemonjs/panel';
@@ -164,6 +167,7 @@ export const panelEndpoints: Record<string, string> = {
   'GET /api/contacts': 'read',
   'POST /api/contacts': 'contacts.sync',
   'POST /api/flow-preview': 'flow-preview',
+  'POST /api/message-preview': 'read',
   'POST /api/plugin-settings': 'read',
   'POST /api/runtime-status': 'view.runtime',
   'POST /api/statistics': 'view.statistics',
@@ -353,7 +357,7 @@ export function registerOperations(router: Router) {
   for (const action of mutations) {
     router.post('/api/' + action, async (ctx) => ok(ctx, await change(ctx, action)));
   }
-  for (const action of ['plugin-settings', 'runtime-status', 'statistics', 'push', 'social', 'flow-preview', 'flow-history', 'preview']) {
+  for (const action of ['message-preview', 'plugin-settings', 'runtime-status', 'statistics', 'push', 'social', 'flow-preview', 'flow-history', 'preview']) {
     router.post('/api/' + action, async (ctx) => {
       const raw = await body(
         ctx,
@@ -505,6 +509,10 @@ export function registerOperations(router: Router) {
         return action === 'social' && data.op === 'bots' ? directoryAccess(ctx) : requirePanelSession(ctx, scope);
       };
       const actor = authorize();
+      if (action === 'message-preview') {
+        const blocks = data.proactive === true ? validateSocialBlocks(data.blocks, data.privateChat === true) : validateBlocks(data.blocks);
+        return ok(ctx, { blocks });
+      }
       if (action === 'plugin-settings') {
         check(actor.administrator, '仅管理员可管理插件配置', 403);
         return ok(ctx, pluginSettings(data, ctx.get('X-Console-Revision')));
@@ -515,7 +523,7 @@ export function registerOperations(router: Router) {
         return ok(ctx, result);
       }
       if(action==='statistics'){
-        const result=data.accounts===true?{enabled:config().statistics===true,accounts:await statisticsAccounts()}:await messageStats(data);
+        const result=data.accounts===true?{enabled:collecting('statistics'),accounts:await statisticsAccounts()}:await messageStats(data);
         authorize();
         return ok(ctx,result);
       }

@@ -9,7 +9,7 @@ import { enableSocial, drainSocial } from '../features/contacts/social.js';
 import { enableApi, drainApi } from '../features/groups/api.js';
 import { startEngine, stopEngine } from '../features/groups/engine.js';
 import { loadRules } from '../features/groups/rules.js';
-import { config } from './config.js';
+import { collecting } from './config.js';
 import { startWorker, stopWorker } from '../features/contacts/worker.js';
 import { settleOperations, flushActivity } from '../features/moderation/index.js';
 import { sql, close, write } from '../infrastructure/sql.js';
@@ -26,6 +26,7 @@ const batches = new Map<string, Batch>();
 let timer: NodeJS.Timeout | undefined;
 let writing = Promise.resolve();
 let stopped = false;
+let ready = false;
 export function remember(
   input: Account,
   scope: 'user' | 'group',
@@ -132,11 +133,11 @@ export function flush() {
 }
 export const lifecycle = {
   async onCommandFinished(context: CommandFinishedContext) {
-    if (!stopped && config().statistics === true)
+    if (!stopped && collecting('statistics'))
       await recordCommand(context).catch(() => console.warn('[alemonjs-console] 指令统计写入失败'));
   },
   async onEventFinished(context: EventFinishedContext) {
-    if (!stopped && config().statistics === true) {
+    if (!stopped && collecting('statistics')) {
       await recordMessage(context).catch(() => console.warn('[alemonjs-console] 消息统计写入失败'));
     }
   },
@@ -165,12 +166,13 @@ export const lifecycle = {
       await Promise.all([closeRenderer(), close()]);
       throw error;
     }
-    if (config().activity)
+    if (collecting('activity'))
       activityTimer = setInterval(
         () => void flushActivity().catch(() => console.warn('[alemonjs-console] 成员活跃记录写入失败')),
         5000
       ).unref();
     stopped = false;
+    ready = true;
   },
   async onDispose() {
     deactivate();
@@ -189,5 +191,5 @@ export const lifecycle = {
   }
 };
 export function recentEnabled() {
-  return config().recent === true;
+  return ready && !stopped && collecting('recent');
 }

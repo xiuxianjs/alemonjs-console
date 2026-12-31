@@ -1,3 +1,4 @@
+import type { Group } from '../../../src/features/groups/rules';
 import { RuntimeStatus } from './RuntimeStatus';
 import { SyncAlerts } from './ContactSyncPolicy';
 import { Sidebar } from '@/components/ui/sidebar';
@@ -12,7 +13,7 @@ import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import {
   Send,
-  Clock,
+  MessageCircle,
   LayoutDashboard,
   Terminal,
   ListChecks,
@@ -40,7 +41,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preac
 import { admin, AdminError, type State } from '@/api/console';
 import { ConsoleContext, SavingFields } from './shared';
 
-const Directory = lazy(() => import('./Directory'));
+const PushHistory = lazy(() => import('./PushHistory'));
+const Recent = lazy(() => import('./Directory'));
 const Commands = lazy(() => import('./Commands'));
 const AppCommands = lazy(() => import('./AppCommands'));
 const PluginSettings = lazy(() => import('./PluginSettings'));
@@ -54,11 +56,11 @@ const Assets = lazy(() => import('./Assets'));
 const embedded = window.parent !== window;
 const routes = [
   'overview',
-  'push',
+  'push-history',
   'commands',
   'app-commands',
   'assets',
-  'recent',
+  'chat',
   'workflows',
   'events',
   'friends',
@@ -67,14 +69,23 @@ const routes = [
   'moderation',
   'statistics', 'settings'
 ];
-const routeIndex = () => Math.max(0, routes.indexOf(location.hash.slice(2)));
+const groupRoute = (group?: Group) => '#/moderation' + (group ? '?' + new URLSearchParams({
+  platform: group.platform, botId: group.botId, groupId: group.groupId
+}) : '');
+function readGroup() {
+  if (!location.hash.startsWith('#/moderation?')) return;
+  const params = new URLSearchParams(location.hash.slice('#/moderation?'.length));
+  const platform = params.get('platform'), botId = params.get('botId'), groupId = params.get('groupId');
+  if (platform && botId && groupId) return { platform, botId, groupId };
+}
+const routeIndex = () => Math.max(0, routes.indexOf(location.hash === '#/push' ? 'friends' : location.hash === '#/recent' ? 'chat' : location.hash.slice(2).split('?')[0]));
 const pages = [
   '运营概览',
-  '消息推送',
+  '推送记录',
   '自定义指令',
   '应用指令',
   '素材库',
-  '最近会话',
+  '聊天室',
   '自动化工作流',
   '事件响应',
   '好友管理',
@@ -83,14 +94,14 @@ const pages = [
   '群管中心',
   '数据分析', '插件配置'
 ];
-const groups = { 工作台: [0], 社交管理: [11, 8, 9, 10, 5], 消息与内容: [1, 2, 7, 4, 3], 自动化: [6], 统计: [12], 系统: [13] };
+const groups = { 工作台: [0], 社交管理: [8, 9, 5, 10, 1], 消息与内容: [2, 7, 4, 3], 自动化: [6], 统计: [12], 系统: [13] };
 const icons = [
   LayoutDashboard,
   Send,
   Terminal,
   ListChecks,
   Images,
-  Clock,
+  MessageCircle,
   Workflow,
   MessageSquareReply,
   Users,
@@ -136,13 +147,24 @@ function ConsoleApp() {
   const socialViews = useRef(new Map<string, { bot: string; query: string; page: number }>()).current;
   const [reload, remount] = useState(0);
   const [filter, setFilter] = useState('');
+  const [roomKey, resetRoom] = useState(0);
+  const [room, setRoom] = useState(readGroup);
   const [requested, go] = useState(routeIndex);
   const [online, status] = useState(false);
   const [session, setSession] = useState<Session>();
   const can = (action: string) => session?.administrator === true || session?.actions?.includes(action) === true;
-  const allowed = (i: number) => i === 13 ? session?.administrator === true : i === 0 || can('view.' + routes[i]);
+  const allowed = (i: number) => {
+    if (i === 5) return can('view.recent');
+    if (i === 13) return session?.administrator === true;
+    if (i === 1) return can('push.history');
+    if ((i === 8 || i === 9) && can('view.push') && (can('push.createPush') || can('push.manageRate'))) return true;
+    return i === 0 || can('view.' + routes[i]);
+  };
+  const lastDirectory = useRef(8);
+  if (requested === 8 || requested === 9) lastDirectory.current = requested;
   const page = allowed(requested) ? requested : 0;
-  const availablePages = destinations.filter((item) => allowed(item.id));
+  const availablePages = destinations.filter(item => allowed(item.id) || (item.id === 9 && allowed(11)))
+    .map(item => item.id === 9 && !allowed(9) ? { ...item, id: 11 } : item);
   useEffect(() => {
     if (session && !allowed(requested)) {
       history.replaceState(null, '', '#/overview');
@@ -231,14 +253,16 @@ function ConsoleApp() {
     document.querySelector('nav [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     window.scrollTo(0, 0);
   }, [page, session]);
-  async function navigate(i: number, status = '') {
+  async function navigate(i: number, status = '', group?: Group) {
     if (!allowed(i) || (busy && drafts.size)) return;
     if (i !== page && !(await allow())) return;
 
     showMenu('');
     if (i !== page || status) setFilter(status);
     if (page === i) window.scrollTo(0, 0);
-    if (routeIndex() !== i) history.pushState(null, '', '#/' + routes[i]);
+    const hash = i === 11 ? groupRoute(group) : '#/' + routes[i];
+    if (location.hash !== hash) history.pushState(null, '', hash);
+    setRoom(group);
     go(i);
   }
   useEffect(() => {
@@ -246,13 +270,16 @@ function ConsoleApp() {
       const next = routeIndex();
       const i = allowed(next) ? next : 0;
       if (next !== i) history.replaceState(null, '', '#/overview');
-      if (page === i) return;
+      const target = readGroup();
+      if (page === i && (i !== 11 || groupRoute(target) === groupRoute(room))) return;
       if ((busy && drafts.size) || !(await allow())) {
-        history.replaceState(null, '', '#/' + routes[page]);
+        history.replaceState(null, '', page === 11 ? groupRoute(room) : '#/' + routes[page]);
         return;
       }
       showMenu('');
       setFilter('');
+      resetRoom(n => n + 1);
+      setRoom(target);
       go(i);
     };
     window.addEventListener('hashchange', change);
@@ -310,7 +337,7 @@ function ConsoleApp() {
         <div className='shell'>
           <Sidebar
             items={availablePages}
-            current={page}
+            current={page === 11 && allowed(9) ? 9 : page}
             select={navigate}
             mobileOpen={menu === '导航'}
             onMobileChange={toggleNavigation}
@@ -449,11 +476,17 @@ function ConsoleApp() {
                 {page === 2 && <Commands initialFilter={filter || 'all'} />}
                 {page === 3 && <AppCommands />}
                 {page === 4 && <Assets />}
-                {(page === 1 || page === 5) && <Directory key={page} recent={page === 5} />}
-                {page === 11 && <GroupAdmin />}
+                {page === 5 && <Recent allow={allow} />}
+                {page === 1 && <PushHistory back={() => navigate(allowed(lastDirectory.current) ? lastDirectory.current : allowed(9) ? 9 : 0)} />}
+                {page === 11 && <GroupAdmin key={roomKey} initialGroup={room}
+                  back={allowed(9) ? () => navigate(9) : undefined}
+                  changeGroup={g => {
+                    history.replaceState(null, '', groupRoute(g));
+                    setRoom(g);
+                  }} />}
                 {page === 12 && <Statistics />}
                 {page === 13 && <PluginSettings key={sessionId} />}
-                {page >= 8 && page <= 10 && <Social views={socialViews} key={page} mode={['friends', 'groups', 'requests'][page - 8]} />}
+                {page >= 8 && page <= 10 && <Social manageGroup={page === 9 && allowed(11) ? g => navigate(11, '', g) : undefined} views={socialViews} key={page} mode={['friends', 'groups', 'requests'][page - 8]} />}
                 {page === 7 && <EventReplies />}
                 {page === 6 && (
                   <SavingFields>

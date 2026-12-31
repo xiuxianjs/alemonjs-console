@@ -9,19 +9,7 @@ import { Allowed } from './shared';
 import { DeliveryChannel } from './Community';
 import { useState, useEffect } from 'preact/hooks';
 import { GroupExtras, type Capabilities } from './GroupExtras';
-import {
-  Database,
-  LayoutDashboard,
-  ChartColumn,
-  Image,
-  ClipboardCheck,
-  ShieldCheck,
-  UserCheck,
-  SlidersHorizontal,
-  ScrollText,
-  UserMinus,
-  Ban
-} from 'lucide-preact';
+import { LayoutDashboard, ChartColumn, UserCheck, SlidersHorizontal, ScrollText, Users } from 'lucide-preact';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -40,32 +28,16 @@ type Room = Group & { name?: string; pending?: number };
 type Page = Awaited<ReturnType<typeof records>>;
 type Snapshot = { revision: number; rules: Rules };
 const tabs = [
-  '分群配置',
-  '入群申请',
-  '入群验证',
-  '处置记录',
-  '成员清理',
-  '平台黑名单',
-  '发言与昵称',
-  '平台审批',
-  '管理卡片',
-  '群概览',
-  '旧版迁移',
-  '群聊互动'
+  '分群配置', '申请记录', '验证记录', '处置记录', '成员清理', '平台黑名单',
+  '活跃统计', '平台审批', '手动发送', '群概览', '旧版迁移', '群聊互动', '昵称历史'
 ];
-const icons = [
-  SlidersHorizontal,
-  UserCheck,
-  ShieldCheck,
-  ScrollText,
-  UserMinus,
-  Ban,
-  ChartColumn,
-  ClipboardCheck,
-  Image,
-  LayoutDashboard,
-  Database,
-  ChartColumn
+const sections = [
+  { title: '群概览', icon: LayoutDashboard, ids: [9] },
+  { title: '群管理设置', icon: SlidersHorizontal, ids: [0, 11, 10] },
+  { title: '入群申请', icon: UserCheck, ids: [1, 2, 7] },
+  { title: '成员管理', icon: Users, ids: [4, 5, 12] },
+  { title: '活跃统计', icon: ChartColumn, ids: [6] },
+  { title: '处置记录', icon: ScrollText, ids: [3] }
 ];
 const methods = ['getGroupRules', 'listJoinRequests', 'listVerifications', 'listGuardLogs'];
 const states: Record<string, string> = {
@@ -90,13 +62,17 @@ const states: Record<string, string> = {
 };
 const label = (g: Group) => [g.platform, g.botId, g.groupId].join(' / ');
 const initial = { platform: 'onebot', botId: '', groupId: '' };
-export default function GroupAdmin() {
+export default function GroupAdmin({ initialGroup, back, changeGroup }: {
+  initialGroup?: Group;
+  back?: () => void;
+  changeGroup: (g: Group) => void;
+}) {
   const { sessionId, can: permitted, cardViews, state: panel, save: refreshPanel } = useConsole(),
     ask = useConfirm();
   const [groups, setGroups] = useState<Room[]>([]),
-    [target, choose] = useState<Group>(),
+    [target, choose] = useState<Group | undefined>(initialGroup),
     [manual, fill] = useState<Group>(initial);
-  const [tab, select] = useState(0),
+  const [tab, select] = useState(9),
     [page, go] = useState(0),
     [revision, reload] = useState(0);
   const [saved, snapshot] = useState<Snapshot>(),
@@ -117,7 +93,8 @@ export default function GroupAdmin() {
     if (i === 11 && !permitted('groups.getGroupRules')) return false;
     if (i < 4 && !permitted('groups.' + methods[i])) return false;
     if (i === 5 && !permitted('groups.listPlatformBlacklist')) return false;
-    if (i === 6 && !permitted('groups.listSpeakers') && !permitted('groups.getNicknameHistory')) return false;
+    if (i === 6 && !permitted('groups.listSpeakers')) return false;
+    if (i === 12 && !permitted('groups.getNicknameHistory')) return false;
     if (i === 7 && !permitted('groups.getJoinPolicy')) return false;
     if (i === 8 && !cardViews.some((v) => data?.items.some((x) => x.key === 'approval') || !['requests', 'policy'].includes(v))) return false;
     if (i === 10 && !permitted('groups.listLegacyGroups')) return false;
@@ -149,6 +126,22 @@ export default function GroupAdmin() {
       live = false;
     };
   }, [target, revision]);
+  const [legacy, setLegacy] = useState<{ account: string; items: { groupId: string; imported: boolean }[] }>();
+  const account = JSON.stringify([target?.platform, target?.botId]);
+  const checkLegacy = visible(10) && (tab === 0 || tab === 11 || tab === 10 || !visible(0));
+  useEffect(() => {
+    if (!target || !checkLegacy) return;
+    let live = true;
+    request<{ items: { groupId: string; imported: boolean }[] }>('listLegacyGroups', { platform: target.platform, botId: target.botId })
+      .then(({ items }) => { if (live) setLegacy({ account, items }); })
+      .catch(e => { if (live) notify(String(e)); });
+    return () => { live = false; };
+  }, [account, checkLegacy]);
+  const oldGroups = legacy?.account === account ? legacy.items : [];
+  const navigation = sections.map(section => ({
+    ...section, ids: section.ids.filter(i => visible(i) && (i !== 10 || oldGroups.length > 0))
+  })).filter(section => section.ids.length);
+  const currentSection = navigation.find(section => section.ids.includes(tab));
   const matched = groups.filter((g) => (label(g) + ' ' + (g.name || '')).toLowerCase().includes(search.trim().toLowerCase()));
   const active = groups.find((g) => target && label(g) === label(target));
   const dirty = !!draft && JSON.stringify(saved?.rules) !== JSON.stringify(draft);
@@ -170,7 +163,7 @@ export default function GroupAdmin() {
       .then((arr) => {
         if (live) {
           setGroups(arr);
-          choose(arr[0]);
+          choose(current => current ?? arr[0]);
         }
       })
       .catch((e) => notify(String(e)))
@@ -219,6 +212,7 @@ export default function GroupAdmin() {
         request<Room[]>('knownGroups', {})
           .then(setGroups)
           .catch((e) => notify(String(e)));
+      if (!target || label(target) !== label(g)) changeGroup(g);
       choose(g);
       select(t);
       find('');
@@ -344,7 +338,7 @@ export default function GroupAdmin() {
     }
   }
   const toggle = (
-    key: 'interaction'|'annualGroup'|'annualPersonal'|'interactionMenu'|'activityRanking'|'memberProfile'|'publicRanking'|'personalStats'|'groupOverview'|'interactionCards'|'welcomeMention' | 'muteDuring' | 'ownerApproval' | 'requestButtons' | 'cards' | 'autoApprove' | 'chat' | 'guard' | 'notify' | 'verify',
+    key: 'interaction'|'annualGroup'|'annualPersonal'|'interactionMenu'|'activityRanking'|'memberProfile'|'publicRanking'|'personalStats'|'groupOverview'|'welcomeMention' | 'muteDuring' | 'ownerApproval' | 'autoApprove' | 'chat' | 'guard' | 'notify' | 'verify',
     title: string
   ) => (
     <label className='flex items-center gap-2'>
@@ -375,6 +369,7 @@ export default function GroupAdmin() {
               {groups.length} 个已知群 · {active?.pending || 0} 条待审
             </small>
           </div>
+          {back && <Button variant='outline' disabled={busy} onClick={back}>返回群列表</Button>}
           {target && (
             <Button disabled={busy} onClick={() => move(target, tab)}>
               刷新本群
@@ -382,6 +377,8 @@ export default function GroupAdmin() {
           )}
         </div>
         <fieldset disabled={busy} className='grid min-w-0 gap-3 mt-3 border-0 m-0 p-0'>
+          <details open={!initialGroup}>
+            <summary>切换群聊</summary>
           {groups.length > 0 && (
             <div className='grid gap-2 sm:grid-cols-2 min-w-0'>
               <Input
@@ -426,6 +423,7 @@ export default function GroupAdmin() {
               载入群聊
             </Button>
           </details>
+          </details>
           {caps && (
             <div className='flex flex-wrap items-center gap-2 text-sm'>
               <strong>{caps.protocol}</strong>
@@ -443,34 +441,30 @@ export default function GroupAdmin() {
             </div>
           )}
           {target && (
-            <div className='grid gap-2 lg:grid-cols-3'>
-              {[
-                [9, 1, 2, 7],
-                [0, 5, 4, 3],
-                [11, 6, 8, 10]
-              ].map((ids, n) => (
-                <div className='rounded-xl bg-muted p-2 min-w-0'>
-                  <small className='block px-2 pb-2'>{['群聊与审核', '规则与处置', '数据与工具'][n]}</small>
-                  <div className='grid grid-cols-2 gap-1'>
-                    {ids.filter(visible).map((i) => {
-                      const Icon = icons[i];
-                      return (
-                        <Button
-                          key={i}
-                          className='px-1 text-xs justify-start pl-2'
-                          aria-pressed={i === tab}
-                          variant={i === tab ? 'default' : 'ghost'}
-                          onClick={() => move(target, i)}
-                        >
-                          <Icon />
-                          {tabs[i]}
-                        </Button>
-                      );
-                    })}
-                  </div>
+            <>
+              <div role='group' aria-label='群管理功能' className='grid grid-cols-2 gap-1 rounded-xl bg-muted p-1 sm:grid-cols-3 xl:grid-cols-6'>
+                {navigation.map(({ title, ids, icon: Icon }) => (
+                  <Button key={title} className='px-1 text-sm' aria-pressed={ids.includes(tab)}
+                    variant={ids.includes(tab) ? 'default' : 'ghost'} onClick={() => move(target, ids[0])}>
+                    <Icon />{ids.length === 1 && ids[0] === 2 ? '验证记录' : title}
+                  </Button>
+                ))}
+              </div>
+              {currentSection && currentSection.ids.length > 1 && (
+                <div className='flex flex-wrap items-center gap-2'>
+                  {currentSection.ids.filter(i => i !== 10).map(i => (
+                    <Button key={i} variant={tab === i ? 'secondary' : 'ghost'} aria-pressed={tab === i}
+                      onClick={() => move(target, i)}>{tabs[i]}</Button>
+                  ))}
+                  {currentSection.ids.includes(10) && (
+                    <details open={tab === 10}>
+                      <summary>高级设置</summary>
+                      <Button variant='outline' onClick={() => move(target, 10)}>旧版迁移</Button>
+                    </details>
+                  )}
                 </div>
-              ))}
-            </div>
+              )}
+            </>
           )}
         </fieldset>
       </Card>
@@ -506,7 +500,6 @@ export default function GroupAdmin() {
                       <small>留空使用默认通知。群内所有成员可见，请谨慎使用验证消息和问答。支持 {'{name} {openid} {openid8} {verify} {qa} {source} {risk} {bot}'}。</small>
                     </label>
                   )}
-                  {can('buttons') && toggle('requestButtons', '申请通知和列表显示审批按钮')}
                   {feature('approval') && toggle('ownerApproval', '聊天审批仅限群主或机器人主人')}
                   {can('welcomeMention') && toggle('welcomeMention', '欢迎或验证成功时提及新成员')}
                   {(['welcome', 'leave'] as const).map((k, i) => (
@@ -613,7 +606,6 @@ export default function GroupAdmin() {
           <Card>
             <h2>本群权限与黑名单</h2>
             <div className='grid gap-3 mt-3'>
-              {toggle('cards', '用图形卡片回复群管指令')}
               {feature('approval') && (
                 <>
                   {toggle('autoApprove', '自动通过本群白名单申请')}
@@ -689,7 +681,6 @@ export default function GroupAdmin() {
               {(draft.annualGroup||draft.annualPersonal)&&<small>开启任一年度报告后，按成员保存本年与前两个自然年的发言计数，自动归档仍在库的小时统计。个人报告仅本人可发起，回复群内可见。支持今年、去年、前年或四位年份。</small>}
               {draft.activityRanking&&<small>活跃榜按活跃天数、发言覆盖的小时数、消息量依次排序。活跃榜与群名片默认展示近 7 天。</small>}
               {draft.interactionMenu&&<small>菜单仅显示本群已启用的查询及报表。至少启用一项查询或报表。</small>}
-              {toggle('interactionCards','使用图形卡片和可用的快捷按钮')}
               <div className='grid gap-3 sm:grid-cols-2'>
                 {number('interactionZone','时区偏移（UTC 小时）',-12,14)}
                 {number('rankingSize','每页排行人数',3,10)}
@@ -712,6 +703,7 @@ export default function GroupAdmin() {
           group={target}
           caps={caps}
           migrate={tab === 10}
+          legacyGroups={oldGroups}
           request={request}
           busy={busy}
           wait={wait}
@@ -719,7 +711,13 @@ export default function GroupAdmin() {
           refresh={() => request<Room[]>('knownGroups', {}).then(setGroups)}
         />
       )}
-      {target && visible(tab) && tab >= 6 && tab <= 8 && (
+      {target && tab === 9 && visible(8) && (
+        <details key={label(target) + revision}>
+          <summary>手动发送群消息</summary>
+          <GroupInsights approval={!!feature('approval')} group={target} tab={8} request={request} wait={wait} busy={busy} />
+        </details>
+      )}
+      {target && visible(tab) && [6, 7, 12].includes(tab) && (
         <GroupInsights
           approval={!!feature('approval')}
           key={label(target) + tab + '-' + revision}
@@ -789,7 +787,7 @@ export default function GroupAdmin() {
           )}
           {tab === 2 && permitted('groups.restartVerification') && (can('directory') || can('roomMember')) && (
             <div className='grid sm:grid-cols-[1fr_auto] gap-2 my-3'>
-              <Input placeholder='输入需重新验证的成员 ID' value={verifyId} onInput={(e) => identify(e.currentTarget.value.trim())} />
+              <Input aria-label='需重新验证的成员 ID' placeholder='输入需重新验证的成员 ID' value={verifyId} onInput={(e) => identify(e.currentTarget.value.trim())} />
               <Allowed action='groups.restartVerification'>
                 <Button disabled={busy || !verifyId} onClick={() => restart(verifyId)}>
                   重新发题
@@ -997,7 +995,7 @@ function MemberTools({
           <>
             <h2>QQ 平台黑名单</h2>
             <small>操作直接提交 QQ 平台。本地黑名单在分群配置中维护。</small>
-            <Input placeholder='成员 ID' value={user} onInput={(e) => fill(e.currentTarget.value)} />
+            <Input aria-label='成员 ID' placeholder='成员 ID' value={user} onInput={(e) => fill(e.currentTarget.value)} />
             <div className='actions flex-wrap'>
               {platformAccess('ban') && (
                 <Button disabled={!user.trim()} onClick={() => run(() => act(user.trim(), true))}>
@@ -1148,9 +1146,10 @@ function GroupInsights({
   return (
     <Card>
       <fieldset className='grid gap-3 min-w-0 border-0 m-0 p-0' disabled={busy}>
-        {tab === 6 ? (
+        {tab === 6 || tab === 12 ? (
           <>
-            <h2>发言与昵称</h2>
+            <h2>{tabs[tab]}</h2>
+            {tab === 6 && (
             <Allowed action='groups.listSpeakers'>
               <small>发言榜按累计次数排序，天数筛选活跃成员。潜水榜只含有发言记录的人。需启用 activity。</small>
               {windowInput}
@@ -1159,6 +1158,8 @@ function GroupInsights({
                 <Button onClick={() => run(() => rank(true))}>潜水榜</Button>
               </div>
             </Allowed>
+            )}
+            {tab === 12 && (
             <Allowed action='groups.getNicknameHistory'>
               <label>
                 成员 ID
@@ -1174,6 +1175,7 @@ function GroupInsights({
                 查询昵称历史
               </Button>
             </Allowed>
+            )}
             {history && (
               <section>
                 <b>昵称历史 · {history.userId}</b>
@@ -1242,8 +1244,9 @@ function GroupInsights({
           </>
         ) : (
           <>
-            <h2>管理卡片</h2>
+            <h2>选择发送内容</h2>
             <NativeSelect
+              aria-label='选择发送内容'
               value={view}
               onChange={(e) => {
                 select(e.currentTarget.value);

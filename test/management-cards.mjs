@@ -37,7 +37,7 @@ export async function checkCards({ admin, event, runAdapter, scope, sent, db, ob
       switch (p.action) {
         case 'media.resource.capabilities':
           if (noKeyboard) return ok({ combinations: { buttonGroup: { asText: true } } });
-          return ok({ combinations: { image: { buttonGroup: true }, markdown: { buttonGroup: true } } });
+          return ok({ combinations: { text: { buttonGroup: true }, image: { buttonGroup: true }, markdown: { buttonGroup: true } } });
         case 'message.send':
           format = p.payload.params.format;
           return ok({ id: 'reply' + count });
@@ -83,35 +83,52 @@ export async function checkCards({ admin, event, runAdapter, scope, sent, db, ob
             UserId: 'operator',
             IsMaster: true,
             MessageId: 'cc' + ++count,
-            MessageText: '/柠檬管理' + command
+            MessageText: '/群管' + command
           },
           key
         )
       );
       if (noKeyboard) {
+        if (card.text) {
+          assert.ok(sent.length > before && sent.at(-1).text.includes(card.text));
+          assert.ok(!format);
+          return sent.at(-1).text;
+        }
         assert.deepEqual(
           format.map(x => x.type),
           ['Image', 'Text']
         );
-        for (const b of card.buttons) assert.ok(JSON.stringify(format[1]).includes('/柠檬管理' + b.command));
+        for (const b of card.buttons) assert.ok(JSON.stringify(format[1]).includes('/群管' + b.command));
+        assert.ok(!JSON.stringify(format[1]).includes('acg:'));
         return;
       }
       const reply = sent.length > before ? sent.at(-1).text : '';
-      if (['我的openid', '帮助 文字', '违禁词 清空'].includes(command)) {
-        assert.ok(reply);
+      if (card?.text) {
+        assert.equal(format?.[0]?.type, 'Text', command);
+        assert.equal(format[0].value, card.text, command);
+        assert.equal(format.length, 2, command);
+        assert.ok(!card.rows.length, command);
+      }
+      if (!card) {
+        assert.ok(reply, command + ' 未收到文本回复，卡片标题 ' + (card?.title ?? '无'));
         return reply;
       }
       for (const button of card?.buttons ?? []) {
-        assert.ok(groupCommand('/柠檬管理' + button.command), command + ' → ' + button.command);
+        assert.doesNotMatch(button.title, /管理员专属|群主专属|仅限|归属|权限|主人可用|仅本人|发起人/);
+        assert.ok(['/柠檬状态', '/柠檬互动'].includes(button.command) || groupCommand('/群管' + button.command), command + ' → ' + button.command);
       }
-      const keys = format?.[1]?.value?.flatMap(row => row.value.map(b => b.options.data)) ?? [];
+      const keys = format?.find(x => x.type === "BT.group")?.value?.flatMap(row => row.value.map(b => b.options.data)) ?? [];
       if (!card || !keys.length || keys.length !== card.buttons.length)
         failures.push([command, reply.slice(0, 60), card?.title, keys.length, card?.buttons.length]);
       else {
-        assert.deepEqual(
-          format.map(x => x.type),
-          ['Image', 'BT.group']
-        );
+        if (card.text) {
+          assert.equal(format[1].type, 'BT.group');
+          assert.deepEqual(keys.map(k => k.startsWith('/群管') ? k.slice(3) : takeButton(g, 'operator', k)?.command), card.buttons.map(b => b.command));
+          if (command === '违禁词 清空') return card.manualText;
+          return keys;
+        }
+        assert.deepEqual(format.map(x => x.type), card.caption ? ['Image', 'Text', 'BT.group'] : ['Image', 'BT.group'], command);
+        if (card.caption) assert.equal(format[1].value, card.caption);
         const bytes = Buffer.from(format[0].value.slice('base64://'.length), 'base64');
         assert.equal(bytes.toString('ascii', 8, 12), 'WEBP');
         assert.equal(format[0].options.width, 820);
@@ -121,21 +138,21 @@ export async function checkCards({ admin, event, runAdapter, scope, sent, db, ob
         }
         if (command === '入群申请 2') {
           assert.equal(card.buttons.length, 9);
-          assert.ok(keys.some(k => k.startsWith('/柠檬管理入群申请 ')));
+          assert.ok(keys.some(k => k.startsWith('/群管入群申请 ')));
           assert.ok(keys.some(k => k.startsWith('acg:')));
           card.buttons.forEach((button, i) => {
             if (/^(同意|拒绝) /.test(button.command)) assert.match(keys[i], /^acg:/);
           });
         }
         if (command === '成员 2') {
-          assert.ok(keys.includes('/柠檬管理成员 1'));
-          assert.ok(keys.includes('/柠檬管理刷新成员'));
-          assert.ok(keys.every(k => k.startsWith('/柠檬管理')));
+          assert.ok(keys.includes('/群管成员 1'));
+          assert.ok(keys.includes('/群管刷新成员'));
+          assert.ok(keys.every(k => k.startsWith('/群管')));
         }
         if (card.layout === 'cleanup' && card.rows.length) assert.ok(keys.every(k => k.startsWith('acg:')));
         if (command === '成员 2') assert.equal(card.rows[0].value, '4020');
         assert.deepEqual(
-          keys.map(k => k.startsWith('/柠檬管理') ? k.slice('/柠檬管理'.length) : takeButton(g, 'operator', k)?.command),
+          keys.map(k => k.startsWith('/群管') ? k.slice('/群管'.length) : k.startsWith('/') ? k : takeButton(g, 'operator', k)?.command),
           card.buttons.map(b => b.command)
         );
         const output = process.env.CONSOLE_CARD_PREVIEW_DIR;
@@ -158,16 +175,21 @@ export async function checkCards({ admin, event, runAdapter, scope, sent, db, ob
     await check('违禁词 添加 示例');
     await check('违禁词 ' + (await check('违禁词 清空')).split('违禁词 ')[1]);
     noKeyboard = true;
-    await check('查看从未发言的人');
+    await check('清理从未发言的人');
+    const manual = await check('违禁词 清空');
+    assert.match(manual, /确认清空 [a-f0-9]{8}/);
     noKeyboard = false;
-    for (const [cmd, index] of [
-      ['查看30天未发言的人', 1],
-      ['清理从未发言的人', 0]
-    ]) {
+    await check('违禁词 取消清空 ' + manual.split(' ').at(-1));
+    for (const cmd of ['查看从未发言的人', '查看30天未发言的人']) {
+      const keys = await check(cmd);
+      assert.ok(keys.includes('/群管清理' + cmd.slice(2)));
+      assert.ok(keys.every(k => !k.startsWith('acg:')));
+    }
+    for (const [cmd, index] of [['清理30天未发言的人', 1], ['清理从未发言的人', 0]]) {
       const keys = await check(cmd);
       const ticket = takeButton(g, 'operator', keys[index]);
-      if (ticket) await check(ticket.command, keys[index]);
-      else failures.push([cmd, '缺少清理按钮']);
+      assert.ok(ticket, cmd);
+      await check(ticket.command, keys[index]);
     }
     assert.deepEqual(failures, []);
   } finally {

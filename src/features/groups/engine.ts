@@ -8,7 +8,7 @@ import { support } from '../groups/support.js';
 import { clearReplies } from './details.js';
 import { available } from '../contacts/worker.js';
 import { hold, release, releaseFinished } from './quiz-mute.js';
-import { config } from '../../app/config.js';
+import { collecting } from '../../app/config.js';
 import { takeButton, clearButtons, expireButtons } from './cards.js';
 import { clearCleanup, expirePlans } from './cleanup.js';
 import { handleChat, resetChat } from './commands.js';
@@ -502,7 +502,7 @@ export function tick() {
 export async function startEngine() {
   const { requests, challenges, logs, coverage, events,groupReportRuns } = await sql();
   await groupReportRuns.update({state:'unconfirmed'},{where:{state:'pending'}});
-  if (!config().activity) await coverage.destroy({ where: {} });
+  if (!collecting('activity')) await coverage.destroy({ where: {} });
   // A plugin moderation request may already have reached the platform before shutdown.
   await events.update({ state: 'unconfirmed' }, { where: { state: 'pending' } });
   await requests.update({ state: 'unconfirmed' }, { where: { state: 'processing' } });

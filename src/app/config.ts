@@ -12,6 +12,12 @@ export type Options = {
   statistics?: boolean;
   activity?: boolean;
 };
+export const collectionDefaults = { recent: true, statistics: true, activity: true };
+
 export function config(): Options {
   return (getConfigValue() as Record<string, Options>)?.['alemonjs-console'] ?? {};
+}
+
+export function collecting(key: keyof typeof collectionDefaults) {
+  return (config()[key] ?? collectionDefaults[key]) === true;
 }

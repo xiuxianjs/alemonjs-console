@@ -28,6 +28,8 @@ export function legacyFixture(gid = '909') {
 }
 export async function testImport(t, { reader, admin, group, withAppContext, api, plugin, observe, db }) {
   await t.test('只读预览、来源变化、跨群隔离、事务回滚及重复导入', async () => {
+    const empty = await withAppContext('example-admin', () => api.listLegacyGroups({ platform: group.platform, botId: group.botId }));
+    assert.deepEqual(empty.items, [], '未安装旧插件时隐藏迁移入口');
     const fixture = legacyFixture();
     const g = { ...group, groupId: '909' };
     const { trackSpeaker } = await import('../lib/features/groups/stats.js');

@@ -4,7 +4,7 @@ import { guildEventDetails, guildRequestDetails } from 'alemonjs';
 import { support } from '../groups/support.js';
 import { ResultCode, useRequest } from 'alemonjs';
 import { context } from './platform.js';
-import { config } from '../../app/config.js';
+import { collecting } from '../../app/config.js';
 import { Op, fn, col } from 'sequelize';
 import { sql, write } from '../../infrastructure/sql.js';
 import { hash, validId } from '../../infrastructure/storage.js';
@@ -87,7 +87,7 @@ export async function rememberGroup(g: Group, e: Event) {
     if (observed.has(id) && (!name || observed.get(id) === name)) return;
     const old = await rooms.findByPk(id);
     if (!old || (name && name !== old.get('name'))) await rooms.upsert({ ...group(g), id, name });
-    if (config().activity && !(await coverage.findByPk(id))) await coverage.create({ id, since: Date.now() });
+    if (collecting('activity') && !(await coverage.findByPk(id))) await coverage.create({ id, since: Date.now() });
     if (!old && g.platform === 'qq-bot') refreshGroup(g, g.groupId);
     observed.set(id, name || String(old?.get('name') || ''));
   });

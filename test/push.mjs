@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as client from 'alemonjs-console/client';
-import { delivery, tickPushes, startPushes, stopPushes } from '../lib/features/contacts/push.js';
+import { mailPage, delivery, tickPushes, startPushes, stopPushes } from '../lib/features/contacts/push.js';
 
 export async function pushTests(t, { a, db, withAppContext }) {
   await t.test('逐平台核对社交功能、私聊、群和频道的推送能力绑定', async () => {
@@ -697,6 +697,13 @@ export async function pushTests(t, { a, db, withAppContext }) {
       await sync(items);
       const reply = await call('createDirectoryPush', input);
       assert.equal(reply.batchIds.length, 3);
+      const history = await mailPage(bot);
+      const mail = history.items.find(x => x.requestId === input.requestId);
+      assert.equal(history.total, kind === 'friends' ? 1 : 2);
+      assert.deepEqual(mail.batches.map(x => x.requestId), reply.batchIds);
+      assert.deepEqual(mail.message, input.blocks);
+      assert.equal(mail.items.length, 205);
+      assert.equal((await mailPage({ ...bot, limit: 1 })).items.length, 1);
       await sync(items.slice(1));
       assert.equal((await call('createDirectoryPush', input)).duplicate, true);
       const ids = [];
@@ -708,6 +715,10 @@ export async function pushTests(t, { a, db, withAppContext }) {
         await call('cancelPush', { requestId, revision: job.revision, confirm: true });
       }
       assert.equal(new Set(ids).size, 205);
+      const archived = (await mailPage(bot)).items.find(x => x.requestId === input.requestId);
+      assert.deepEqual(archived.message, input.blocks);
+      assert.equal(archived.state, 'cancelled');
+      assert.equal(archived.items.length, 205);
     }
     await assert.rejects(call('previewDirectoryPush', { platform: 'discord', kind: 'groups' }));
   });
@@ -808,6 +819,29 @@ export async function pushTests(t, { a, db, withAppContext }) {
     await call('retryPush', { ...offline, revision: failed.revision });
     await poll();
     assert.equal((await call('getPush', offline)).state, 'confirmed');
+    const isolated = { ...batch, requestId: 'single-recipient-retry', maxRetries: 0 };
+    const original = delivery.prepare;
+    const failOne = t.mock.method(delivery, 'prepare', async (job, target) => {
+      if (target.id === '88') throw Error('模拟准备失败');
+      return original(job, target);
+    });
+    try {
+      await call('createPush', isolated);
+      await poll();
+      const mail = (await mailPage(a)).items.find(x => x.requestId === isolated.requestId);
+      assert.deepEqual(mail.items.map(i => i.state), ['confirmed', 'failed']);
+      const before = sent.length;
+      failOne.mock.restore();
+      await call('retryPush', { ...isolated, revision: mail.batches[0].revision, index: 1 });
+      await poll();
+      assert.deepEqual(sent.slice(before), ['88-0', '88-1']);
+      const history = (await mailPage(a)).items.filter(x => x.requestId === isolated.requestId);
+      assert.equal(history.length, 1);
+      assert.equal(history[0].state, 'confirmed');
+      assert.deepEqual(history[0].message, isolated.blocks);
+    } finally {
+      failOne.mock.restore();
+    }
     const scheduled = { ...batch, requestId: 'future-1', scheduleAt: Date.now() + 3600000 };
     const future = await call('createPush', scheduled);
     assert.equal(future.state, 'scheduled');

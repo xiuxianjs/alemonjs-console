@@ -1,3 +1,4 @@
+import { MessageClipboard } from './MessageClipboard';
 import { MediaEstimate } from './MediaEstimate';
 import { withRows, rowOf, accepts, placeChild, childSlot, type Child, type Slot } from './FormatChoices';
 import {
@@ -98,6 +99,7 @@ export function BlockList(props: EditorProps) {
           新增气泡
         </Button>
       </div>
+      <MessageClipboard {...props} />
       {list.length > 0 ? (
         <ol>
           {list.map((group, index) => (

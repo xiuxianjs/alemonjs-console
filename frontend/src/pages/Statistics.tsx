@@ -20,6 +20,7 @@ export default function Statistics() {
     [tab, choose] = useState(0);
   const [query, search] = useState(''),
     [page, go] = useState(0);
+  const [retry, retryQuery] = useState(0);
   const [version, reload] = useState(0),
     [data, result] = useState<MessageStatistics>(),
     [error, fail] = useState('');
@@ -59,7 +60,7 @@ export default function Statistics() {
     return () => {
       live = false;
     };
-  }, [account, scope, period, sessionId]);
+  }, [account, scope, period, sessionId, retry]);
   const term = query.trim().toLowerCase();
   const commands = data?.commands.filter(c => !term || c.command.toLowerCase().includes(term) || c.app.toLowerCase().includes(term)) ?? [];
   const pageSize = 20;
@@ -75,8 +76,14 @@ export default function Statistics() {
             刷新统计
           </Button>
         </div>
-        {error && <p role='alert'>{error}</p>}
-        {info && !info.enabled && <p>采集已关闭。可在插件配置中开启 statistics 并重启。已有数据仍按 90 天保留。</p>}
+        {!info && !error && <p role='status'>正在读取统计账号…</p>}
+        {error && <div className='flex flex-wrap items-center gap-2'>
+          <p role='alert' className='min-w-0 break-all'>{error}</p>
+          <Button variant='outline' onClick={() => account ? retryQuery(n => n + 1) : reload(n => n + 1)}>
+            {account ? '重试当前查询' : '重试读取账号'}
+          </Button>
+        </div>}
+        {info && !info.enabled && <p>采集已关闭。可在插件配置中开启「消息统计」。已有数据仍按 90 天保留。</p>}
         {info && !info.accounts.length && <p>暂无统计数据。开启采集后，收到消息的机器人会出现在这里。</p>}
         {account && (
           <>
@@ -99,7 +106,7 @@ export default function Statistics() {
                 <option value='private'>私聊</option>
               </NativeSelect>
             </div>
-            <div className='flex gap-2'>
+            <div className='flex flex-wrap gap-2'>
               {['消息统计', '用户统计', '指令统计'].map((label, i) => (
                 <Button aria-pressed={tab === i} variant={tab === i ? 'default' : 'outline'} onClick={() => choose(i)}>
                   {label}

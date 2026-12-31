@@ -85,7 +85,7 @@ test('运营控制台', async (t) => {
     assert.equal((await api('friends', 'POST'))[0], 409);
     assert.equal((await list('friends', a)).total, 1);
   });
-  await t.test('私聊群聊分开，只记录元数据', async () => {
+  await t.test('私聊群聊分开，最近会话仅返回元数据，聊天正文独立授权', async () => {
     const { remember, flush } = await import('../lib/app/lifecycle.js');
     const { middlewareRouter } = await import('../lib/router.js');
     const handler = await middlewareRouter.current[0].handler();
@@ -102,6 +102,15 @@ test('运营控制台', async (t) => {
     const page = await listRecent(a);
     assert.equal(page.items[0]?.id, '7');
     assert.ok(!JSON.stringify(page).includes('SECRET_TEXT'));
+    const address = { ...a, scope: 'user', id: '7', destination: { scope: 'user', id: '7' } };
+    const chat = (room, auth = token, before = '') => api('chat', 'GET', auth,
+      '&address=' + encodeURIComponent(JSON.stringify(room)) + '&before=' + before);
+    assert.equal((await chat(address, 'bad'))[0], 401);
+    const [status, result] = await chat(address);
+    assert.equal(status, 200);
+    assert.equal(result.data.items[0].text, 'SECRET_TEXT');
+    assert.equal((await chat({ ...address, botId: '43' }))[1].data.items.length, 0);
+    assert.equal((await chat(address, token, result.data.items[0].key))[1].data.items.length, 0);
     remember(a, 'user', '19', '柠檬', '', '', { scope: 'user', id: '19' });
     remember(a, 'group', '19', '测试群', '', '', { scope: 'group', id: '19' });
     remember(a, 'group', '19', '测试群', '', '', { scope: 'group', id: '19' });

@@ -3,7 +3,7 @@ import type { Rules } from './rules.js';
 
 export const action = (title: string, command = title) => ({ type: 'command' as const, title, command });
 export const callback = (title: string, command: string, muteId?: string) => ({ type: 'call' as const, title, command, ...(muteId ? { muteId } : {}) });
-export const panel = action('管理面板', '面板');
+export const panel = action('群管设置', '面板');
 export const field = (label: string, value: string | number) => ({ label, value: String(value) });
 export const pageNumber = (raw?: string) => {
   if (!raw) return 1;
@@ -33,7 +33,7 @@ export function listCard(
     rows,
     offset: (page - 1) * size,
     layout: 'list',
-    buttons: [...pages(command, page, total, size), ...extra, panel]
+    buttons: [...pages(command, page, total, size), ...extra]
   };
 }
 export function configCard(cmd: string, r: Rules, updated: boolean): Card {
@@ -50,7 +50,7 @@ export function configCard(cmd: string, r: Rules, updated: boolean): Card {
       : [toggle, action('验证状态')];
   return {
     title,
-    subtitle: (updated ? '配置已更新 · ' : '') + state,
+    subtitle: updated ? '配置已更新' : flood ? '自动群管' + state : '本群设置',
     rows: guard
       ? [field('自动群管', state), field('违禁词', r.words.length + ' 条'), field('刷屏限制', r.floodSeconds + ' 秒内 ' + r.floodCount + ' 条')]
       : flood
@@ -58,10 +58,10 @@ export function configCard(cmd: string, r: Rules, updated: boolean): Card {
             field('统计窗口', r.floodSeconds + ' 秒'),
             field('允许消息', r.floodCount + ' 条'),
             field('禁言时长', r.floodMute + ' 秒'),
-            field('修改示例', '/柠檬管理刷屏设置 10 8 600')
+            field('修改示例', '/群管刷屏设置 10 8 600')
           ]
         : [field('入群验证', state), field('验证时限', r.timeout + ' 秒'), field('尝试次数', r.attempts + ' 次')],
-    buttons: [...controls, panel]
+    buttons: controls
   };
 }
 const states = new Map(

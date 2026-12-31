@@ -679,11 +679,12 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       const beforeHash = sent.length;
       for (const text of ['#管理帮助', '#管理帮助 文字', '#群信息', '#群成员', '#入群申请', '#进群验证']) await cmd(text);
       assert.equal(sent.length, beforeHash);
-      assert.equal(cards.length, 0);
+      assert.equal(cards.length, 1);
+      cards.length = 0;
       await cmd('/柠檬管理帮助');
       await cmd('管理帮助');
       assert.deepEqual(cards.map(card => card.title), ['管理帮助']);
-      assert.ok(cards[0].subtitle.includes('/柠檬管理帮助 文字'));
+      assert.ok(cards[0].rows.some(row => row.value === '/群管帮助 文字'));
     } finally {
       transport.send = originalSend;
     }
@@ -691,7 +692,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     await cmd('管理员在吗');
     assert.equal(sent.length, beforeHelp);
     await cmd('/柠檬管理帮助 文字');
-    assert.match(sent.at(-1).text, /\/柠檬管理帮助/);
+    assert.match(sent.at(-1).text, /\/群管禁言 @成员/);
     await cmd('/柠檬管理开关 开');
     await cmd('/柠檬管理刷屏设置 12 7 90');
     await cmd('/柠檬管理违禁词 添加 词一');

@@ -104,6 +104,13 @@ test('QQ group and C2C cards use a single upload, keyboard and scoped DSL comman
     assert.equal(requests[0].msg_type, 2);
     assert.match(requests[0].markdown.content, /card\.webp/);
     assert.equal(requests[0].keyboard.content.rows[0].buttons[0].action.data, '/柠檬发言榜 今日');
+    card.text = '已完成验证';
+    assert.equal((await run()).mode, 'text');
+    assert.equal(uploads.length, 0);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].markdown.content.trim(), card.text);
+    assert.equal(requests[0].keyboard.content.rows[0].buttons[0].render_data.label, '今日');
+    delete card.text;
     combinations = { image: { buttonGroup: false }, markdown: { buttonGroup: true }, buttonGroup: { maxButtons: 2 } };
     assert.equal((await run()).mode, 'buttons');
     assert.equal(requests[0].keyboard.content.rows[0].buttons.length, 2);

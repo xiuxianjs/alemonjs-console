@@ -75,9 +75,9 @@ function Badge({ label, qq }: { label: string; qq: boolean }) {
 function Tools({ card, qq }: { card: Card; qq: boolean }) {
   const help = card.title === '管理帮助' && card.layout !== 'navigation';
   const queries = [
-    ['发言榜', '/柠檬管理发言榜 7'],
-    ['潜水榜', '/柠檬管理潜水榜 7'],
-    ['管理面板', '/柠檬管理面板']
+    ['发言榜', '/群管发言榜'],
+    ['潜水榜', '/群管潜水榜'],
+    ['群管统计', '/群管统计']
   ];
   return (
     <>
@@ -221,7 +221,6 @@ function Board({ card, qq }: { card: Card; qq: boolean }) {
   if (card.layout === 'cleanup' && card.rows.length)
     return (
       <>
-        <div className='alert'>{qq ? <QQIcon name='error-triangle' /> : <Icon name='warn' />}五分钟内有效，确认后将复核成员身份和发言记录。</div>
         <section className='grid roster'>
           {card.rows.map((row, i) => (
             <div key={i} className='row'>
@@ -251,6 +250,7 @@ function Board({ card, qq }: { card: Card; qq: boolean }) {
       </section>
     );
   }
+  if (card.text) return <div className='row'>{card.text}</div>;
   if (!card.rows.length)
     return (
       <section>

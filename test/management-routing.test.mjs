@@ -52,7 +52,7 @@ test('群管默认开启并校验权限，QQ 帮助同发图片和按钮，显�
   }
   const plain = await send('/柠檬管理帮助 文字');
   assert.equal(plain.messages.length, 1);
-  assert.match(JSON.stringify(plain.messages), /管理帮助/);
+  assert.match(JSON.stringify(plain.messages), /群管帮助/);
   for (const old of ['/管理帮助', '/柠檬管理 帮助 文字', '/群成员', '/机器人状态', '#柠檬管理帮助', '!柠檬管理帮助', '柠檬管理帮助']) {
     assert.equal((await send(old, { IsMaster: true })).messages.length, 0, old);
   }
@@ -81,24 +81,34 @@ test('群管默认开启并校验权限，QQ 帮助同发图片和按钮，显�
     assert.ok(!requests[0].content);
     return requests[0].keyboard.content.rows.flatMap(row => row.buttons.map(b => b.action.data));
   };
-  assert.deepEqual(await helpKeys('/柠檬帮助'), ['/柠檬管理帮助', '/柠檬管理帮助 文字']);
+  for (const text of ['/柠檬帮助', '/群管', '/群管帮助', '/柠檬管理帮助']) {
+    const keys = await helpKeys(text);
+    assert.ok(keys.includes('/群管发言榜') && keys.includes('/群管潜水榜'), text);
+    assert.ok(keys.includes('/群管入群申请'), text);
+    assert.ok(!keys.includes('/群管面板') || keys[0] !== '/群管面板');
+  }
+  assert.match((await send('/群管禁言 302 10分钟')).messages[0].text, /没有本群管理权限/);
+  assert.equal((await send('/群管未知')).messages.length, 0);
   assert.ok((await helpKeys('/柠檬帮助', { IsMaster: true })).includes('/柠檬状态'));
-  assert.ok((await helpKeys('/柠檬管理帮助')).includes('/柠檬管理面板'));
+  assert.ok((await helpKeys('/柠檬管理帮助')).includes('/群管面板'));
   assert.equal((await send('/柠檬管理帮助', { IsBot: true })).messages.length, 0);
   assert.equal((await send('/柠檬管理帮助', { IsPrivate: true })).messages.length, 0);
   const { cacheImported, defaults } = await import('../lib/features/groups/rules.js');
   const rankings = ['/柠檬管理发言榜', '/柠檬管理发言榜 7'];
   for (const text of rankings) {
-    assert.ok((await helpKeys(text, { IsMaster: true })).includes('/柠檬管理潜水榜 7'));
+    assert.ok((await helpKeys(text, { IsMaster: true })).includes('/群管潜水榜'));
     assert.match((await send(text, qq)).messages[0].text, /没有本群管理权限/);
   }
   role = 'admin';
-  for (const text of rankings) assert.ok((await helpKeys(text)).includes('/柠檬管理潜水榜 7'));
+  for (const text of rankings) assert.ok((await helpKeys(text)).includes('/群管潜水榜'));
   role = 'member';
   const qqGroup = { platform: 'qq-bot', botId: '42', groupId: '901' };
   const { issueButton, getGroupCard } = await import('../lib/features/groups/cards.js');
+  const { collecting } = await import('../lib/app/config.js');
+  for (const key of ['recent', 'statistics', 'activity']) assert.equal(app.run(() => collecting(key)), true);
   for (const view of ['ranking', 'inactive']) {
-    assert.match((await getGroupCard({ ...qqGroup, view })).subtitle, /成员活跃度/);
+    const card = await getGroupCard({ ...qqGroup, view });
+    assert.doesNotMatch(card.subtitle, /成员活跃度/);
   }
   const key = issueButton(qqGroup, '301', '统计');
   const click = { ...qq, IsMaster: true, name: 'interaction.create', InteractionId: 'first' };
@@ -108,12 +118,12 @@ test('群管默认开启并校验权限，QQ 帮助同发图片和按钮，显�
   cacheImported(qqGroup, { ...defaults, interaction: true, interactionMenu: true });
   assert.ok((await helpKeys('/柠檬帮助')).includes('/柠檬互动'));
   cacheImported(qqGroup, { ...defaults, cards: false });
-  assert.match((await send('/柠檬帮助', qq)).messages[0].text, /柠檬管理帮助/);
+  assert.match((await send('/柠檬帮助', qq)).messages[0].text, /群管帮助/);
   cacheImported(qqGroup, { ...defaults, chat: false });
   for (const text of [...rankings, '/柠檬管理面板', '/柠檬管理禁言 302 10']) {
-    assert.deepEqual(await helpKeys(text, { IsMaster: true }), ['/柠檬管理帮助 文字', '/柠檬帮助']);
+    assert.deepEqual(await helpKeys(text, { IsMaster: true }), ['/群管帮助 文字']);
   }
-  assert.deepEqual(await helpKeys('/柠檬管理帮助'), ['/柠檬管理帮助 文字', '/柠檬帮助']);
+  assert.deepEqual(await helpKeys('/柠檬管理帮助'), ['/群管帮助 文字']);
   assert.match((await send('/柠檬管理帮助 文字', qq)).messages[0].text, /本群未开启管理指令/);
   const { saveRules } = await import('../lib/engine/storage.js');
   const { commandText } = await import('../lib/features/card-delivery.js');

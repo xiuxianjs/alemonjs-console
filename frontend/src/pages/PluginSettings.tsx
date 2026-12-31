@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'preact/hooks';
-import { admin } from '@/api/console';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { admin, AdminError } from '@/api/console';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -13,7 +13,7 @@ import type { pluginSettings } from '../../../src/app/settings';
 type Snapshot = ReturnType<typeof pluginSettings>;
 type Values = Snapshot['values'];
 const flags = [
-  ['recent', '最近会话', '记录后续会话，关闭后保留已有记录。'],
+  ['recent', '最近会话', '机器人在后台记录群聊和私聊，正文可查近 30 天。关闭后停止采集。'],
   ['statistics', '消息统计', '采集后续消息与指令的统计数据。'],
   ['activity', '成员活跃度', '记录群成员发言情况，保存后重载插件。']
 ] as const;
@@ -30,11 +30,19 @@ export default function PluginSettings() {
   const [busy, lock] = useState(false);
   const [message, report] = useState('');
   const [error, fail] = useState('');
+  const [conflict, setConflict] = useState(false);
+  const interval = useRef<HTMLInputElement>(null);
+  const invalidInterval = draft && (!Number.isInteger(draft.syncSeconds) || draft.syncSeconds < 60 || draft.syncSeconds > 86400);
   const initial = saved && form(saved.values);
   const changes = draft && initial ? (Object.keys(initial) as (keyof Values)[]).filter(k => JSON.stringify(initial[k]) !== JSON.stringify(draft[k])) : [];
   useDraft(changes.length > 0);
   async function load(save = false) {
     if (busy) return;
+    if (save && invalidInterval) {
+      interval.current?.focus();
+      interval.current?.scrollIntoView({ block: 'center' });
+      return;
+    }
     if (save && !(await ask({ title: '保存插件配置', description: '将修改 ' + changes.length + ' 项配置。' +
       (changes.includes('database') ? '切换数据库不会迁移原有数据。' : '') +
       (grants.some(([k]) => changes.includes(k)) ? '请核对获得权限的插件包名。' : ''), action: '确认保存' }))) return;
@@ -45,18 +53,51 @@ export default function PluginSettings() {
     try {
       const patch = Object.fromEntries(changes.map(k => [k, grants.some(([g]) => g === k) ? String(draft![k]).split(/[\s,，]+/).filter(Boolean) : draft![k]]));
       const result = await admin<Snapshot>(sessionId, 'plugin-settings', saved?.revision, save ? { op: 'save', patch } : { op: 'read' });
+      setConflict(false);
       setSaved(result);
       edit(form(result.values));
       if (save) report(changes.includes('database') ? '已保存，请重启服务以切换数据库。' :
         changes.some(k => k === 'activity' || k === 'syncAccounts') ? '已保存，请重载插件使启动配置生效。' : '配置已保存。');
-    } catch (e) { fail(e instanceof Error ? e.message : '配置请求失败'); }
+    } catch (e) {
+      if (save && e instanceof AdminError && e.status === 409) setConflict(true);
+      fail(e instanceof Error ? e.message : '配置请求失败');
+    }
     finally { lock(false); }
+  }
+  async function reconcile() {
+    if (busy || !initial || !draft) return;
+    lock(true);
+    try {
+      const latest = await admin<Snapshot>(sessionId, 'plugin-settings', '', { op: 'read' });
+      const merged = form(latest.values);
+      const conflicts = changes.filter(key => JSON.stringify(merged[key]) !== JSON.stringify(initial[key]) &&
+        JSON.stringify(merged[key]) !== JSON.stringify(draft[key]));
+      if (conflicts.length) {
+        const labels: Record<string,string> = { ...Object.fromEntries([...flags,...grants].map(([key,title]) => [key,title])),
+          database:'数据库实例名', legacyRoot:'旧插件根目录', syncSeconds:'同步间隔', syncAccounts:'同步账号' };
+        const accepted = await ask({
+          title:'同一项配置已被修改',
+          description: conflicts.map(key => labels[key]).join('、') + ' 有冲突。继续将把你的修改填入最新配置，确认保存后才写入。',
+          action:'保留我的修改'
+        });
+        if (!accepted) return;
+      }
+      setSaved(latest);
+      edit(Object.assign(merged, Object.fromEntries(changes.map(key => [key, draft[key]]))));
+      setConflict(false);
+      fail('');
+      report('已读取最新配置并保留你的修改，请核对后保存。');
+    } catch (e) {
+      fail(e instanceof Error ? e.message : '无法读取最新配置');
+    } finally {
+      lock(false);
+    }
   }
   useEffect(() => { void load(); }, []);
   function update(patch: Partial<ReturnType<typeof form>>) {
     edit(current => current && { ...current, ...patch });
     report('');
-    fail('');
+    if (!conflict) fail('');
   }
   return <div className='stack min-w-0'>
     <Card className='stack'>
@@ -66,10 +107,11 @@ export default function PluginSettings() {
       </div>
       <p>仅修改 alemonjs-console。恢复默认值后仍需保存。</p>
       {saved && <div className='flex flex-wrap gap-2'>
-        <Button disabled={busy || !changes.length} onClick={() => load(true)}>保存配置{changes.length ? ' · ' + changes.length : ''}</Button>
+        <Button disabled={busy || !changes.length || conflict} onClick={() => load(true)}>保存配置{changes.length ? ' · ' + changes.length : ''}</Button>
         <Button disabled={busy || !changes.length} variant='outline' onClick={() => update(form(saved.values))}>撤销修改</Button>
         <Button disabled={busy} variant='outline' onClick={() => update(form(saved.defaults))}>恢复默认值</Button>
       </div>}
+      {conflict && <Button variant='outline' disabled={busy} onClick={reconcile}>读取最新配置并保留修改</Button>}
       {error && <p role='alert'>{error}</p>}
       {(busy || message) && <p role='status'>{busy ? '正在处理配置…' : message}</p>}
     </Card>
@@ -91,8 +133,10 @@ export default function PluginSettings() {
       </Card>
       <Card className='stack min-w-0'>
         <h3>通讯录同步</h3>
-        <label>同步间隔（秒）<Input type='number' min={60} max={86400} value={draft.syncSeconds || ''} onInput={e => update({ syncSeconds: Number(e.currentTarget.value) })} /></label>
-        <small>默认 1800 秒，范围 60–86400 秒。下次调度生效，已设置的同步策略优先。</small>
+        <label>同步间隔（秒）<Input ref={interval} required aria-invalid={!!invalidInterval} aria-describedby='sync-interval-help' type='number' min={60} max={86400} value={draft.syncSeconds || ''} onInput={e => update({ syncSeconds: Number(e.currentTarget.value) })} /></label>
+        <small id='sync-interval-help' className={invalidInterval ? 'warn' : ''}>
+          {invalidInterval ? '请输入 60 至 86400 之间的整数秒数。' : '默认 1800 秒，范围 60–86400 秒。下次调度生效，已设置的同步策略优先。'}
+        </small>
         <strong>补充同步账号</strong>
         <small>默认自动发现。手动补充的账号在重载插件后生效。</small>
         {draft.syncAccounts.map((a, i) => <div key={i} className='flex items-center gap-2'>

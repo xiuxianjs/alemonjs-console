@@ -1,12 +1,12 @@
 import { AppConfig, getConfig } from 'alemonjs';
 import { check } from 'alemonjs/panel';
 import { account, hash, validId } from '../infrastructure/storage.js';
-import type { Options } from './config.js';
+import { collectionDefaults, type Options } from './config.js';
 
 const name = 'alemonjs-console';
 export const defaults: Required<Options> = {
   database: '', legacyRoot: '', syncSeconds: 1800, syncAccounts: [],
-  recent: false, statistics: false, activity: false, groupReaders: [], pushers: [], moderators: []
+  ...collectionDefaults, groupReaders: [], pushers: [], moderators: []
 };
 
 function normalize(key: string, value: unknown) {

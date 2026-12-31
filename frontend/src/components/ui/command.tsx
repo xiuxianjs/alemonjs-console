@@ -105,12 +105,10 @@ function CommandDialog({ items, close, select }: { items: Page[]; select: (value
         ))}
       </div>
       {!results.length && (
-        <p role='status' className='py-6 text-center'>
-          没有匹配的页面
-        </p>
+        <p aria-hidden='true' className='py-6 text-center'>没有匹配的页面</p>
       )}
       <div className='flex items-center justify-between gap-2 p-2 text-xs text-muted-foreground'>
-        <span role='status'>{results.length} 个页面</span>
+        <span role='status' aria-atomic='true' className={results.length ? '' : 'sr-only'}>{results.length ? results.length + ' 个页面' : '没有匹配的页面'}</span>
         <span className='hidden items-center gap-1 sm:inline-flex'>
           <Kbd>↑</Kbd>
           <Kbd>↓</Kbd>选择　<Kbd>Enter</Kbd>打开　<Kbd>Esc</Kbd>关闭

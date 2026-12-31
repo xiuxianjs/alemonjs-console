@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import { withChrome } from './chrome.mjs';
+
+const { outputFiles } = await build({
+  write: false,
+  bundle: true,
+  jsx: 'automatic',
+  jsxImportSource: 'preact',
+  alias: { '@': process.cwd() + '/frontend/src' },
+  stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
+    import {render} from 'preact';
+    import {useState} from 'preact/hooks';
+    import {Tabs} from './frontend/src/components/ui/tabs';
+    import {ToggleGroup} from './frontend/src/components/ui/toggle-group';
+    import {DropdownMenu} from './frontend/src/components/ui/dropdown-menu';
+    import {Switch} from './frontend/src/components/ui/switch';
+    import {Checkbox} from './frontend/src/components/ui/checkbox';
+    import {TooltipButton} from './frontend/src/components/ui/tooltip';
+    import {Slider} from './frontend/src/components/ui/slider';
+    import {Pagination} from './frontend/src/components/ui/pagination';
+    import {SearchInput} from './frontend/src/components/ui/input-group';
+    import {Chart} from './frontend/src/components/ui/chart';
+    import {DataTable} from './frontend/src/components/ui/data-table';
+    function Example() {
+      const [tab, select] = useState(0);
+      const [value, choose] = useState(0);
+      const names = ['文本','图片','链接'];
+      const [enabled, enable] = useState(false);
+      const [offset, go] = useState(0);
+      const [query, search] = useState('');
+      const [cursor, inspect] = useState(99);
+      const points = [7,3,9].map((value,i)=>({value,time:i*5000}));
+      return <>
+        <DropdownMenu label="操作" items={[
+          {label:'Alpha',onSelect:()=>{}},
+          {label:'Absent',disabled:true,onSelect:()=>{}},
+          {label:'Archive',checked:enabled,onSelect:()=>enable(!enabled)}
+        ]}/>
+        <Switch aria-label="统计" checked={enabled} onCheckedChange={enable}/>
+        <Checkbox aria-label="选择记录"/>
+        <Tabs label="内容" items={names} value={tab} onValueChange={select}>{names[tab]}</Tabs>
+        <ToggleGroup label="格式" items={names.map((label,value) => ({label,value}))} value={value} onValueChange={choose} />
+        <TooltipButton label="切换主题" onClick={()=>{}}>☀</TooltipButton>
+        <Slider min={1} max={10} defaultValue={4} aria-label="音量"/>
+        <Pagination page={offset} pages={2} onChange={go}/>
+        <SearchInput placeholder="搜索群聊" value={query} onValueChange={search}/>
+        <Chart label="请求" points={points} cursor={cursor} format={n=>n+'次'} inspect={time=>inspect(time/5000)} />
+        <DataTable label="记录" rows={points} columns={[{label:'时间',value:p=>p.time},{label:'次数',value:p=>p.value}]}/>
+      </>;
+    }
+    render(<Example/>, document.body);
+  ` }
+});
+await withChrome(async page => {
+  await page.addScriptTag({content:outputFiles[0].text});
+  for (const role of ['tab','button']) {
+    const items = role === 'tab' ? page.getByRole(role) : page.getByRole('group',{name:'格式'}).getByRole(role);
+    await items.first().focus();
+    for (const [key,index] of [['ArrowLeft',2],['ArrowRight',0],['End',2],['Home',0],['ArrowRight',1]]) {
+      await page.keyboard.press(key);
+      const active = items.nth(index);
+      assert.ok(await active.evaluate(el => el === document.activeElement));
+      assert.equal(await active.getAttribute(role === 'tab' ? 'aria-selected' : 'aria-pressed'), 'true');
+      assert.equal(await items.evaluateAll(nodes => nodes.filter(el => el.tabIndex === 0).length),1);
+      if (role === 'tab') assert.equal(await page.getByRole('tabpanel').textContent(), await active.textContent());
+    }
+  }
+  const trigger = page.getByRole('button', {name:'操作'});
+  const toggle = page.getByRole('switch', {name:'统计'});
+  const check = page.getByRole('checkbox', {name:'选择记录'});
+  const focused = async el => assert.ok(await el.evaluate(node => node === document.activeElement));
+  await trigger.focus();
+  await page.keyboard.press('ArrowDown');
+  await focused(page.getByRole('menuitem',{name:'Alpha'}));
+  await page.keyboard.press('a');
+  await focused(page.getByRole('menuitemcheckbox',{name:'Archive', checked:false}));
+  await page.keyboard.press('Escape');
+  await focused(trigger);
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Tab');
+  await focused(toggle);
+  await page.keyboard.press('Space');
+  assert.equal(await toggle.getAttribute('aria-checked'),'true');
+  await page.keyboard.press('Tab');
+  await focused(check);
+  await page.keyboard.press('Space');
+  assert.ok(await check.isChecked());
+  await trigger.focus();
+  await page.keyboard.press('ArrowUp');
+  await focused(page.getByRole('menuitemcheckbox',{name:'Archive', checked:true}));
+  await page.keyboard.press('ArrowUp');
+  await focused(page.getByRole('menuitem',{name:'Alpha'}));
+  const theme = page.getByRole('button',{name:'切换主题'});
+  const tip = page.getByRole('tooltip');
+  await theme.focus();
+  await tip.waitFor();
+  await theme.hover();
+  await page.mouse.move(650,600);
+  assert.equal(await tip.count(),1);
+  await page.keyboard.press('Escape');
+  await tip.waitFor({state:'hidden'});
+  await focused(theme);
+  await page.keyboard.press('Tab');
+  const range = page.getByRole('slider',{name:'音量'});
+  await focused(range);
+  for (const [key,expected] of [['End','10'],['Home','1'],['ArrowRight','2']]) {
+    await page.keyboard.press(key);
+    assert.equal(await range.inputValue(),expected);
+  }
+  const next = page.getByRole('button',{name:'下一页'});
+  const prev = page.getByRole('button',{name:'上一页'});
+  await next.focus();
+  await page.keyboard.press('Enter');
+  await focused(prev);
+  assert.ok(await next.isDisabled());
+  await page.keyboard.press('Enter');
+  await focused(next);
+  assert.ok(await prev.isDisabled());
+  const search = page.getByRole('searchbox',{name:'搜索群聊'});
+  await search.fill('搜索结果为空');
+  await page.keyboard.press('Escape');
+  assert.equal(await search.inputValue(),'');
+  await focused(search);
+  await search.fill('第二次');
+  await page.getByRole('button',{name:'清空搜索'}).click();
+  await focused(search);
+  assert.equal(await search.inputValue(),'');
+  const chart = page.getByRole('slider',{name:'请求采样点'});
+  await chart.focus();
+  for (const [key,value] of [['Home',7],['ArrowRight',3],['End',9]]) {
+    await page.keyboard.press(key);
+    assert.ok((await chart.getAttribute('aria-valuetext')).endsWith(value+'次'));
+    assert.ok((await page.getByRole('img').getAttribute('aria-label')).endsWith(value+'次'));
+  }
+  const table = page.getByRole('table',{name:'记录'});
+  const header = table.getByRole('button',{name:'次数'});
+  await header.click();
+  assert.equal(await table.locator('th[aria-sort]').count(),1);
+  assert.equal(await table.locator('tbody tr:first-child td:last-child').textContent(),'3');
+  await header.click();
+  assert.equal(await table.locator('tbody tr:first-child td:last-child').textContent(),'9');
+  await page.getByText('显示列',{exact:true}).click();
+  await page.getByRole('checkbox',{name:'次数'}).uncheck();
+  assert.equal(await table.locator('th[aria-sort]').count(),0);
+  assert.equal(await table.locator('tbody tr:first-child td').textContent(),'0');
+  await page.addStyleTag({content:'.overflow-auto{overflow:auto} table{min-width:600px}'});
+  await page.setViewportSize({width:320,height:740});
+  const scroll = page.getByRole('region',{name:'记录滚动区'});
+  await scroll.focus();
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => document.querySelector('[aria-label="记录滚动区"]')?.scrollLeft > 0, null, {timeout:2500});
+  await page.setViewportSize({width:1366,height:840});
+  await scroll.waitFor({state:'detached',timeout:2500});
+  console.log('PASS chart and data table');
+  console.log('PASS pagination and search');
+  console.log('PASS tooltip, slider');
+  console.log('PASS tabs, toggle group, menu, switch, checkbox');
+});

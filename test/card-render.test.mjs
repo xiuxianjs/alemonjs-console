@@ -58,8 +58,7 @@ test('QQ and Harbor use the original artwork with Console commands and actual pa
   const qq = html(help, 'qq-bot');
   assert.match(qq, /class="qq-art"/);
   assert.doesNotMatch(qq, /class="coast"/);
-  assert.match(qq, /\/柠檬管理面板/);
-  assert.doesNotMatch(qq, /\/群管/);
+  assert.match(qq, /\/群管发言榜/);
   const harbor = html(help, 'discord');
   assert.match(harbor, /class="coast"/);
   assert.doesNotMatch(harbor, /class="qq-art"/);

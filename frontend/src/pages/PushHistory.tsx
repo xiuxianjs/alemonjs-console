@@ -7,7 +7,9 @@ import { Badge } from '@/components/ui/badge';
 import { Pagination } from '@/components/ui/pagination';
 import { useConfirm } from '@/components/ui/alert-dialog';
 import { useConsole } from './shared';
-import type { PushRecord } from '../../../src/features/contacts/push';
+import { ImagePreview } from './ImageFields';
+import { summary } from './FormatFields';
+import type { PushMail, PushRecord } from '../../../src/features/contacts/push';
 
 function targetLabel(target: PushRecord['items'][number]['target']) {
   const kind = { direct: '频道私信', user: '用户', channel: '频道', group: '群聊' }[target.scope];
@@ -15,7 +17,7 @@ function targetLabel(target: PushRecord['items'][number]['target']) {
 }
 
 const labels: Record<string, string> = {
-  confirmed: '已确认',
+  confirmed: '平台已确认',
   sending: '发送中',
   partial: '部分完成',
   waiting: '等待发送',
@@ -48,9 +50,15 @@ export function pushNotice(r: Pick<PushRecord, 'state'> | undefined) {
 export default function PushHistory({ back }: { back: () => void }) {
   const { sessionId } = useConsole();
   const ask = useConfirm();
+  const [opened, expand] = useState('');
+  const [filter, select] = useState('');
+  const [query, search] = useState('');
   const [page, go] = useState(0),
     [refresh, reload] = useState(0);
-  const [data, show] = useState<{ items: PushRecord[]; total: number }>(),
+  const [data, show] = useState<{ items: PushMail[]; total: number }>(),
+    [readError, setReadError] = useState(''),
+    [loading, setLoading] = useState(true),
+    [notice, setNotice] = useState(''),
     [error, report] = useState(''),
     [busy, lock] = useState(false);
   useEffect(() => {
@@ -58,29 +66,35 @@ export default function PushHistory({ back }: { back: () => void }) {
       timer: ReturnType<typeof setTimeout>;
     async function load() {
       try {
-        const result = await admin<{ items: PushRecord[]; total: number }>(sessionId, 'push', '', {
+        const result = await admin<{ items: PushMail[]; total: number }>(sessionId, 'push', '', {
           method: 'listPushes',
-          input: { offset: page * 10, limit: 10 }
+          input: { grouped: true, offset: page * 10, limit: 10 }
         });
         if (live) {
+          setReadError('');
           show(result);
           if (result.items.some(t => ['pending', 'scheduled', 'sending'].includes(t.state))) timer = setTimeout(load, 3000);
         }
       } catch (e) {
-        if (live) report(String(e));
+        if (live) setReadError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (live) setLoading(false);
       }
     }
+    setLoading(true);
     void load();
     return () => {
       live = false;
       clearTimeout(timer);
     };
   }, [page, refresh, sessionId]);
-  async function change(r: PushRecord, cancel: boolean, index?: number) {
+  async function change(r: PushMail, cancel: boolean, index?: number) {
     const item = index === undefined ? undefined : r.items[index];
-    const risk = item?.state === 'unconfirmed';
+    const risk = !cancel && item?.state === 'unconfirmed';
     const uncertain = r.items.filter(i => i.state === 'unconfirmed').length;
-    const title = cancel ? '取消剩余推送' : risk ? '确认可能重复发送' : '重试失败目标';
+    const title = cancel
+      ? item ? '取消此目标' : '取消剩余推送'
+      : risk ? '确认可能重复发送' : item ? '单独重试' : '重试失败目标';
     if (
       !(await ask({
         title,
@@ -102,29 +116,37 @@ export default function PushHistory({ back }: { back: () => void }) {
               (index === undefined
                 ? '等待、失败和回执不明的目标将不再可重试。' + (uncertain ? '其中 ' + uncertain + ' 个目标可能已经送达。' : '')
                 : '')
-            : '仅发送尚未确认的气泡。'
+            : item
+            ? '仅重试该目标尚未确认的气泡。'
+            : '仅重试失败目标尚未确认的气泡。' + (uncertain ? '跳过 ' + uncertain + ' 个回执不明的目标，请逐个核实。' : '')
         ].join(' · '),
         action: cancel ? '确认取消' : '确认重试',
         destructive: true
       }))
     )
       return;
+    setNotice('');
     lock(true);
     report('');
     try {
-      await admin(sessionId, 'push', '', {
-        method: cancel ? 'cancelPush' : 'retryPush',
-        input: {
-          platform: r.platform,
-          botId: r.botId,
-          app: r.app,
-          requestId: r.requestId,
-          revision: r.revision,
-          index,
-          acceptDuplicateRisk: risk,
-          confirm: true
-        }
-      });
+      const action = cancel ? 'cancelPush' : 'retryPush';
+      let offset = 0;
+      for (const batch of r.batches) {
+        const start = offset;
+        offset += batch.items.length;
+        if (index !== undefined && (index < start || index >= offset)) continue;
+        if (index === undefined && !batch.items.some(x => cancel ? ['waiting', 'failed', 'unconfirmed'].includes(x.state) : x.state === 'failed')) continue;
+        await admin(sessionId, 'push', '', {
+          method: action,
+          input: {
+            platform: batch.platform, botId: batch.botId, app: batch.app,
+            requestId: batch.requestId, revision: batch.revision,
+            index: index === undefined ? undefined : index - start,
+            acceptDuplicateRisk: risk, confirm: true
+          }
+        });
+      }
+      setNotice(cancel ? '已提交取消请求' : '已提交重试请求');
     } catch (e) {
       report(String(e));
     } finally {
@@ -137,35 +159,52 @@ export default function PushHistory({ back }: { back: () => void }) {
       <div className='row toolbar'>
         <h2>推送记录</h2>
         <Button variant='outline' onClick={back}>
-          返回推送
+          返回
         </Button>
         <Button
-          disabled={busy}
+          disabled={busy || loading}
           onClick={() => {
-            report('');
+            setNotice('记录已刷新');
             reload(x => x + 1);
           }}
         >
           刷新记录
         </Button>
       </div>
-      <p>按目标记录平台回执。已确认表示适配器接受消息，不代表对方已读。回执不明时不会自动重发。</p>
+      <p>每次发送对应一条记录。平台确认表示适配器已接受消息。回执不明时请先核实发送结果。</p>
       {error && (
         <p role='alert' className='warn'>
           {error}
         </p>
       )}
-      {!data && !error && <p>正在读取记录…</p>}
-      {data?.total === 0 && <p>暂无推送记录</p>}
+      <div role='status'>{loading ? '正在读取记录…' : !readError && notice}</div>
+      {readError && <p role='alert' className='warn'>读取失败，请刷新记录。{readError}</p>}
+      {!readError && data?.total === 0 && <p>暂无推送记录</p>}
       {data?.items.map(r => {
         const completed = r.items.filter(i => i.state === 'confirmed').length;
         const failed = r.items.filter(i => i.state === 'failed').length;
+        const uncertain = r.items.filter(i => i.state === 'unconfirmed').length;
+        const cancelled = r.items.filter(i => i.state === 'cancelled').length;
+        const pending = r.items.length - completed - failed - uncertain - cancelled;
+        const preview = r.message?.map(summary).join(' · ') || r.types.map(t => labels[t] || t).join(' + ');
+        const key = JSON.stringify([r.app, r.platform, r.botId, r.requestId]);
+        const visible = (item: PushRecord['items'][number]) =>
+          (!filter || filter === item.state) && targetLabel(item.target).toLowerCase().includes(query.trim().toLowerCase());
         return (
-          <details key={JSON.stringify([r.app, r.platform, r.botId, r.requestId])} className='my-3 rounded-lg border p-3 break-all'>
+          <details open={opened === key} onToggle={e => {
+            if (e.currentTarget.open && opened !== key) {
+              select('');
+              search('');
+              expand(key);
+            } else if (!e.currentTarget.open && opened === key) expand('');
+          }} key={key} className='my-3 rounded-lg border p-3 break-all'>
             <summary className='cursor-pointer'>
               <Badge variant={r.state === 'confirmed' ? 'success' : 'secondary'}>{labels[r.state]}</Badge> {r.platform} · {r.botId}　
-              {completed}/{r.items.length} 已确认　{r.types.map(t => labels[t] || t).join(' + ')}　{time(r.scheduleAt || r.createdAt)}
+              {time(r.scheduleAt || r.createdAt)}
+              <strong className='block my-2'>{preview.slice(0, 90)}{preview.length > 90 ? '…' : ''}</strong>
+              共 {r.items.length} 个目标 · 平台已确认 {completed} · 失败 {failed} · 回执不明 {uncertain} · 待完成 {pending} · 已取消 {cancelled}
             </summary>
+            {opened === key && <>
             <p>
               {r.notice && (
                 <span className='block'>
@@ -175,14 +214,29 @@ export default function PushHistory({ back }: { back: () => void }) {
               )}
               {r.audience && (
                 <span className='block'>
-                  {r.audience.kind === 'friends' ? '联系人' : '群聊'} · 第 {r.audience.batch}/{r.audience.batches} 批 ·{' '}
+                  {r.audience.kind === 'friends' ? '联系人' : '群聊'} · 共 {r.audience.batches} 批 ·{' '}
                   {r.audience.labels.join('，') || '全部已同步'}
                   {r.audience.excluded ? ' · 整体排除 ' + r.audience.excluded + ' 个' : ''}
                 </span>
               )}
               创建于 {time(r.createdAt)} · {r.app || '控制台'} · {r.requestId}
             </p>
+            <h3 className='mt-4'>消息内容</h3>
+            {r.message ? <div className='my-2 rounded-lg bg-muted p-3'>
+              {r.message.map((block, n) => <div key={n} className='whitespace-pre-wrap break-all'>
+                {!!n && block.newBubble && <hr className='my-2' />}
+                {summary(block)}
+                {(block.type === 'image' || block.type === 'canvas') && <div className='max-w-sm'><ImagePreview image={block} values={{}} /></div>}
+              </div>)}
+              {r.message.some(b => b.type !== 'text') && <details><summary>完整消息配置</summary><pre className='whitespace-pre-wrap break-all'>{JSON.stringify(r.message, null, 2)}</pre></details>}
+            </div> : <p>此记录仅保留消息类型，正文已清除。</p>}
+            <h3 className='mt-4'>发送对象</h3>
             <div className='actions flex-wrap'>
+              <input className='max-w-full' aria-label='搜索发送对象' placeholder='搜索 ID 或频道' value={query} onInput={e => search(e.currentTarget.value)} />
+              <select aria-label='发送结果' value={filter} onChange={e => select(e.currentTarget.value)}>
+                <option value=''>全部结果</option>
+                {['confirmed','failed','unconfirmed','waiting','sending','cancelled'].map(state => <option key={state} value={state}>{labels[state]}</option>)}
+              </select>
               {!r.notice && failed > 0 && (
                 <Allowed action='push.retryPush'>
                   <Button disabled={busy} onClick={() => change(r, false)}>
@@ -198,7 +252,8 @@ export default function PushHistory({ back }: { back: () => void }) {
                 </Allowed>
               )}
             </div>
-            {r.items.map((i, index) => (
+            {!r.items.some(visible) && <p>没有匹配的发送对象</p>}
+            {r.items.map((i, index) => visible(i) && (
               <div className='mt-3 border-t pt-2' key={index}>
                 <b>{targetLabel(i.target)}</b>　{labels[i.state]}　尝试 {i.attempts} 次　已确认气泡 {i.confirmed}/{i.total || '—'}
                 {i.error && <p className='warn'>{i.error}</p>}
@@ -231,6 +286,7 @@ export default function PushHistory({ back }: { back: () => void }) {
                 )}
               </div>
             ))}
+            </>}
           </details>
         );
       })}
@@ -239,6 +295,7 @@ export default function PushHistory({ back }: { back: () => void }) {
           page={page}
           pages={Math.ceil(data.total / 10)}
           onChange={n => {
+            expand('');
             show(undefined);
             go(n);
           }}

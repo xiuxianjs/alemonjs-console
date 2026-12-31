@@ -16,26 +16,34 @@ export function TooltipButton({
   className?: string;
 }) {
   const id = useId();
-  const [open, show] = useState(false);
+  const [hovered, hover] = useState(false);
+  const [focused, focus] = useState(false);
+  const [dismissed, dismissHint] = useState(false);
+  const open = (hovered || focused) && !dismissed;
   useEffect(() => {
     if (!open) return;
     const dismiss = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') show(false);
+      if (event.key === 'Escape') dismissHint(true);
     };
     document.addEventListener('keydown', dismiss);
     return () => document.removeEventListener('keydown', dismiss);
   }, [open]);
   return (
-    <span className={'relative inline-flex ' + (className ?? '')} onMouseEnter={() => show(true)} onMouseLeave={() => show(false)}>
+    <span className={'relative inline-flex ' + (className ?? '')} onMouseEnter={() => {
+      hover(true);
+      dismissHint(false);
+    }} onMouseLeave={() => hover(false)}>
       <Button
         variant='ghost'
         size='icon'
         aria-label={label}
-        aria-describedby={open ? id : undefined}
-        onFocus={() => show(true)}
-        onBlur={() => show(false)}
+        onFocus={() => {
+          focus(true);
+          dismissHint(false);
+        }}
+        onBlur={() => focus(false)}
         onClick={() => {
-          show(false);
+          dismissHint(true);
           onClick();
         }}
       >

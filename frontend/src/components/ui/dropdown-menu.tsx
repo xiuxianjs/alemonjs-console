@@ -117,7 +117,13 @@ export function DropdownMenu({ label, items, disabled }: { label: string; items:
             const index = entries.indexOf(document.activeElement as HTMLButtonElement);
             let next = nextIndex(e.key, index, entries.length);
             if (next === undefined && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey) {
-              next = entries.findIndex(item => item.textContent?.trim().toLowerCase().startsWith(e.key.toLowerCase()));
+              for (let offset = 1; offset <= entries.length; offset++) {
+                const candidate = (index + offset) % entries.length;
+                if (entries[candidate].textContent?.trim().toLowerCase().startsWith(e.key.toLowerCase())) {
+                  next = candidate;
+                  break;
+                }
+              }
             }
             if (next !== undefined && next >= 0) {
               e.preventDefault();
@@ -130,7 +136,8 @@ export function DropdownMenu({ label, items, disabled }: { label: string; items:
               key={item.label}
               type='button'
               tabIndex={-1}
-              role='menuitem'
+              role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+              aria-checked={item.checked}
               disabled={item.disabled}
               className={
                 'flex w-full items-center justify-start gap-2 rounded-md border-0 bg-transparent px-3 py-2 text-left text-sm outline-none hover:bg-accent focus:bg-accent disabled:opacity-50 ' +

@@ -1,6 +1,7 @@
+import { history } from './features/contacts/chat.js';
 import { routable, type BotRoute } from './infrastructure/routing.js';
 import { requestAccounts } from './features/contacts/social-requests.js';
-import { socialCapabilities } from 'alemonjs';
+import { socialCapabilities, socialContacts } from 'alemonjs';
 import { mergedDirectory, knownDirectory } from './features/contacts/manual.js';
 import { cardSources } from './panel-access.js';
 import Router from 'koa-router';
@@ -11,8 +12,10 @@ import { platform as adapter } from './infrastructure/platform.js';
 import { read, validId, withActivity, savedAccounts, account } from './infrastructure/storage.js';
 import { recentEnabled } from './app/lifecycle.js';
 
-function panelDirectory(a: ReturnType<typeof account>, kind: 'groups' | 'friends') {
-  return kind === 'groups' && a.platform === 'qq-bot' ? knownDirectory(a, kind, undefined, undefined, true) : mergedDirectory(a, kind);
+async function panelDirectory(a: ReturnType<typeof account>, kind: 'groups' | 'friends', delivery: boolean) {
+  if (!delivery) return kind === 'groups' && a.platform === 'qq-bot' ? knownDirectory(a, kind, undefined, undefined, true) : mergedDirectory(a, kind);
+  const snapshot = await knownDirectory(a, kind, undefined, undefined, true);
+  return { ...snapshot, total: snapshot.items.length, stats: socialContacts.summarize(snapshot.items) };
 }
 
 type Bot = BotRoute & { key: string; features: string[] };
@@ -63,11 +66,12 @@ function declare(group: string, labels: Record<string, string>) {
   for (const [id, label] of Object.entries(labels)) permissions[id] = { label, group };
 }
 declare('页面与数据', {
-  'view.push': '推送中心',
+  'view.push': '通讯录快捷推送入口（不含名单读取）',
   'view.commands': '自定义指令',
   'view.app-commands': '应用指令与权限',
   'view.assets': '素材与画布预览',
   'view.recent': '最近会话',
+  'view.chat': '读取聊天记录正文',
   'view.workflows': '工作流',
   'view.events': '事件响应',
   'view.friends': '好友列表',
@@ -140,6 +144,26 @@ async function remote<T>(task: Promise<T>): Promise<T> {
 koaRouter.all('/api/contacts', async (ctx) => {
   ctx.set('Cache-Control', 'no-store');
   try {
+    if (ctx.method === 'GET' && ctx.query.kind === 'chat') {
+      const authorize = () => {
+        requirePanelSession(ctx, 'view.recent');
+        requirePanelSession(ctx, 'view.chat');
+      };
+      authorize();
+      const { address, before } = ctx.query;
+      if (typeof address !== 'string' || address.length > 4096 || (before && (typeof before !== 'string' || !/^\d{13}-[a-f0-9]{64}$/.test(before)))) return ctx.throw(400);
+      let room;
+      try {
+        room = JSON.parse(address);
+      } catch {
+        return ctx.throw(400);
+      }
+      if (!room?.platform || !room.botId || !room.id || !['group', 'user'].includes(room.scope)) return ctx.throw(400);
+      const data = await history(room, String(before || ''));
+      authorize();
+      ctx.body = { data };
+      return;
+    }
     if (ctx.method === 'GET' && ctx.query.kind === 'accounts') {
       if (ctx.query.requests === 'true') {
         requirePanelSession(ctx, 'view.requests');
@@ -203,10 +227,10 @@ koaRouter.all('/api/contacts', async (ctx) => {
         authorize,
         'panel'
       );
-      const snapshot = kind === 'members' ? synced : await panelDirectory(a, kind);
+      const snapshot = kind === 'members' ? synced : await panelDirectory(a, kind, ctx.query.delivery === '1');
       ctx.body = { data: kind === 'members' ? { ...snapshot, items: await withActivity(a, groupId, snapshot.items) } : snapshot };
     } else if (ctx.method === 'GET' && ctx.query.all === '1') {
-      const snapshot = kind === 'friends' || kind === 'groups' ? await panelDirectory(a, kind) : await read(a, kind, groupId);
+      const snapshot = kind === 'friends' || kind === 'groups' ? await panelDirectory(a, kind, ctx.query.delivery === '1') : await read(a, kind, groupId);
       ctx.body = { data: kind === 'members' ? { ...snapshot, items: await withActivity(a, groupId, snapshot.items) } : snapshot };
     } else if (ctx.method === 'GET') {
       ctx.body = {

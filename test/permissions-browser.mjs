@@ -9,6 +9,7 @@ try {
   let v = await auth({});
   const roles = {
     viewer: [],
+    sender: ['view.push', 'push.createPush'],
     exporter: ['view.commands', 'rules-export'],
     auditor: ['view.commands', 'view.events', 'view.workflows', 'view.assets', 'view.push', 'view.app-commands', 'view.moderation']
   };
@@ -39,7 +40,8 @@ async function verify(page, password, url) {
   for (const [name, count] of [
     ['viewer', 1],
     ['exporter', 2],
-    ['auditor', 8]
+    ['auditor', 7],
+    ['sender', 3]
   ]) {
     await page.goto('about:blank');
     await page.context().clearCookies();
@@ -52,6 +54,14 @@ async function verify(page, password, url) {
     await page.waitForURL('**/#/overview', { timeout: 5000 });
     const buttons = await nav.locator('button').count();
     if (buttons !== count) throw Error(name + ' menus ' + buttons);
+    if (name === 'sender') {
+      for (const label of ['好友管理', '群聊管理']) {
+        await nav.getByText(label, { exact: true }).click();
+        await main.getByText('按 ID 发送', {exact:true}).waitFor({timeout:5000});
+        if (await main.getByRole('button', {name:/刷新列表|批量推送|推送给全部/}).count()) throw Error('directory access');
+      }
+      continue;
+    }
     await page.evaluate(() => {
       location.hash = '#/friends';
     });
@@ -65,13 +75,16 @@ async function verify(page, password, url) {
     if (await main.getByRole('button', { name: /新增指令|导入|编辑|批量|删除/ }).count()) throw Error('write controls');
     if ((await main.getByRole('button', { name: '导出', exact: true }).count()) !== (name === 'exporter' ? 1 : 0)) throw Error('export');
     if (name === 'auditor') {
+      if (await nav.getByText('群管中心', { exact: true }).count()) throw Error('duplicate group menu');
+      await nav.getByText('群聊管理', { exact: true }).click();
+      if (page.url().endsWith('#/groups')) await main.getByRole('button', {name:'选择已知群聊'}).click({timeout:5000});
+      await main.locator('h1').filter({hasText:'群管中心'}).waitFor({timeout:5000});
+      if (await main.getByRole('button', {name:/保存分群配置|迁移旧/}).count()) throw Error('moderation controls');
       for (const [label, blocked] of [
         ['事件响应', /编辑|导入|导出/],
         ['素材库', /上传图片/],
         ['自动化工作流', /Webhook|定时任务|执行记录|保存|模拟/],
-        ['消息推送', /推送记录|同步列表/],
-        ['应用指令', /配置权限/],
-        ['群管中心', /保存分群配置|迁移旧/]
+        ['应用指令', /配置权限/]
       ]) {
         await nav.getByText(label, { exact: true }).click();
         await main

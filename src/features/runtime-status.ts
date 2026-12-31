@@ -1,6 +1,6 @@
 import { useRuntimeStatus } from 'alemonjs';
 import { connectionSnapshot } from 'alemonjs/panel';
-import { config } from '../app/config.js';
+import { collecting } from '../app/config.js';
 import { runtimeToday } from './statistics/messages.js';
 
 async function bounded<T>(request: Promise<T>) {
@@ -20,7 +20,7 @@ async function bounded<T>(request: Promise<T>) {
 }
 
 async function collect() {
-  const enabled = config().statistics === true;
+  const enabled = collecting('statistics');
   const [accounts, today] = await Promise.all([
     bounded(connectionSnapshot(true).then(rows => rows.map(({ Platform, BotId, state }) => ({ platform: Platform, botId: BotId, state })))),
     enabled ? bounded(runtimeToday()) : null

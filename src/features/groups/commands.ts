@@ -18,7 +18,7 @@ import { groupPlatform, type Event } from './platform.js';
 import { directory, settings, type Group } from './rules.js';
 import { apply, exempt, ordinaryMember } from './guard.js';
 import { getGroupMuteState, checkGroupPermission, setGroupAccess, platformAction, listPlatformBlacklist } from './access.js';
-import { previewCleanup, resolveCleanup } from './cleanup.js';
+import { listInactive, previewCleanup, resolveCleanup } from './cleanup.js';
 import { records, decide } from './records.js';
 const indexes = new Map<string, { until: number; ids: Map<number, string> }>();
 function saveIndex(key: string, offset: number, ids: string[]) {
@@ -43,7 +43,7 @@ export function getGroupHelp(g: Group) {
     text:
       !support(g.platform).managed && support(g.platform).events
         ? [
-            '/柠檬管理帮助 · 管理指令请加 /柠檬管理 前缀',
+            '群管帮助',
             '统计' + (support(g.platform).recall ? '、撤回' : '') + (support(g.platform).room ? '' : '、群信息、成员、刷新成员'),
             ...(support(g.platform).joinEvents
               ? ['进群验证、验证状态、绕过验证 ID' + (!support(g.platform).room || support(g.platform).memberInfo ? '、重新验证 ID' : '')]
@@ -52,27 +52,29 @@ export function getGroupHelp(g: Group) {
             ...(support(g.platform).approval ? ['入群申请、同意 申请编号、拒绝 申请编号'] : [])
           ].map(helpLine).join('\n')
         : support(g.platform).managed
-          ? help
-              .filter(line => support(g.platform).official || !line.startsWith('平台黑名单'))
-              .map(line => (support(g.platform).official ? line : line.replace('、自动审批 开启或关闭', '')))
-              .map(helpLine).join('\n')
+          ? groupManual(g)
           : '当前平台仅支持资料查询'
   };
 }
 function helpLine(line: string) {
-  return line.startsWith('/') ? line : line.split('、').map(part => '/柠檬管理' + part).join('、');
+  if (line === '群管帮助') return line;
+  return line.split('、').map(part => '/群管' + part).join('\n');
 }
-const help = [
-  '群信息、统计、撤回、开关 开/关、违禁词 添加/删除/清空、刷屏设置 10 8 600',
-  '进群验证 开/关、验证状态、重新验证 ID、绕过验证 ID',
-  '面板、发言榜 7、潜水榜 7、查昵称 ID、自动审批、自动审批 开启或关闭',
-  '/柠檬管理帮助 · 管理指令请加 /柠檬管理 前缀',
-  '禁言 ID 10m、解禁 ID、踢人 ID、全员禁言、解除全员禁言、禁言状态',
-  '拉黑 ID、解除拉黑 ID、黑名单、管理员、授权 ID、撤权 ID',
-  '平台黑名单、平台拉黑 ID、平台解除拉黑 ID',
-  '成员、刷新成员、入群申请、同意 申请编号、拒绝 申请编号 理由',
-  '清理30天未发言的人、清理从未发言的人、确认清理 预览码、取消清理 预览码'
-];
+function groupManual(g: Group) {
+  const profile = support(g.platform);
+  const sections = [
+    ['常用查询', '群信息、成员、统计、发言榜、潜水榜、查昵称 @成员、我的openid'],
+    ['成员管理', '禁言 @成员 10分钟、解禁 @成员、踢人 @成员、禁言状态、全员禁言、解除全员禁言'],
+    ['群管设置', '面板、开关 开、开关 关、管理员、授权 @成员、撤权 @成员'],
+    ['消息管理', '撤回、违禁词 添加 关键词、违禁词 删除 关键词、违禁词 清空、刷屏设置 10 8 600'],
+    ['成员清理 · 先预览再确认', '查看30天未发言的人、查看从未发言的人、清理30天未发言的人、清理从未发言的人、确认清理 预览码、取消清理 预览码']
+  ];
+  if (profile.joinEvents) sections.push(['进群验证', '进群验证 开、进群验证 关、验证状态、重新验证 @成员、绕过验证 @成员']);
+  if (profile.approval) sections.push(['本群黑名单', '拉黑 @成员、解除拉黑 ID、黑名单']);
+  if (profile.approval) sections.push(['入群审批', '入群申请、同意 申请编号、拒绝 申请编号 理由、自动审批' + (profile.official ? '、自动审批 开启、自动审批 关闭' : '')]);
+  if (profile.official) sections.push(['平台黑名单', '平台黑名单、平台拉黑 ID、平台解除拉黑 ID']);
+  return ['群管帮助', ...sections.map(([title, lines]) => '【' + title + '】\n' + helpLine(lines))].join('\n\n');
+}
 function seconds(value = '10m') {
   const m = /^(\d+)(s|m|h|d|秒|分钟|小时|天)?$/.exec(value);
   if (!m) throw Error('时长格式无效');
@@ -86,7 +88,7 @@ async function resolve(g: Group, e: Event, args: string[], index: string) {
     const ids = (await useMention(e as any)[0].find()).data?.map(x => x.UserId).filter(x => x !== g.botId);
     if ((ids?.length || 0) > 1) throw Error('请只指定一名成员');
     if (ids?.length === 1) return String(ids[0]);
-    if (!/^@[\w-]+$/.test(id)) throw Error('请指定一名成员');
+    if (!/^@[\w-]+$/.test(id)) throw Error('请在群里 @ 一名成员，或填写成员 ID');
     id = id.slice(1);
   }
   if (/^#\d+$/.test(id)) return lookup(index, Number(id.slice(1)));
@@ -128,13 +130,20 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
   };
   let card: Card | undefined;
   let muteId: string | undefined;
-  function result(title: string, text: string, next: string, target?: string) {
-    card = resultCard(title, text, next, target);
+  function brief(text: string, buttons: Card['buttons'] = []) {
+    card = buttons.length ? { title: cmd, subtitle: '', rows: [], buttons, text } : undefined;
     return text;
   }
+  function result(title: string, text: string, next: string, target?: string) {
+    const label = title === '审批结果' ? '申请 ' + args[0] : title;
+    const value = stateText(text);
+    const message = [target, value === text && /^(已|本群)/.test(value) ? value : label + ' · ' + value].filter(Boolean).join(' ');
+    const buttons = cmd === '撤回' ? [] : [shortcutButton('查看' + next, next)];
+    return brief(message, buttons);
+  }
   async function run() {
-    if (cmd === '总帮助') {
-      const buttons = [shortcutButton('管理帮助', '/柠檬管理帮助'), shortcutButton('指令列表', '/柠檬管理帮助 文字')];
+    if (cmd === '总帮助' && !rules.chat) {
+      const buttons = [shortcutButton('管理帮助', '/群管帮助'), shortcutButton('指令列表', '/群管帮助 文字')];
       if (rules.interaction && rules.interactionMenu) buttons.push(shortcutButton('群聊互动', '/柠檬互动'));
       if (e.IsMaster === true) buttons.push(shortcutButton('机器人状态', '/柠檬状态'));
       card = {
@@ -146,15 +155,15 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
       };
       return [card.title, ...buttons.map(b => b.command + ' · ' + b.title)].join('\n');
     }
-    const help = !cmd || cmd === '帮助';
+    const help = !cmd || cmd === '帮助' || cmd === '总帮助';
     if (!rules.chat) {
-      const buttons = [shortcutButton('指令列表', '/柠檬管理帮助 文字'), shortcutButton('返回帮助', '/柠檬帮助')];
+      const buttons = [shortcutButton('指令列表', '/群管帮助 文字')];
       const subtitle = '请在控制台的本群设置中开启「聊天管理指令」';
       if (!help || args[0] !== '文字') {
         card = {
           layout: 'navigation',
           title: help ? '管理帮助' : '管理指令已关闭',
-          subtitle: help ? '本群未开启管理指令，仅可查看帮助' : subtitle,
+          subtitle,
           rows: buttons.map(b => field(b.title, b.command)),
           buttons
         };
@@ -162,7 +171,11 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
       return (help ? getGroupHelp(g).text + '\n' : '') + '本群未开启管理指令，' + subtitle + '。';
     }
     if (help) {
-      if (rules.cards && args[0] !== '文字') card = await getGroupCard({ ...g, view: 'help' });
+      if (rules.cards && args[0] !== '文字') {
+        card = await getGroupCard({ ...g, view: 'help' });
+        if (rules.interaction && rules.interactionMenu) card.buttons.push(shortcutButton('群聊互动', '/柠檬互动'));
+        if (e.IsMaster === true) card.buttons.push(shortcutButton('机器人状态', '/柠檬状态'));
+      }
       return getGroupHelp(g).text;
     }
     if (cmd === '我的openid') return u;
@@ -231,8 +244,11 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
           ? '自动群管' + (rules.guard ? '已开启' : '已关闭') + ' · 违禁词 ' + rules.words.length + ' 条'
           : '入群验证' + (rules.verify ? '已开启' : '已关闭') + ' · ' + rules.timeout + ' 秒 · ' + rules.attempts + ' 次';
       if (!['开启', '关闭', '开', '关'].includes(val)) return '请指定开或关';
-      card = configCard(cmd, await save({ [flag]: val.startsWith('开') }), true);
-      return (flag === 'guard' ? '自动群管' : '入群验证') + (val.startsWith('开') ? '已开启' : '已关闭');
+      await save({ [flag]: val.startsWith('开') });
+      const label = flag === 'guard' ? '自动群管' : '入群验证';
+      const enabled = val.startsWith('开');
+      const toggle = flag === 'guard' ? '开关' : '进群验证';
+      return brief(label + (enabled ? '已开启' : '已关闭'), [callback((enabled ? '关闭' : '开启') + label, toggle + (enabled ? ' 关' : ' 开'))]);
     }
     if (cmd === '违禁词') {
       const [operation, ...parts] = args,
@@ -258,12 +274,19 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
         const code = randomUUID().slice(0, 8);
         if (clearWords.size >= 500) clearWords.delete(clearWords.keys().next().value!);
         clearWords.set(key, { revision, until: Date.now() + 300000, code });
-        return '五分钟内发送 /柠檬管理违禁词 确认清空 ' + code;
+        const prompt = '将清空本群 ' + rules.words.length + ' 条违禁词，5 分钟内有效。';
+        const instruction = '/群管违禁词 确认清空 ' + code;
+        if (rules.cards && g.platform === 'qq-bot') {
+          brief(prompt, [callback('确认清空', '违禁词 确认清空 ' + code), callback('取消', '违禁词 取消清空 ' + code)]);
+          if (card) card.manualText = instruction;
+        }
+        return prompt + '\n' + instruction;
       }
-      if (operation === '确认清空') {
+      if (operation === '确认清空' || operation === '取消清空') {
         const saved = clearWords.get(key);
         if (!saved || saved.until <= Date.now() || saved.revision !== revision || word !== saved.code) return '确认码无效或列表已变更';
         clearWords.delete(key);
+        if (operation === '取消清空') return '已取消清空';
         await save({ words: [] });
         return result('违禁词', '本群违禁词已清空', '违禁词');
       }
@@ -274,10 +297,10 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
     if (cmd === '刷屏设置') {
       if (!args.length) card = configCard(cmd, rules, false);
       if (!args.length) return rules.floodSeconds + ' 秒内允许 ' + rules.floodCount + ' 条，禁言 ' + rules.floodMute + ' 秒';
-      if (args.length !== 3 || !args.every(x => /^\d+$/.test(x))) return '格式为 /柠檬管理刷屏设置 10 8 600';
+      if (args.length !== 3 || !args.every(x => /^\d+$/.test(x))) return '例如 /群管刷屏设置 10 8 600，表示 10 秒内发 8 条，禁言 600 秒';
       const [floodSeconds, floodCount, floodMute] = args.map(Number);
-      card = configCard(cmd, await save({ floodSeconds, floodCount, floodMute }), true);
-      return '本群刷屏设置已更新';
+      await save({ floodSeconds, floodCount, floodMute });
+      return brief(floodSeconds + ' 秒内发 ' + floodCount + ' 条将禁言 ' + floodMute + ' 秒', [shortcutButton('查看设置', cmd)]);
     }
     if (cmd === '验证状态') {
       const page = pageNumber(args[0]),
@@ -321,20 +344,24 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
     }
     if (cmd === '自动审批' && args.length) {
       if (auth !== 'owner') return '仅群主或机器人主人可调整平台自动审批';
-      if (!['开启', '关闭', '开', '关'].includes(args[0])) return '请使用 /柠檬管理自动审批 开启 或 关闭';
+      if (!['开启', '关闭', '开', '关'].includes(args[0])) return '开启请发 /群管自动审批 开启，关闭请发 /群管自动审批 关闭';
       const old = await getJoinPolicy(g);
       if (!current()) return '权限已变更';
       await setJoinPolicy({ ...g, id: old.id, enabled: args[0].startsWith('开'), confirm: true }, actor, authorize);
+      return brief('自动审批已' + (args[0].startsWith('开') ? '开启' : '关闭'), [shortcutButton('查看策略', '自动审批')]);
     }
     if (['面板', '发言榜', '潜水榜', '自动审批'].includes(cmd)) {
-      const view = cmd === '面板' || cmd === '群信息' ? 'panel' : cmd === '自动审批' ? 'policy' : cmd === '发言榜' ? 'ranking' : 'inactive';
+      const view = cmd === '面板' ? 'panel' : cmd === '自动审批' ? 'policy' : cmd === '发言榜' ? 'ranking' : 'inactive';
       card = await getGroupCard({
         ...g,
         view,
         page: view === 'ranking' || view === 'inactive' ? pageNumber(args[1]) : 1,
         days: view === 'panel' || view === 'policy' ? 7 : Number(args[0] || 7)
       });
-      if (view === 'policy' && auth !== 'owner') card.buttons = [panel];
+      if (view === 'policy' && auth !== 'owner') card.buttons = card.buttons.filter(b => b.type === 'command');
+      if (rules.ownerApproval && auth !== 'owner') card.buttons = card.buttons.filter(b => b.command !== '入群申请');
+      if (card.text) return brief(card.text, card.buttons.filter(b => b.command !== '面板'));
+      if ((view === 'ranking' || view === 'inactive') && !card.rows.length) return brief('本页没有记录', card.buttons);
       return [card.title, card.subtitle, ...card.rows.map((x, i) => (card?.offset ?? 0) + i + 1 + '. ' + x.label + ' ' + x.value)].join('\n');
     }
     if (cmd === '查昵称') {
@@ -477,9 +504,22 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
       );
     const clean = cleanupCommand.exec(cmd);
     if (clean) {
-      const plan = await previewCleanup({ ...g, days: clean[1] === '从未' ? 0 : parseInt(clean[1]) || -1 }, actor);
+      const days = clean[1] === '从未' ? 0 : parseInt(clean[1]) || -1;
+      if (cmd.startsWith('查看')) {
+        const items = await listInactive({ ...g, days });
+        if (!items.length) return '没有符合条件的成员';
+        const page = pageNumber(args[0]);
+        const batch = items.slice((page - 1) * 20, page * 20);
+        if (!batch.length) return '本页没有成员，请重新查看首页';
+        card = listCard(cmd.slice(2), cmd, batch.map(x => field(x.name, x.userId)), page, items.length, 20,
+          [shortcutButton('预览清理', '清理' + cmd.slice(2))]);
+        return [card.title, card.subtitle, ...batch.map(x => x.name + ' ' + x.userId)].join('\n');
+      }
+      const plan = await previewCleanup({ ...g, days }, actor);
+      if (!plan.items.length) return '没有符合清理条件的成员';
       card = {
-        title: '清理预览',
+        title: cmd.slice(2),
+        caption: '确认后将移出图中成员，5 分钟内有效。',
         layout: 'cleanup',
         subtitle: '符合条件 ' + plan.total + ' 人 · 本批 ' + plan.items.length + ' 人',
         rows: plan.items.map(x => field(x.name, x.userId)),
@@ -488,19 +528,24 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
       return [
         '符合条件 ' + plan.total + ' 人，本批 ' + plan.items.length + ' 人',
         ...plan.items.map(x => x.name + ' ' + x.userId),
-        plan.items.length ? '/柠檬管理确认清理 ' + plan.id + '\n五分钟内有效，取消请发 /柠檬管理取消清理 ' + plan.id : ''
+        plan.items.length ? '/群管确认清理 ' + plan.id + '\n五分钟内有效，取消请发 /群管取消清理 ' + plan.id : ''
       ].join('\n');
     }
     if (cmd === '确认清理' || cmd === '取消清理') {
       const result = await resolveCleanup({ ...g, id: args[0], execute: cmd === '确认清理', confirm: true }, actor, async () => !!(await permission()));
+      if (result.cancelled) return '已取消清理';
+      const failed = result.items.filter(x => x.state !== 'confirmed');
+      const summary = '已移出 ' + (result.items.length - failed.length) + ' 人';
+      if (!failed.length) return summary;
       card = {
-        title: '清理报告',
-        subtitle: result.cancelled ? '已取消清理' : '本批 ' + result.items.length + ' 人',
+        title: '未确认移出的成员',
+        subtitle: '共 ' + failed.length + ' 人',
+        caption: summary,
         layout: 'list',
-        rows: result.items.map(x => field(x.userId, stateText(x.state))),
-        buttons: [shortcutButton('成员'), panel]
+        rows: failed.map(x => field(x.userId, stateText(x.state))),
+        buttons: [shortcutButton('查看成员', '成员')]
       };
-      return result.cancelled ? '已取消清理' : result.items.map(x => x.userId + ' ' + x.state).join('\n');
+      return [summary, ...failed.map(x => x.userId + ' ' + stateText(x.state))].join('\n');
     }
     if (cmd === '全员禁言' || cmd === '解除全员禁言')
       return result(
@@ -515,7 +560,7 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
       if (auth !== 'owner') return '仅群主或机器人主人可授权';
       const updated = await setGroupAccess({ ...g, list: 'admins', userId: target, enabled: cmd === '授权', revision, confirm: true }, actor, authorize);
       expectedRevision = updated.revision;
-      return result(cmd, '本群管理员已更新', '管理员', target);
+      return result(cmd, cmd === '授权' ? '已设为本群管理员' : '已撤销本群管理权限', '管理员', target);
     }
     if (cmd.startsWith('平台'))
       return result(
@@ -551,20 +596,11 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
       undefined,
       async () => !!(await permission())
     );
-    if ((state === 'confirmed' && cmd === '禁言') || cmd === '拉黑') {
-      const undo = cmd === '禁言' ? '解禁' : '解除拉黑';
-      card = {
-        title: cmd === '禁言' ? '已禁言' : '已加入本地黑名单',
-        subtitle: '群 ' + g.groupId,
-        rows: [
-          { label: '成员', value: target },
-          { label: cmd === '禁言' ? '禁言结果' : '移出结果', value: state === 'confirmed' ? '已确认' : '请核实' }
-        ],
-        buttons: [callback(undo, undo + ' ' + target, cmd === '禁言' ? key : undefined)]
-      };
-    }
-    if (!card) card = resultCard(cmd, state, cmd === '踢人' ? '成员' : '禁言状态', target);
-    return (cmd === '拉黑' ? '已加入本群黑名单，移出结果 ' : cmd + ' ') + state;
+    if (cmd === '禁言' && state === 'confirmed')
+      return brief('已将 ' + target + ' 禁言 ' + seconds(args[0]) + ' 秒', [callback('解禁', '解禁 ' + target, key)]);
+    if (cmd === '拉黑')
+      return brief(target + ' 已加入本群黑名单，移出结果：' + stateText(state), [callback('解除拉黑', '解除拉黑 ' + target)]);
+    return result(cmd, state, cmd === '踢人' ? '成员' : '禁言状态', target);
   }
   let reply: string;
   try {
@@ -573,6 +609,16 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
   } catch (err) {
     card = undefined;
     reply = err instanceof Error && /^[\u4e00-\u9fa5]/.test(err.message) ? err.message : '操作失败，请检查权限和处置记录';
+  }
+  if (card && !card.text && !card.rows.length && (card.layout === 'list' || card.layout === 'words' || cmd === '入群申请' || cmd === '平台黑名单')) {
+    const empty = cmd === '入群申请' ? '没有待处理的入群申请' : cmd === '禁言状态' ? reply :
+      cmd === '违禁词' ? '本群还没有违禁词，可发送 /群管违禁词 添加 关键词' :
+      cmd === '验证状态' ? '没有等待验证的成员' : card.title + '暂无记录';
+    reply = brief(empty, card.buttons.filter(b => b.type === 'command' && b.command !== '面板' && !b.title.includes('下一页')));
+  }
+  if (card?.text && !card.buttons.length) card = undefined;
+  if (card && !card.text && !card.rows.length && card.layout !== 'navigation') {
+    reply = brief(reply || card.title + '暂无记录', card.buttons.filter(b => b.type === 'command' && b.command !== '面板'));
   }
   if (card && rules.cards && settings(g).rules.cards) await transport.send(g, card, e, u, authorize);
   else await groupPlatform.say(g, reply, e);

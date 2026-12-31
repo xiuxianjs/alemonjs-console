@@ -23,7 +23,7 @@ test('独立后台同步与群管，无 Web 服务器', async (t) => {
   if (named && !/^\/tmp\/acpg\.[a-zA-Z0-9]+$/.test(named)) throw Error('仅允许专用临时数据库');
   writeFileSync(
     process.env.CFG_PATH,
-    'apps: []\nalemonjs-console:\n  activity: true\n  moderators: [example-admin, segment-manager, second-manager]\n  pushers: [example-pusher, other-pusher, segment-manager, second-manager]\n  groupReaders: [reader]\n' +
+    'apps: []\nalemonjs-console:\n  activity: true\n  statistics: false\n  moderators: [example-admin, segment-manager, second-manager]\n  pushers: [example-pusher, other-pusher, segment-manager, second-manager]\n  groupReaders: [reader]\n' +
       (mysql
         ? `  database: ac-test\ndb:\n  instances:\n    ac-test:\n      dialect: mysql\n      mysql:\n        uri: mysql://root@localhost/console_test?socketPath=${encodeURIComponent(
             mysql
@@ -365,6 +365,21 @@ test('独立后台同步与群管，无 Web 服务器', async (t) => {
   await (await import('./statistics.mjs')).statisticsTests(t, withAppContext);
   await (await import('./social-requests.mjs')).requestTests(t, { withAppContext, runtimeScope, core });
   await groupsTest(t, { emit, plugin, db, withAppContext, runtimeScope });
+  await t.test('显式关闭活跃度时保留开启提示', async () => {
+    const { config } = await import('../lib/app/config.js');
+    const options = config();
+    const previous = options.activity;
+    try {
+      options.activity = false;
+      const { getGroupCard } = await import('../lib/features/groups/cards.js');
+      for (const view of ['ranking', 'inactive']) {
+        const card = await getGroupCard({ platform: 'qq-bot', botId: '42', groupId: '901', view });
+        assert.match(card.subtitle, /成员活跃度/);
+      }
+    } finally {
+      options.activity = previous;
+    }
+  });
   await t.test('最近会话摘要跨重启去重，关闭采集后保留旧数据', async () => {
     const {config}=await import('../lib/app/config.js');
     const {flush}=await import('../lib/app/lifecycle.js');
