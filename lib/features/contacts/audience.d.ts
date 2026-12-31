@@ -25,6 +25,10 @@ export type ListChange = ListScope & {
 } | {
     action: 'delete';
     id: string;
+} | {
+    action: 'move';
+    id: string;
+    members: string[];
 });
 export type AudienceFilter = {
     groupIds?: string[];
