@@ -5,6 +5,7 @@ const suites = [
   'web-audit',
   'overview-browser',
   'statistics-browser',
+  'recent-browser',
   'keyboard-browser',
   'plugin-settings-browser',
   'single-reply-browser',

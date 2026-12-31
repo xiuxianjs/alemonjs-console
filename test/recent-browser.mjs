@@ -38,6 +38,13 @@ try {
         const box = el.getBoundingClientRect();
         return box.top >= 0 && box.bottom <= innerHeight && box.right <= innerWidth;
       }));
+      if (width === 1366) {
+        await page.keyboard.press('Enter');
+        await page.getByRole('button', { name: '会话快捷操作' }).click();
+        await page.getByRole('button', { name: '选择会话', exact: true }).click();
+        await target.waitFor();
+        assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), label);
+      }
       console.log('PASS recent return', width);
     }
   });
