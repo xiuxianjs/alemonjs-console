@@ -2,7 +2,7 @@ import { useGuild } from 'alemonjs';
 import { available } from '../contacts/worker.js';
 import { group, type Group } from './rules.js';
 import { readBot } from './details.js';
-import { context, groupPlatform } from './platform.js';
+import { context, groupPlatform, supportsWelcomeMention } from './platform.js';
 import { support, isChannel } from './support.js';
 
 export type GroupCapability = {
@@ -13,6 +13,7 @@ export type GroupCapability = {
     | 'stats'
     | 'chat'
     | 'recall'
+    | 'welcomeMention'
     | 'verification'
     | 'buttons'
     | 'approval'
@@ -138,6 +139,7 @@ export async function getGroupCapabilities(input: Group): Promise<GroupCapabilit
   add('stats', '发言统计与昵称历史', events, 'local');
   add('chat', '聊天管理与卡片', events);
   add('recall', '撤回群管回复', events && p.recall);
+  add('welcomeMention', '欢迎语提及新成员', online && events && p.joinEvents && (await supportsWelcomeMention(g)));
   add('verification', '文字入群验证', events && p.joinEvents);
   add('buttons', '交互按钮', buttons);
   add('approval', '事件申请审批', approval, 'native', douyin ? 'platform' : 'admin');

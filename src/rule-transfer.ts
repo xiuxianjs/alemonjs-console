@@ -1,10 +1,29 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, lstatSync } from 'node:fs';
 import { imagesIn, eventNames, validateEventReply, type ReplyBlock } from 'alemonjs/panel';
 import { assetFile, assetId, assetPattern, check, type panelWriter, validateRules, type Rule } from 'alemonjs/panel';
 
 const maxFile = 32 * 1024 * 1024;
 const maxImage = 5 * 1024 * 1024;
 const stored = (id: string) => existsSync(assetFile(id));
+
+function checkedAsset(id: string) {
+  const path = assetFile(id);
+  const info = lstatSync(path);
+  check(info.isFile() && info.size <= maxImage, '已有素材文件类型或大小异常，请先检查素材库');
+  const data = readFileSync(path);
+  check(assetId(data) === id, '素材内容与编号不一致，请先恢复原素材');
+  return data;
+}
+
+function checkReferences(ids: Set<string>, files: Map<string, Buffer>) {
+  for (const id of files.keys()) check(ids.has(id), '文件包含未引用的素材');
+  for (const id of ids) {
+    if (stored(id)) {
+      checkedAsset(id);
+      files.delete(id);
+    } else check(files.has(id), '缺少引用素材');
+  }
+}
 
 type Content = { image?: string; blocks?: ReplyBlock[] };
 function referenced(rules: Content[]) {
@@ -36,13 +55,12 @@ function pack<T extends object>(body: T, rules: Content[]) {
   const assets: Record<string, string> = {};
   const bundle = { ...body, assets };
   let bytes = Buffer.byteLength(JSON.stringify(bundle));
+  check(bytes <= maxFile, '文件超过 32 MiB，请分批导出');
   for (const id of referenced(rules)) {
-    const path = assetFile(id);
-    const { size } = statSync(path);
+    const image = checkedAsset(id);
+    const size = image.length;
     bytes += 4 * Math.ceil(size / 3) + id.length + 6;
     check(size <= maxImage && bytes <= maxFile, '文件超过 32 MiB，请分批导出');
-    const image = readFileSync(path);
-    check(assetId(image) === id, '素材内容与编号不一致');
     assets[id] = image.toString('base64');
   }
   return bundle;
@@ -50,6 +68,7 @@ function pack<T extends object>(body: T, rules: Content[]) {
 
 export function planImport(current: Rule[], bundle: { version?: unknown; rules?: unknown; assets?: unknown }) {
   check(bundle?.version === 1, '请选择版本 1 的自定义指令 JSON 文件');
+  check(Buffer.byteLength(JSON.stringify(bundle)) <= maxFile, '文件超过 32 MiB');
   const files = unpack(bundle.assets);
   return planRules(current, bundle.rules, files);
 }
@@ -71,7 +90,7 @@ function planRules(current: Rule[], input: unknown, files: Map<string, Buffer>) 
   const rules = validateRules(input, (id) => files.has(id) || stored(id));
   check(rules.length, '文件中没有指令');
   const used = referenced(rules);
-  for (const id of files.keys()) check(used.has(id), '文件包含未引用的素材');
+  checkReferences(used, files);
   const owners = new Map<string, string>();
   for (const rule of current) for (const name of [rule.trigger, ...rule.aliases]) owners.set(name, rule.trigger);
   const help = current.find((rule) => rule.help);
@@ -139,7 +158,7 @@ export function planEvents(current: EventRule[], bundle: EventBundle) {
     };
   });
   const used = referenced(responses);
-  for (const id of files.keys()) check(used.has(id), '文件包含未引用的素材');
+  checkReferences(used, files);
   return { responses, entries, files };
 }
 

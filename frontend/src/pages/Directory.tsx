@@ -1,3 +1,4 @@
+import SyncPolicyButton from './ContactSyncPolicy';
 import { useState, useEffect } from 'preact/hooks';
 import { Input } from '@/components/ui/input';
 import { Card } from '@/components/ui/card';
@@ -12,6 +13,8 @@ import { contacts, type Row, type Bot, type Snapshot } from '@/api/contacts';
 import { useConsole } from './shared';
 import { useConfirm } from '@/components/ui/alert-dialog';
 import type { DirectoryPreview, DirectoryReceipt } from '../../../src/features/contacts/push';
+import ContactProfileEditor, { ContactDifferences } from './ContactProfileEditor';
+import type { ContactProfileQuery } from '../../../src/features/contacts/profile';
 import ContactTransfer from './ContactTransfer';
 import { ContactImport } from './ContactImport';
 import { AudienceDialog, RateDialog } from './PushAudience';
@@ -31,6 +34,8 @@ export default function Directory({ recent }: { recent: boolean }) {
     [loading, load] = useState(true),
     [message, notify] = useState(''),
     [version, reload] = useState(0);
+  const [differences, compare] = useState(false);
+  const [profile, openProfile] = useState<ContactProfileQuery>();
   const [manual, typeId] = useState('');
   const [history, openHistory] = useState(false);
   const [selected, choose] = useState<Row[]>([]),
@@ -39,18 +44,18 @@ export default function Directory({ recent }: { recent: boolean }) {
   const [dialog, modal] = useState<'rate' | 'lists' | 'import'>();
   const [audience, setAudience] = useState<DirectoryPreview>();
   const [direct, setDirect] = useState(false);
-  const bot = bots.find((b) => b.key === key);
+  const bot = bots.find(b => b.key === key);
   useEffect(() => {
     let alive = true;
     void Promise.allSettled([
-      admin<Bot[]>(sessionId, 'social', '', { op: 'bots' }),
+      admin<Bot[]>(sessionId, 'social', '', { op: 'bots', refresh: true }),
       contacts<{ platform: string; botId: string }[]>(sessionId, 'accounts')
     ]).then(([live, saved]) => {
       if (!alive) return;
       const all = live.status === 'fulfilled' ? live.value : [];
       if (saved.status === 'fulfilled')
         for (const a of saved.value) {
-          if (!all.some((b) => b.Platform === a.platform && String(b.BotId) === a.botId))
+          if (!all.some(b => b.Platform === a.platform && String(b.BotId) === a.botId))
             all.push({ Platform: a.platform, BotId: a.botId, key: JSON.stringify([a.platform, a.botId]), features: [], state: 'offline' });
         }
       setBots(all);
@@ -73,10 +78,10 @@ export default function Directory({ recent }: { recent: boolean }) {
     const timer = setTimeout(
       () =>
         void contacts<Snapshot>(sessionId, kind, bot, false, query, page)
-          .then((s) => {
+          .then(s => {
             if (alive) show(s);
           })
-          .catch((e) => {
+          .catch(e => {
             if (alive) notify(String(e));
           })
           .finally(() => {
@@ -90,6 +95,8 @@ export default function Directory({ recent }: { recent: boolean }) {
     };
   }, [bot, kind, page, query, version]);
   const reset = () => {
+    openProfile(undefined);
+    compare(false);
     choose([]);
     setBatch(undefined);
     setAudience(undefined);
@@ -101,7 +108,7 @@ export default function Directory({ recent }: { recent: boolean }) {
     notify('');
     show(undefined);
   };
-  const offline = !bot || ['offline', 'stopped'].includes(bot.state);
+  const offline = !bot || bot.routingBlocked || !['ready', 'observed'].includes(bot.state);
   const privateChat = recent ? target?.scope === 'user' : kind === 'friends';
   const label = ['wechat-official', 'line'].includes(bot?.Platform || '')
     ? '关注者'
@@ -123,7 +130,7 @@ export default function Directory({ recent }: { recent: boolean }) {
     ...new Set(
       manual
         .split(/[，,\n]/)
-        .map((s) => s.trim())
+        .map(s => s.trim())
         .filter(Boolean)
     )
   ];
@@ -140,7 +147,7 @@ export default function Directory({ recent }: { recent: boolean }) {
         .join(' · ')
     : '';
   function accept(preview: DirectoryPreview) {
-    const rows = preview.items.map((x) => ({ ...x, note: '' }));
+    const rows = preview.items.map(x => ({ ...x, note: '' }));
     setDirect(true);
     setBatch(rows);
     setAudience(preview);
@@ -191,12 +198,13 @@ export default function Directory({ recent }: { recent: boolean }) {
           aria-label='选择机器人'
           disabled={busy || !bots.length}
           value={key}
-          onChange={(e) => {
+          onChange={e => {
+            if (key === e.currentTarget.value) return;
             reset();
             select(e.currentTarget.value);
           }}
         >
-          {bots.map((b) => (
+          {bots.map(b => (
             <option key={b.key} value={b.key}>
               {b.Platform} · {b.BotId}
               {['offline', 'stopped'].includes(b.state) ? '（离线）' : ''}
@@ -214,6 +222,7 @@ export default function Directory({ recent }: { recent: boolean }) {
                   disabled={busy}
                   variant={kind === k ? 'default' : 'outline'}
                   onClick={() => {
+                    if (kind === k) return;
                     reset();
                     change(k);
                   }}
@@ -231,14 +240,31 @@ export default function Directory({ recent }: { recent: boolean }) {
               批量识别 ID
             </Button>
           )}
+          {can('view.' + kind) && can('contacts.import') && can('push.manageLists') && (
+            <Button variant='outline' disabled={busy} onClick={() => compare(true)}>
+              同步差异
+            </Button>
+          )}
+          {differences && !profile && (
+            <ContactDifferences
+              saved={() => {
+                choose([]);
+                reload(v => v + 1);
+              }}
+              scope={{ platform: bot.Platform, botId: String(bot.BotId), kind }}
+              close={() => compare(false)}
+              open={openProfile}
+            />
+          )}
+          <SyncPolicyButton key={bot.key + kind + 'policy'} scope={{ platform: bot.Platform, botId: String(bot.BotId), kind }} />
           <ContactTransfer
             key={bot.key + kind}
             scope={{ platform: bot.Platform, botId: String(bot.BotId), kind }}
             busy={busy}
-            saved={(msg) => {
+            saved={msg => {
               reset();
               go(0);
-              reload((v) => v + 1);
+              reload(v => v + 1);
               notify(msg);
             }}
           />
@@ -255,7 +281,7 @@ export default function Directory({ recent }: { recent: boolean }) {
             typeId('');
             go(0);
             if (k) change(k);
-            reload((v) => v + 1);
+            reload(v => v + 1);
             notify(msg);
           }}
         />
@@ -267,25 +293,26 @@ export default function Directory({ recent }: { recent: boolean }) {
             aria-label={hint}
             value={manual}
             maxLength={25700}
-            onInput={(e) => typeId(e.currentTarget.value)}
+            onInput={e => typeId(e.currentTarget.value)}
           />
           <Button
             disabled={busy || !ids.length || ids.length > 100}
             onClick={() => {
-              begin(ids.map((id) => ({ id, name: hint, note: '' })));
+              begin(ids.map(id => ({ id, name: hint, note: '' })));
             }}
           >
             {ids.length > 1 ? '按 ID 批量发送（' + ids.length + '）' : '按 ID 发送'}
           </Button>
         </div>
       )}
-      {bot && !recent && !bot.features.includes(kind) && <p>该平台不提供此列表。{canSend ? '可导入人工名单或指定目标。' : ''}</p>}
+      {bot?.routingBlocked && <p role='alert'>多个连接无法明确定位此机器人。仅显示本地记录，已暂停该账号的同步和发送。</p>}
+      {bot && !bot.routingBlocked && !recent && !bot.features.includes(kind) && <p>该平台不提供此列表。{canSend ? '可导入人工名单或指定目标。' : ''}</p>}
       {bot && can('view.' + kind) && (
         <div className='row toolbar mt-4'>
           <SearchInput
             placeholder='搜索名称、备注或 ID'
             value={query}
-            onValueChange={(s) => {
+            onValueChange={s => {
               go(0);
               search(s);
               show(undefined);
@@ -300,7 +327,7 @@ export default function Directory({ recent }: { recent: boolean }) {
                 try {
                   if (!recent) await contacts(sessionId, kind, bot, true);
                   go(0);
-                  reload((v) => v + 1);
+                  reload(v => v + 1);
                 } catch (e) {
                   notify(String(e));
                 } finally {
@@ -316,12 +343,12 @@ export default function Directory({ recent }: { recent: boolean }) {
       {ids.length > 100 && <p role='alert'>每批最多 100 个目标</p>}
       {selectRows && data && data.items.length > 0 && (
         <div className='actions flex-wrap mt-3'>
-          {canSendAll && (privateChat || bot?.Platform !== 'qq-bot' || data.items.some((x) => x.manual && !x.server)) && (
+          {canSendAll && (privateChat || bot?.Platform !== 'qq-bot' || data.items.some(x => x.manual && !x.server)) && (
             <Button variant='outline' disabled={busy || loading} onClick={() => modal('lists')}>
               分组与标签
             </Button>
           )}
-          {canSendAll && (privateChat || bot?.Platform !== 'qq-bot' || data.items.some((x) => x.manual && !x.server)) && (
+          {canSendAll && (privateChat || bot?.Platform !== 'qq-bot' || data.items.some(x => x.manual && !x.server)) && (
             <Button variant='outline' disabled={busy || loading || !!query.trim()} onClick={all}>
               {data.partial ? '推送给本地' : '推送给全部'}
               {!privateChat && bot?.Platform === 'qq-bot' ? '人工普通群' : allLabel + '（' + data.total + '）'}
@@ -332,7 +359,7 @@ export default function Directory({ recent }: { recent: boolean }) {
             variant='outline'
             disabled={busy}
             onClick={() => {
-              const combined = [...new Map([...selected, ...data.items].map((x) => [x.id, x])).values()];
+              const combined = [...new Map([...selected, ...data.items].map(x => [x.id, x])).values()];
               if (combined.length > 100) return notify('选择本页后会超过 100 个目标，请逐个勾选或分批推送');
               notify('');
               choose(combined);
@@ -363,15 +390,15 @@ export default function Directory({ recent }: { recent: boolean }) {
           {!data.items.length && (
             <Empty>{query ? '未找到匹配项' : recent ? '暂无最近会话' : '暂无联系人，等待后台同步或手动刷新列表。'}</Empty>
           )}
-          {data.items.map((row) => (
-            <Item key={row.scope + ':' + row.id}>
+          {data.items.map(row => (
+            <Item key={JSON.stringify([row.scope, row.id, row.destination])}>
               {selectRows && (privateChat || bot?.Platform !== 'qq-bot' || (row.manual && !row.server)) && (
                 <input
                   type='checkbox'
                   aria-label={'选择 ' + row.name}
-                  checked={selected.some((x) => x.id === row.id)}
-                  disabled={busy || (selected.length >= 100 && !selected.some((x) => x.id === row.id))}
-                  onChange={(e) => choose(e.currentTarget.checked ? [...selected, row] : selected.filter((x) => x.id !== row.id))}
+                  checked={selected.some(x => x.id === row.id)}
+                  disabled={busy || (selected.length >= 100 && !selected.some(x => x.id === row.id))}
+                  onChange={e => choose(e.currentTarget.checked ? [...selected, row] : selected.filter(x => x.id !== row.id))}
                 />
               )}
               <ItemContent>
@@ -381,16 +408,38 @@ export default function Directory({ recent }: { recent: boolean }) {
                 </small>
                 {row.lastSeen && (
                   <small>
-                    {row.scope === 'user' ? '私聊' : '群聊'} · {row.count} 次 · {new Date(row.lastSeen).toLocaleString()}
+                    {row.destination?.scope === 'direct'
+                      ? '频道私信'
+                      : row.destination?.scope === 'channel'
+                      ? '文字频道'
+                      : row.scope === 'user'
+                      ? '私聊'
+                      : '群聊'}
+                    {row.destination?.topic ? ' · ' + row.destination.topic : ''} · {row.count} 次 ·{' '}
+                    {new Date(row.lastSeen).toLocaleString()}
                   </small>
                 )}
               </ItemContent>
+              {recent && !row.destination && <small>缺少明确的发送目标，仅供查看</small>}
+              {bot &&
+                (kind === 'friends' || kind === 'groups') &&
+                can('contacts.import') &&
+                can('push.manageLists') &&
+                can('view.' + kind) && (
+                  <Button
+                    variant='outline'
+                    disabled={busy || loading}
+                    onClick={() => openProfile({ platform: bot.Platform, botId: String(bot.BotId), kind, id: row.id })}
+                  >
+                    本地资料
+                  </Button>
+                )}
               {(canSend ||
                 (recent &&
                   can('push.createPush') &&
                   !offline &&
                   row.scope &&
-                  !(bot?.Platform === 'qq-bot' && row.scope === 'group') &&
+                  !!row.destination &&
                   bot?.features.includes(row.scope === 'user' ? 'sendUser' : 'sendGroup'))) && (
                 <ItemActions>
                   <Button
@@ -411,6 +460,18 @@ export default function Directory({ recent }: { recent: boolean }) {
           ))}
           <Pagination page={page} pages={Math.ceil(data.total / 30)} onChange={go} />
         </>
+      )}
+      {profile && (
+        <ContactProfileEditor
+          query={profile}
+          close={() => openProfile(undefined)}
+          saved={() => {
+            openProfile(undefined);
+            choose([]);
+            reload(v => v + 1);
+            notify('本地资料已保存');
+          }}
+        />
       )}
       {target && bot && (
         <DirectMessage
@@ -517,7 +578,7 @@ export default function Directory({ recent }: { recent: boolean }) {
         <AudienceDialog
           account={{ platform: bot.Platform, botId: String(bot.BotId) }}
           kind={kind}
-          selected={selected.map((r) => r.id)}
+          selected={selected.map(r => r.id)}
           initial={target ? audience?.filter : undefined}
           close={() => modal(undefined)}
           apply={accept}

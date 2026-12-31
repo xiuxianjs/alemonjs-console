@@ -5,7 +5,10 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { config } from '../app/config.js';
 
-export const importCaller = (app?: string) => createHash('sha256').update(JSON.stringify([app ? 'plugin' : 'panel',app])).digest('hex');
+export const importCaller = (app?: string) =>
+  createHash('sha256')
+    .update(JSON.stringify([app ? 'plugin' : 'panel', app]))
+    .digest('hex');
 const primary = { type: D.STRING(64), primaryKey: true };
 const required = { allowNull: false, type: D.STRING(256) };
 const settings = { freezeTableName: true, timestamps: false, charset: 'utf8mb4', collate: 'utf8mb4_bin' };
@@ -46,6 +49,8 @@ async function open() {
         id: { ...required },
         name: D.TEXT,
         note: D.TEXT,
+        destination: D.TEXT,
+        memberProtected: D.BOOLEAN,
         scope: D.STRING(16),
         lastSeen: D.BIGINT,
         count: D.BIGINT,
@@ -105,6 +110,16 @@ async function open() {
       { id: { ...primary }, owner: D.STRING(64), groupKey: D.STRING(64), userId: { ...required }, name: D.TEXT, lastSeen: D.BIGINT },
       [['groupKey', 'lastSeen']]
     );
+    const interactionHours = model('ac_interaction_hours', {
+      id: { ...primary }, directory: D.STRING(64), actor: D.STRING(64), bucket: D.BIGINT, messages: D.BIGINT
+    }, [['directory', 'bucket'], ['bucket']]);
+    const interactionUsers = model('ac_interaction_users', {
+      id: { ...primary }, name: D.TEXT, hidden: D.BOOLEAN, updated: D.BIGINT
+    }, [['updated']]);
+    const groupReportRuns=model('ac_group_report_runs',{id:{...primary},directory:D.STRING(64),kind:D.STRING(16),started:D.BIGINT,state:D.STRING(24),detail:D.TEXT},[['started'],['directory','started']]);
+    const interactionSeen = model('ac_interaction_seen', {
+      id: { ...primary }, received: D.BIGINT
+    }, [['received']]);
     const speakers = model(
       'ac_speakers',
       {
@@ -184,6 +199,93 @@ async function open() {
         ['state', 'expiresAt']
       ]
     );
+    const syncStates = model('ac_sync_states', {
+      id: { ...primary },
+      platform: { ...required },
+      botId: { ...required },
+      kind: D.STRING(16),
+      payload: D.TEXT('long')
+    });
+    const recentReceipts = model('ac_recent_receipts', { id: { ...primary }, hashes: D.TEXT });
+    const flowRuns = model('ac_flow_runs',{id:{...primary},flowId:{...required},started:D.BIGINT,status:D.STRING(12),body:D.TEXT('long')},[['flowId','started'],['started']]);
+    const messageStats = model(
+      'ac_message_stats',
+      {
+        command: D.TEXT,
+        platform: { ...required },
+        botId: { ...required },
+        id: { ...primary },
+        owner: D.STRING(64),
+        received: D.BIGINT,
+        scope: D.STRING(8),
+        sender: D.STRING(64),
+        outcome: D.STRING(16),
+        reply: D.STRING(12)
+      },
+      [['owner','received'], ['received']]
+    );
+    const socialRequests = model(
+      'ac_social_requests',
+      {
+        platform: { ...required },
+        botId: { ...required },
+        fingerprint: { ...primary },
+        id: D.STRING(64),
+        owner: D.STRING(64),
+        createdAt: D.BIGINT,
+        state: D.STRING(20),
+        payload: D.TEXT('long')
+      },
+      [['owner', 'createdAt'], ['createdAt'], ['id']]
+    );
+    const reportRuns = model(
+      'ac_sync_report_runs',
+      {
+        id: { ...primary },
+        directory: D.STRING(64),
+        createdAt: D.BIGINT,
+        period: D.STRING(8),
+        dueAt: D.BIGINT,
+        payload: D.TEXT('long'),
+        tables: D.TEXT('long')
+      },
+      [['directory', 'createdAt'], ['dueAt']]
+    );
+    const notificationJobs = model(
+      'ac_sync_notifications',
+      {
+        id: { ...primary },
+        directory: D.STRING(64),
+        createdAt: D.BIGINT,
+        state: D.STRING(16),
+        payload: D.TEXT('long')
+      },
+      [
+        ['directory', 'createdAt'],
+        ['state', 'createdAt']
+      ]
+    );
+    const syncRecords = model(
+      'ac_sync_records',
+      {
+        id: { ...primary },
+        directory: D.STRING(64),
+        caller: D.STRING(64),
+        createdAt: D.BIGINT,
+        summary: D.TEXT('long')
+      },
+      [['directory', 'createdAt']]
+    );
+    const syncDetails = model(
+      'ac_sync_details',
+      {
+        id: { ...primary },
+        record: D.STRING(64),
+        position: D.INTEGER,
+        payload: D.TEXT('long')
+      },
+      [['record', 'position']]
+    );
     const contactJobs = model(
       'ac_contact_jobs',
       {
@@ -222,12 +324,24 @@ async function open() {
       sets,
       entries,
       pushSettings,
+      syncStates,
+      recentReceipts,
+      flowRuns,
+      messageStats,
+      socialRequests,
+      reportRuns,
+      notificationJobs,
+      syncRecords,
+      syncDetails,
       contactJobs,
       contactImports,
       campaigns,
       pushes,
       events,
       activity,
+      interactionHours,
+      interactionUsers,
+      groupReportRuns,interactionSeen,
       speakers,
       imports,
       coverage,
@@ -240,15 +354,21 @@ async function open() {
       await table.sync();
     // Older databases only recorded the actor inside the summary.
     const qi = db.getQueryInterface();
+    const runsTable=groupReportRuns.getTableName();
+    if(!(await qi.describeTable(runsTable)).detail)await qi.addColumn(runsTable,'detail',D.TEXT);
+    const contactsTable=entries.getTableName();
+    const columns = await qi.describeTable(contactsTable);
+    if (!columns.destination) await qi.addColumn(contactsTable, 'destination', D.TEXT);
+    if (!columns.memberProtected) await qi.addColumn(contactsTable, 'memberProtected', D.BOOLEAN);
     const name = contactImports.getTableName();
     if (!(await qi.describeTable(name)).caller) await qi.addColumn(name, 'caller', D.STRING(64));
     for (;;) {
-      const legacy = await contactImports.findAll({where:{caller:null}, attributes:['id','summary'],limit:250});
+      const legacy = await contactImports.findAll({ where: { caller: null }, attributes: ['id', 'summary'], limit: 250 });
       if (!legacy.length) break;
-      await db.transaction(async transaction => {
+      await db.transaction(async (transaction) => {
         for (const row of legacy) {
           const { actor } = JSON.parse(String(row.get('summary')));
-          await row.update({caller:importCaller(typeof actor === 'string' && actor !== '控制台' ? actor : undefined)}, {transaction});
+          await row.update({ caller: importCaller(typeof actor === 'string' && actor !== '控制台' ? actor : undefined) }, { transaction });
         }
       });
     }
@@ -257,12 +377,24 @@ async function open() {
       sets,
       entries,
       pushSettings,
+      syncStates,
+      recentReceipts,
+      flowRuns,
+      messageStats,
+      socialRequests,
+      reportRuns,
+      notificationJobs,
+      syncRecords,
+      syncDetails,
       contactJobs,
       contactImports,
       campaigns,
       pushes,
       events,
       activity,
+      interactionHours,
+      interactionUsers,
+      groupReportRuns,interactionSeen,
       speakers,
       imports,
       coverage,

@@ -93,25 +93,39 @@ test('模板按表头重排，收集所有错误并导出行号', async () => {
 });
 
 test('失真 ID 不回填，待修正文件保留来源，审计文件禁止导入', async () => {
-  const { inspectContactTable, writeContactFailures } = await import('alemonjs-console/client');
+  const { inspectContactTable, writeContactFailures, contactCorrectionDraft } = await import('alemonjs-console/client');
   const wb = utils.book_new();
-  const sheet = utils.aoa_to_sheet([['ID','名称'],[Number('9876543210123456789'),'数值'], [123,'公式'],['a'.repeat(257),'超长']]);
+  const sheet = utils.aoa_to_sheet([
+    ['ID', '名称'],
+    [Number('9876543210123456789'), '数值'],
+    [123, '公式'],
+    ['a'.repeat(257), '超长']
+  ]);
   sheet.A3.f = '100+23';
-  utils.book_append_sheet(wb,sheet,'名单');
-  const {issues} = inspectContactTable(await readContactTable(write(wb,{type:'buffer',bookType:'xlsx'}),{format:'xlsx'}),{kind:'friends',source});
-  assert.deepEqual(issues.map(x=>x.code),Array(3).fill('unsafe_id'));
-  assert.equal(issues[2].id,'');
-  for (const format of ['xlsx','csv']) {
-    const output = await readContactTable(await writeContactFailures(issues,format),{format});
-    assert.ok(output.rows.every(x=>!x[1]));
-    const inspect = () => inspectContactTable(output,{kind:'friends',skipInvalid:true});
-    assert.equal(inspect().bundle,undefined);
+  utils.book_append_sheet(wb, sheet, '名单');
+  const { issues } = inspectContactTable(await readContactTable(write(wb, { type: 'buffer', bookType: 'xlsx' }), { format: 'xlsx' }), {
+    kind: 'friends',
+    source
+  });
+  assert.deepEqual(
+    issues.map((x) => x.code),
+    Array(3).fill('unsafe_id')
+  );
+  assert.equal(issues[2].id, '');
+  assert.equal(contactCorrectionDraft(issues, 0).id, '');
+  assert.equal(contactCorrectionDraft([{ ...issues[0], resolvedBy: 'done' }], 0), undefined);
+  assert.equal(contactCorrectionDraft([{ ...issues[0], code: 'source_mismatch' }], 0), undefined);
+  for (const format of ['xlsx', 'csv']) {
+    const output = await readContactTable(await writeContactFailures(issues, format), { format });
+    assert.ok(output.rows.every((x) => !x[1]));
+    const inspect = () => inspectContactTable(output, { kind: 'friends', skipInvalid: true });
+    assert.equal(inspect().bundle, undefined);
     output.rows[0][1] = issues[0].id;
-    assert.equal(inspect().bundle,undefined);
+    assert.equal(inspect().bundle, undefined);
     output.rows[0][1] = '9876543210123456789';
-    assert.equal(inspect().bundle.contacts[0].id,'9876543210123456789');
-    assert.deepEqual(inspect().bundle.source,source);
-    const audit = await readContactTable(await writeContactFailures(issues,format,'audit'),{format});
-    assert.throws(()=>mapContactTable(audit,{kind:'friends'}),/审计/);
+    assert.equal(inspect().bundle.contacts[0].id, '9876543210123456789');
+    assert.deepEqual(inspect().bundle.source, source);
+    const audit = await readContactTable(await writeContactFailures(issues, format, 'audit'), { format });
+    assert.throws(() => mapContactTable(audit, { kind: 'friends' }), /审计/);
   }
 });

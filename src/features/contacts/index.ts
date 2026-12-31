@@ -1,3 +1,4 @@
+import { captureSync, failedSync } from './sync-log.js';
 import { mergedDirectory, listManualContacts } from './manual.js';
 import { captureNames } from '../groups/stats.js';
 import { account, key, page, save, type Contact, type Kind, type Snapshot } from '../../infrastructure/storage.js';
@@ -28,12 +29,17 @@ export async function list(kind: Kind, query: Query) {
   return page(a, kind, query.groupId ?? '', search, offset, limit);
 }
 
-const inflight = new Map<string, Promise<Snapshot>>();
-export function sync(
+const inflight = new Map<string, Promise<{ snapshot: Snapshot; groupIds: string[] }>>();
+export async function sync(...args: Parameters<typeof syncBatch>) {
+  return (await syncBatch(...args)).snapshot;
+}
+export function syncBatch(
   query: Query,
   kind: 'friends' | 'groups' | 'members',
   fetchRows: () => Promise<Contact[] | { rows: Contact[]; partial: boolean }>,
-  check = () => {}
+  check = () => {},
+  source: 'auto' | 'panel' | 'plugin' = 'auto',
+  app?: string
 ) {
   const a = account(query);
   const id = key(a, kind, query.groupId);
@@ -48,26 +54,39 @@ export function sync(
     for (const row of rows) {
       if (!row || typeof row.id !== 'string' || !row.id.trim()) throw Error('联系人 ID 无效');
       unique.set(row.id, {
+        ...(kind === 'members' ? { protected: row.protected === true } : {}),
         ...(row.role ? { role: row.role } : {}),
         id: row.id,
         name: String(row.name || row.id),
         note: String(row.note || '')
       });
     }
-    const snapshot = await save({
-      ...a,
-      kind,
-      partial,
-      ...(kind === 'members' ? { groupId: query.groupId } : {}),
-      updatedAt: Date.now(),
-      items: [...unique.values()]
-    });
+    const snapshot = await save(
+      {
+        ...a,
+        kind,
+        partial,
+        ...(kind === 'members' ? { groupId: query.groupId } : {}),
+        updatedAt: Date.now(),
+        items: [...unique.values()]
+      },
+      false,
+      kind === 'members' ? undefined : captureSync({ ...a, kind }, source, app, partial ? new Set(unique.keys()) : undefined),
+      check
+    );
     if (kind === 'members')
       await captureNames({ ...a, groupId: query.groupId! }, [...unique.values()]).catch(() =>
         console.warn('[alemonjs-console] 昵称同步失败')
       );
-    return snapshot;
-  })().finally(() => inflight.delete(id));
+    // A partial snapshot also contains retained history. Only schedule members for groups in this response.
+    return { snapshot, groupIds: kind === 'groups' ? [...unique.keys()] : [] };
+  })()
+    .catch(async (error) => {
+      if (kind !== 'members' && (error as { name?: string } | null)?.name !== 'AbortError')
+        await failedSync({ ...a, kind }, source, app, error).catch(() => console.warn('[alemonjs-console] 同步失败记录保存失败'));
+      throw error;
+    })
+    .finally(() => inflight.delete(id));
   inflight.set(id, task);
   return task;
 }

@@ -77,8 +77,12 @@ function convert(c: any, s: any, g: Group) {
     floodSeconds: auto.floodSeconds ?? 10,
     notify: approved.notify ?? true,
     requestButtons: approved.buttons ?? true,
+    requestTemplate: Array.isArray(approved.template)
+      ? approved.template.filter((line: unknown) => typeof line === 'string').join('\n')
+      : approved.template ?? '',
     ownerApproval: approved.approval === 'owner',
-    welcome: c.welcome?.enabled === false ? '' : c.welcome?.text ?? '欢迎 {user} 加入本群，可以发 /群管帮助 查看群管功能',
+    welcomeMention: c.welcome?.enabled !== false && c.welcome?.mention !== false,
+    welcome: c.welcome?.enabled === false ? '' : c.welcome?.text ?? '欢迎 {user} 加入本群，可以发 /管理帮助 查看群管功能',
     leave: c.leave?.enabled ? c.leave.text ?? '{user} 退出了群聊' : '',
     verify: s.verify?.enabled ?? (v.enabled === true || v.openGroups?.map(String).includes(g.groupId) === true),
     timeout,
@@ -131,18 +135,24 @@ async function inspect(g: Group) {
   const fingerprint = hash(directory(g), revision, rules, stats, rows, ignoredRoles);
   return { rows, rules, stats, ignoredRoles, fingerprint, revision };
 }
+function savedReport(value: unknown, actor: unknown, expected?: string): Report {
+  const report = JSON.parse(String(value));
+  if (expected !== undefined && expected !== report.fingerprint) throw Error('本群已按其他预览导入，请重新查看导入记录');
+  return { ...report, actor: String(actor ?? ''), imported: true, rules: { welcomeMention: false, requestTemplate: '', ...report.rules } };
+}
 export async function previewLegacyGroup(input: Group) {
   const g = group(input),
     id = directory(g);
   const { imports, speakers } = await sql();
   const prior = await imports.findByPk(id);
-  if (prior) return { ...JSON.parse(String(prior.get('report'))), imported: true } as Report;
+  if (prior) return savedReport(prior.get('report'), prior.get('actor'));
   const { rows, rules, stats, ignoredRoles, fingerprint, revision } = await inspect(g);
   const existing = new Set(
     (await speakers.findAll({ where: { directory: id }, attributes: ['userId'] })).map((x) => String(x.get('userId')))
   );
   return {
     fingerprint,
+    actor: '',
     imported: false,
     at: 0,
     preserveRules: revision > 0,
@@ -155,6 +165,7 @@ export async function previewLegacyGroup(input: Group) {
   };
 }
 type Report = {
+  actor: string;
   fingerprint: string;
   imported: boolean;
   at: number;
@@ -166,24 +177,25 @@ type Report = {
   speakers: number;
   names: number;
 };
-export async function importLegacyGroup(input: Group & { fingerprint: string; confirm: boolean }, actor: string): Promise<Report> {
+export async function importLegacyGroup(input: Group & { fingerprint: string; confirm: boolean }, actor: string, authorize: () => void = () => {}): Promise<Report> {
   if (input.confirm !== true || !validId(input.fingerprint)) throw Error('请先预览并确认导入');
   const g = group(input),
     id = directory(g),
     groupKey = key(g, 'members', g.groupId);
   const pool = await sql();
-  const previous = await pool.imports.findByPk(id);
-  if (previous) return JSON.parse(String(previous.get('report')));
-  const data = await inspect(g);
   return write(async () => {
+    authorize();
     const prior = await pool.imports.findByPk(id);
-    if (prior) return JSON.parse(String(prior.get('report')));
+    if (prior) return savedReport(prior.get('report'), prior.get('actor'), input.fingerprint);
+    const data = await inspect(g);
+    authorize();
     if (input.fingerprint !== data.fingerprint) throw Error('旧数据或本群规则已变更，请重新预览');
     const { revision, rows, stats, rules, ignoredRoles, fingerprint } = data;
     if (settings(g).revision !== revision) throw Error('分群配置已改变，请重新预览');
     const at = Date.now();
     const report: Report = {
       fingerprint,
+      actor,
       imported: true,
       at,
       preserveRules: !!revision,
@@ -197,6 +209,7 @@ export async function importLegacyGroup(input: Group & { fingerprint: string; co
     await pool.db.transaction(async (transaction) => {
       if (!revision) await pool.rules.create({ ...g, id, revision: 1, body: JSON.stringify(rules) }, { transaction });
       for (let i = 0; i < rows.length; i += 150) {
+        authorize();
         const part = rows.slice(i, i + 150);
         const old = new Map(
           (await pool.speakers.findAll({ where: { id: part.map((x) => hash(id, x.userId)) }, transaction })).map((x) => [
@@ -235,7 +248,9 @@ export async function importLegacyGroup(input: Group & { fingerprint: string; co
         await pool.speakers.bulkCreate(merged, { transaction, updateOnDuplicate: ['history', 'name', 'lastSeen', 'messages'] });
         if (seen.length) await pool.activity.bulkCreate(seen, { transaction, updateOnDuplicate: ['lastSeen', 'name'] });
       }
+      authorize();
       await pool.imports.create({ id, ...g, actor, at, stats: JSON.stringify(stats), report: JSON.stringify(report) }, { transaction });
+      authorize();
     });
     if (!revision) cacheImported(g, rules);
     return report;

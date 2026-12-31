@@ -4,9 +4,9 @@
 
 ## 本地安装
 
-使用 package.json 中 devDependencies 指定的本地核心构建，或从对应框架源码构建。安装前确认核心提供 `alemonjs/panel`、会话校验和面板注册能力。仅核对版本号不足以识别同版本的旧构建。
+安装 alemonjs ^2.1.152，使用框架公开的 useRuntimeStatus、socialConversation、alemonjs/panel 等接口。
 
-在插件目录运行 `npm ci`、`npm run build` 和 `npm pack`，将生成的插件包与配套核心、实际使用的适配器一起安装到宿主。保留原配置并在 apps 中启用 alemonjs-console。登录框架后访问插件页面。旧发布包未包含本次迁移。
+在插件目录运行 `yarn install` 和 `npm pack`（自动执行 `yarn bundle`），将生成的插件包与配套核心、实际使用的适配器一起安装到宿主。保留原配置并在 apps 中启用 alemonjs-console。登录框架后访问插件页面。旧发布包未包含本次迁移。
 
 ## 管理接口与最小授权
 
@@ -29,14 +29,14 @@
 | 导出、导入 | `rules-export` 或 `rules-import`，导入还需 `rules`，写入素材时还需 `upload` |
 | 社交写入 | `social.` 加操作名，例如 `social.mute`、`social.decide` |
 | 全量名单预览与推送 | `push.createDirectoryPush`、`push.createPush` 和对应的 `view.friends` 或 `view.groups` |
-| 创建、取消、重试推送 | `push.createPush`、`push.cancelPush`、`push.retryPush`，旧版单发入口也校验创建权限 |
+| 创建、取消、重试推送 | `push.createPush`、`push.cancelPush`、`push.retryPush`，取消和重试还需 push.history，写入前会重新校验。旧版单发入口也校验创建权限 |
 | 群管写入 | `groups.` 加方法名，例如 `groups.updateGroupRules`，与插件公开方法共用读写分类 |
 
 升级时请为已有角色和脚本补选需要的页面读取权限。仅勾选应用不会授予业务数据。页面内的写操作需要同时勾选页面和操作，例如仅查看并导出指令需要 `view.commands` 和 `rules-export`。只授予导出的旧脚本仍可按指定指令导出。群管平台与社区操作支持单独授权，例如 `groups.platformAction.rename` 仅修改群名。原有 `groups.platformAction` 和 `groups.communityAction` 各自包含整组操作，按需选择。
 
 动作授权不替代平台权限、确认参数和版本校验。已提交的定时任务由后台继续执行。受限授权随签发它的管理会话或插件实例失效。切换账号或应用重载后重新授权。
 
-好友和群邀请的临时申请由插件中间件收集，保留 24 小时内最多 200 条，停用或重启后清空。群管记录与推送任务使用原 SQL 数据库。历史指令、事件、权限、素材、Webhook 和工作流继续使用原配置旁的 `.console` 目录。
+好友申请和机器人入群邀请由插件中间件收集，存入 SQL 表 `ac_social_requests`。有效期为 24 小时，每次查询最多返回 200 条。重启后保留未过期记录，将处理中断的申请标为未确认，避免重复审批。群管记录与推送任务使用原 SQL 数据库。历史指令、事件、权限、素材、Webhook 和工作流继续使用原配置旁的 `.console` 目录。
 
 ## 公开接口
 
@@ -56,3 +56,32 @@
 ## 验证范围
 
 npm test 中的 test/platform-boundary.test.mjs 检查前后端源码的依赖、常见客户端调用和 fetch 路径。服务端调用公开面板接口，前端使用插件管理路由。静态检查用于识别回归，不能覆盖所有运行时行为。测试中的模拟机器人和本地 WebSocket 服务不代表生产账号已经授权。
+
+### 验证实际安装包
+
+先执行 `yarn bundle`，再执行 `npm run test:consumer`。测试打包当前 lib 和 dist，在独立临时目录安装，检查前端入口、公开导出，以及外部 TypeScript 项目对客户端的调用。使用 strict 检查调用代码，跳过第三方声明内部检查。默认使用 devDependencies 指定的 npm 正式版核心包。
+
+设置 `ALEMONJS_CORE` 可改用已有的核心 tgz 或已完成构建的核心包目录，无需替换工作区依赖。设置 `CONSOLE_TEST_WORKER=1` 会在临时安装包中额外执行后台回归，使用本地 SQLite 备用驱动和模拟机器人。以下示例使用当前工作区的相对路径。
+
+```sh
+ALEMONJS_CORE=../../alemon-workspace/alemonjs/packages/alemonjs CONSOLE_TEST_WORKER=1 npm run test:consumer
+```
+
+## 查询运营目录
+
+已获得 moderators 授权的插件可通过 listConsoleCatalog 找到自定义命令、事件响应、工作流 ID。查询只使用框架公开的 alemonjs/panel 接口，不触发指令或试运行，也不返回回复内容、权限名单、工作流目标、动作参数和 Webhook 密钥。不要将目录或统计结果直接作为普通用户帮助列表，目录包含未启用和受权限限制的条目。
+
+```ts
+import { listConsoleCatalog, getWorkflowHistory } from 'alemonjs-console/client'
+
+const page = await listConsoleCatalog({
+  kind: 'workflows', search: '天气', enabled: true, offset: 0, limit: 20
+})
+for (const item of page.items) {
+  if (item.kind !== 'workflows') continue
+  const failed = await getWorkflowHistory({ flowId: item.id, status: 'failed' })
+  console.log(item.name, failed.records.length, failed.more)
+}
+```
+
+kind 必填。commands 返回 trigger、aliases 和 enabled，events 返回 event、enabled 和 forward，workflows 返回 id、name、enabled、trigger 和顶层步骤数 steps。search 匹配触发词、别名、事件名、工作流 ID 或名称。分页从 offset 0 开始，默认每页 50 条，最多 200 条。旧框架未提供工作流完成订阅时仍可查目录，归档结果的 active 为 false。

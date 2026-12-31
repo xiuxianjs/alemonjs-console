@@ -1,3 +1,5 @@
+import { RuntimeStatus } from './RuntimeStatus';
+import { SyncAlerts } from './ContactSyncPolicy';
 import { Sidebar } from '@/components/ui/sidebar';
 import { DraftContext, useDraftGuard } from './drafts';
 import { AlertDialogProvider } from '@/components/ui/alert-dialog';
@@ -22,6 +24,7 @@ import {
   UserRoundCheck,
   RefreshCw,
   ShieldCheck,
+  ChartColumn,
   X,
   ArrowUpRight
 } from 'lucide-preact';
@@ -40,6 +43,7 @@ import { ConsoleContext, SavingFields } from './shared';
 const Directory = lazy(() => import('./Directory'));
 const Commands = lazy(() => import('./Commands'));
 const AppCommands = lazy(() => import('./AppCommands'));
+const Statistics = lazy(() => import('./Statistics'));
 const GroupAdmin = lazy(() => import('./GroupAdmin'));
 const Social = lazy(() => import('./Social'));
 const EventReplies = lazy(() => import('./EventReplies'));
@@ -59,7 +63,8 @@ const routes = [
   'friends',
   'groups',
   'requests',
-  'moderation'
+  'moderation',
+  'statistics'
 ];
 const routeIndex = () => Math.max(0, routes.indexOf(location.hash.slice(2)));
 const pages = [
@@ -74,9 +79,10 @@ const pages = [
   '好友管理',
   '群聊管理',
   '申请管理',
-  '群管中心'
+  '群管中心',
+  '数据分析'
 ];
-const groups = { 工作台: [0], 社交管理: [11, 8, 9, 10, 5], 消息与内容: [1, 2, 7, 4, 3], 自动化: [6] };
+const groups = { 工作台: [0], 社交管理: [11, 8, 9, 10, 5], 消息与内容: [1, 2, 7, 4, 3], 自动化: [6], 统计: [12] };
 const icons = [
   LayoutDashboard,
   Send,
@@ -89,13 +95,16 @@ const icons = [
   Users,
   MessagesSquare,
   UserRoundCheck,
-  ShieldCheck
+  ShieldCheck,
+  ChartColumn
 ];
 function Icon({ i }: { i: number }) {
   const Glyph = icons[i];
   return <Glyph size={17} aria-hidden='true' />;
 }
-const destinations = Object.entries(groups).flatMap(([group, ids]) => ids.map((id) => ({ id, group, label: pages[id], icon: <Icon i={id} /> })));
+const destinations = Object.entries(groups).flatMap(([group, ids]) =>
+  ids.map((id) => ({ id, group, label: pages[id], icon: <Icon i={id} /> }))
+);
 export default function App() {
   return (
     <AlertDialogProvider>
@@ -375,8 +384,12 @@ function ConsoleApp() {
               ))}
             </div>
             {feedback}
+            {can('view.friends') && can('view.groups') && can('contacts.sync') && can('contacts.import') && can('push.manageLists') && (
+              <SyncAlerts />
+            )}
             {page === 0 && (
               <>
+                {can('view.runtime') && <RuntimeStatus key={sessionId} sessionId={sessionId} />}
                 <div className='stats'>
                   {['已启用指令', '已启用响应', '自动化任务', '图片素材'].map(
                     (title, i) =>
@@ -437,6 +450,7 @@ function ConsoleApp() {
                 {page === 4 && <Assets />}
                 {(page === 1 || page === 5) && <Directory key={page} recent={page === 5} />}
                 {page === 11 && <GroupAdmin />}
+                {page === 12 && <Statistics />}
                 {page >= 8 && page <= 10 && <Social views={socialViews} key={page} mode={['friends', 'groups', 'requests'][page - 8]} />}
                 {page === 7 && <EventReplies />}
                 {page === 6 && (

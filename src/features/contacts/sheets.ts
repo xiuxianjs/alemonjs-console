@@ -146,9 +146,21 @@ export type ContactIssue = {
 };
 // Records from older versions only have the human readable validation error.
 export function contactIssueCode(x: ContactIssue): NonNullable<ContactIssue['code']> {
-  if (x.code === 'source_mismatch' || /频道服务器仅可迁移|多个来源账号|与文件一致的好友或群聊目录/.test(x.reason)) return 'source_mismatch';
+  if (
+    (!x.source && ['服务器', 'server'].includes(x.row?.target?.trim() || '')) ||
+    x.code === 'source_mismatch' ||
+    /频道服务器仅可迁移|多个来源账号|与文件一致的好友或群聊目录/.test(x.reason)
+  )
+    return 'source_mismatch';
   if (x.code === 'unsafe_id' || scientificId(x.id) || /数值精度不可靠|行 ID 无效/.test(x.reason)) return 'unsafe_id';
   return 'invalid_row';
+}
+export function contactCorrectionDraft(issues: ContactIssue[], index: number) {
+  const item = issues[index];
+  if (!item || !Number.isSafeInteger(index) || item.line <= 0 || item.resolvedBy) return;
+  const code = contactIssueCode(item);
+  if (code === 'source_mismatch') return;
+  return { ...item.row, index, id: code === 'unsafe_id' ? '' : item.id };
 }
 export type MappingPreset = { options: TableReadOptions; mapping: ContactMapping; separator?: string };
 export function createMappingPreset(
@@ -241,13 +253,19 @@ function convert(table: ContactTable, options: TableMapOptions, issues: ContactI
     const id = field('id').trim();
     const previous = retry ? read(headers.indexOf('校验状态')) : '';
     const lost = retry ? read(headers.indexOf('失真值（请勿使用）')).trim() : '';
-    const unsafe = (previous === 'unsafe_id' && (!id || id === lost)) || table.unsafeIds.has(line + ':' + index.id) || scientificId(id) || id.length > 256 || id.includes('\0');
-    const blocked = previous === 'source_mismatch' || (own && (kind !== options.kind || !platform || !botId || !!source && (source.platform !== platform || source.botId !== botId)));
+    const unsafe =
+      (previous === 'unsafe_id' && (!id || id === lost)) ||
+      table.unsafeIds.has(line + ':' + index.id) ||
+      scientificId(id) ||
+      id.length > 256 ||
+      id.includes('\0');
+    const blocked =
+      previous === 'source_mismatch' ||
+      (own && (kind !== options.kind || !platform || !botId || (!!source && (source.platform !== platform || source.botId !== botId))));
     if (!retry && ![...assigned].some((c) => read(c).trim()) && !unsafe) return;
     try {
       if (previous === 'source_mismatch' || (own && (!platform || !botId))) throw Error('来源不匹配，请从原始名单重新导入');
       if (own) {
-
         if (kind !== options.kind) throw Error('请选择与文件一致的好友或群聊目录');
         if (source && (source.platform !== platform || source.botId !== botId)) throw Error('文件包含多个来源账号');
         source = { platform, botId };
@@ -284,7 +302,7 @@ function convert(table: ContactTable, options: TableMapOptions, issues: ContactI
     } catch (e) {
       issues.push({
         line,
-        id: id.length > 256 || id.includes('\0') ? '' : id || lost.slice(0,256),
+        id: id.length > 256 || id.includes('\0') ? '' : id || lost.slice(0, 256),
         code: blocked ? 'source_mismatch' : unsafe ? 'unsafe_id' : 'invalid_row',
         source: origin.platform && origin.botId ? origin : undefined,
         kind: options.kind,
@@ -341,21 +359,52 @@ export async function writeContactTable(bundle: ContactBundle, options: TableWri
   return writeRows(rows, options, bundle.kind === 'friends' ? '好友' : '群聊');
 }
 export type FailureExportMode = 'pending' | 'audit';
-export function writeContactFailures(issues: ContactIssue[], format: TableWriteOptions['format'] = 'csv', mode: FailureExportMode = 'pending') {
+export function writeContactFailures(
+  issues: ContactIssue[],
+  format: TableWriteOptions['format'] = 'csv',
+  mode: FailureExportMode = 'pending'
+) {
   const audit = mode === 'audit';
-  const items = issues.filter(x => audit || !x.resolvedBy);
-  const origin = items.some(x => x.source && x.kind);
-  return writeRows([
-    ['原表行号','ID','失败原因','名称','备注','分组','标签','目标类型',...(origin ? metadata : []),'校验状态','失真值（请勿使用）',...(audit ? ['ALemon审计记录','修正记录编号'] : [])],
-    ...items.map(x => {
-      const code = contactIssueCode(x);
-      const unsafe = code === 'unsafe_id';
-      return [x.line ? String(x.line) : '文件', unsafe || code === 'source_mismatch' ? '' : x.id, x.reason,
-        x.row?.name || '', x.row?.note || '', x.row?.groups || '', x.row?.tags || '', x.row?.target || '',
-        ...(origin ? [x.kind || '', x.source?.platform || '', x.source?.botId || ''] : []),
-        code,unsafe ? x.id : '',...(audit ? [x.resolvedBy ? '已修正' : '未解决', x.resolvedBy || ''] : [])];
-    })
-  ],{format},audit ? '审计记录' : '失败明细');
+  const items = issues.filter((x) => audit || !x.resolvedBy);
+  const origin = items.some((x) => x.source && x.kind);
+  return writeRows(
+    [
+      [
+        '原表行号',
+        'ID',
+        '失败原因',
+        '名称',
+        '备注',
+        '分组',
+        '标签',
+        '目标类型',
+        ...(origin ? metadata : []),
+        '校验状态',
+        '失真值（请勿使用）',
+        ...(audit ? ['ALemon审计记录', '修正记录编号'] : [])
+      ],
+      ...items.map((x) => {
+        const code = contactIssueCode(x);
+        const unsafe = code === 'unsafe_id';
+        return [
+          x.line ? String(x.line) : '文件',
+          !audit && (unsafe || code === 'source_mismatch') ? '' : x.id,
+          x.reason,
+          x.row?.name || '',
+          x.row?.note || '',
+          x.row?.groups || '',
+          x.row?.tags || '',
+          x.row?.target || '',
+          ...(origin ? [x.kind || '', x.source?.platform || '', x.source?.botId || ''] : []),
+          code,
+          unsafe ? x.id : '',
+          ...(audit ? [x.resolvedBy ? '已修正' : '未解决', x.resolvedBy || ''] : [])
+        ];
+      })
+    ],
+    { format },
+    audit ? '审计记录' : '失败明细'
+  );
 }
 async function writeRows(rows: string[][], options: TableWriteOptions, title: string) {
   let bytes: Uint8Array;
@@ -375,4 +424,45 @@ async function writeRows(rows: string[][], options: TableWriteOptions, title: st
   }
   if (bytes.byteLength > 16 * 1024 * 1024) throw Error('表格超过 16 MB，请使用 JSON');
   return bytes;
+}
+
+type ReportCell = string | number | null;
+export type ReportTable = { name: string; columns: string[]; rows: ReportCell[][] };
+export async function writeReportTables(tables: ReportTable[], format: 'csv' | 'xlsx') {
+  const ratio = (label: string) => /成功率$|占比$/.test(label);
+  if (format === 'csv') {
+    const headers = [...new Set(tables.flatMap((t) => t.columns))];
+    function quote(x: ReportCell) {
+      const v = String(x ?? '');
+      return '"' + (risky.test(v) ? "'" : '') + v.replace(/"/g, '""') + '"';
+    }
+    const lines = [['报表', ...headers].map(quote).join(',')];
+    for (const t of tables)
+      for (const row of t.rows) {
+        const fields = new Map(t.columns.map((h, i) => [h, row[i]]));
+        lines.push([t.name, ...headers.map((h) => fields.get(h) ?? '')].map(quote).join(','));
+      }
+    return new TextEncoder().encode('\uFEFF' + lines.join('\r\n') + '\r\n');
+  }
+  if (format !== 'xlsx') throw Error('报表格式请选择 xlsx 或 csv');
+  const X = await import('xlsx'),
+    wb = X.utils.book_new();
+  for (const t of tables) {
+    const sheet = X.utils.aoa_to_sheet([t.columns, ...t.rows]);
+    sheet['!cols'] = t.columns.map((h, i) => ({
+      wch: Math.min(
+        58,
+        t.rows.reduce((w, r) => Math.max(w, String(r[i] ?? '').replace(/[^\x00-\x7f]/g, 'xx').length + 3), Math.max(13, h.length * 2 + 3))
+      )
+    }));
+    if (t.rows.length) sheet['!autofilter'] = { ref: sheet['!ref']! };
+    for (const [r, row] of t.rows.entries()) {
+      for (const [c, h] of t.columns.entries()) {
+        if (typeof row[c] === 'number' && (ratio(h) || (h === '数值' && ratio(String(row[0])))))
+          sheet[X.utils.encode_cell({ r: r + 1, c })].z = '0.00%';
+      }
+    }
+    X.utils.book_append_sheet(wb, sheet, t.name);
+  }
+  return new Uint8Array(X.write(wb, { type: 'array', bookType: 'xlsx', compression: true }));
 }

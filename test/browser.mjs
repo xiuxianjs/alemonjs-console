@@ -1,28 +1,40 @@
 import { instance } from './instance.mjs';
-import { writeFileSync } from 'node:fs';
-import { join, dirname } from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { createRequire } from 'node:module';
+import {withChrome} from './chrome.mjs';
 import assert from 'node:assert/strict';
-const cli = join(dirname(createRequire(import.meta.url).resolve('@playwright/cli/package.json')), 'playwright-cli.js');
 const app = await instance(true);
-const run = async (...args) => {
-  const { stdout } = await promisify(execFile)(process.execPath, [cli, '-s=ac' + process.pid, ...args], { cwd: app.dir, timeout: 60000 });
-  if (stdout.includes('### Error'))
-    throw Error(stdout.split('### Error')[1].split('###')[0].slice(0, 550).replaceAll(app.password, '[private]'));
-  return stdout;
-};
+
 try {
   app.fixture.bots[0].features.push('members');
   for (const [Platform, features] of [
     ['discord', ['groups', 'sendGroup', 'channels']],
-    ['telegram', ['sendUser', 'sendGroup']]
+    ['telegram', ['sendUser', 'sendGroup']],
+    ['zulip', ['sendUser','sendGroup']],
+    ['qq-bot',['sendUser','sendGroup','channels']]
   ]) {
     app.fixture.bots.push({ Platform, BotId: '42', key: JSON.stringify([Platform, '42']), features, state: 'ready', seen: Date.now() });
   }
   const { sync } = await import('../lib/features/contacts/index.js');
   const a = { platform: 'onebot', botId: '42' };
+  const {remember,flush}=await import('../lib/app/lifecycle.js');
+  remember(a,'user','777','会话好友','','',{scope:'user',id:'777'});
+  remember(a,'group','777','会话群聊','','',{scope:'group',id:'777'});
+  remember({platform:'zulip',botId:'42'},'group','project','话题会话','','',{scope:'group',id:'project',topic:'事故调查'});
+  remember({platform:'zulip',botId:'42'},'group','19','旧版会话');
+  remember({platform:'discord',botId:'42'},'group','777','频道会话','','',{scope:'channel',id:'777',guildId:'19'});
+  for(const [scope,name] of [['user','QQ好友会话'],['group','QQ普通群'],['channel','QQ文字频道'],['direct','QQ频道私信']]){
+    remember({platform:'qq-bot',botId:'42'},['user','direct'].includes(scope)?'user':'group','qq-same-id',name,'','',{scope,id:'qq-same-id'});
+  }
+  await flush();
+  const {recordMessage,recordCommand}=await import('../lib/features/statistics/messages.js');
+  for(let i=0;i<21;i++) await recordCommand({platform:'onebot',botId:'42',scope:'group',command:'/demo-'+i,kind:'custom',app:'test-catalog',outcome:'denied'});
+  await recordCommand({platform:'onebot',botId:'42',scope:'group',command:'/sample',kind:'custom',app:'demo',outcome:'completed'});
+  await recordMessage({name:'message.create',reason:'completed',event:{Platform:'onebot',BotId:'42',UserId:'9',MessageId:'stat'}});
+  const {pushCall,tickReports}=await import('../lib/features/contacts/push.js')
+  const defaults=await pushCall('getContactSyncReportSchedule',{...a,period:'day',kind:'friends'})
+  const scheduled=await pushCall('setContactSyncReportSchedule',{...defaults,enabled:true,retries:0,confirm:true,targets:[{scope:'user',id:'67',sender:{platform:'icqq',botId:'test-offline'}}]})
+  await tickReports(scheduled.nextAt)
+  for(let i=0;i<3;i++)await assert.rejects(sync({platform:'icqq',botId:'alert-fixture'},'friends',async()=>{throw Error('ETIMEDOUT mock-private-token')}));
+  await sync({platform:'telegram',botId:'stored'},'friends',async()=>[{id:'55',name:'离线示例'}]);
   await sync(a, 'groups', async () => [{ id: '19', name: '测试群', note: '1' }]);
   await sync({ ...a, groupId: '19' }, 'members', async () => [{ id: '16', name: '已同步成员', note: 'member', role: 'member' }]);
   const { incoming } = await import('../lib/features/groups/records.js');
@@ -64,42 +76,37 @@ try {
   operations.listGroupChannels = async () => ({ partial: false, items: [{ id: '501', text: true, name: '群管通知' }] });
   operations.listGroupRoles = async () => ({ partial: false, items: [{ id: '22', locked: false, name: '新朋友' }] });
   operations.searchGroupMembers = async () => ({ partial: false, items: [{ id: '81', name: '成员示例' }] });
-  await run('open', app.url, '--browser=chrome');
-  const file = join(app.dir, 'browser.js');
-  writeFileSync(
-    file,
-    'async page=>(' +
-      verify.toString() +
-      ')(page,' +
-      JSON.stringify(app.password) +
-      ',' +
-      JSON.stringify(process.env.CONSOLE_SCREENSHOT || '') +
-      ',' +
-      JSON.stringify(app.url) +
-      ')',
-    { mode: 0o600 }
-  );
-  assert.match(await run('run-code', '--filename=' + file), /^### Result\n"passed"/);
+  assert.equal(await withChrome(async page=>{
+    await page.goto(app.url);
+    return verify(page,app.password,process.env.CONSOLE_SCREENSHOT||'',app.url);
+  }), 'passed');
   assert.equal(decisions.length, 1);
   assert.equal(decisions[0].userId, '77');
   assert.equal(decisions[0].approve, true);
   assert.deepEqual(
-    app.fixture.sends.map((x) => [x.op, x.bot, x.user ?? x.group, x.confirm]),
+    app.fixture.sends.slice(0,8).map((x) => [x.op, x.bot, x.user ?? x.group, x.confirm]),
     [
       ['sendUser', app.fixture.bots[0].key, '19', true],
       ['sendGroup', app.fixture.bots[0].key, '19', true],
       ['sendGroup', app.fixture.bots[1].key, '501', true],
-      ['sendGroup', app.fixture.bots[2].key, '-822', true]
+      ['sendGroup', app.fixture.bots[2].key, '-822', true],
+      ['sendUser', app.fixture.bots[0].key, '777', true],
+      ['sendGroup', app.fixture.bots[0].key, '777', true],
+      ['sendGroup', app.fixture.bots[1].key, '777', true],
+      ['sendGroup', app.fixture.bots[3].key, 'project', true]
     ]
   );
   assert.equal(app.fixture.sends[2].channel, true);
   assert.equal(app.fixture.sends[2].guildId, '19');
+  assert.deepEqual(app.fixture.sends.slice(8).map(r=>[r.bot,r.deliveryScope,r.user??r.group]),['c2c','group','channel','direct'].map(scope=>[app.fixture.bots[4].key,scope,'qq-same-id']));
+  assert.equal(app.fixture.sends[6].channel,true);
+  assert.equal(app.fixture.sends[6].guildId,'19');
+  assert.equal(app.fixture.sends[7].topic,'事故调查');
   assert.deepEqual(kicks, [['19', '16', 'kick']]);
   console.log(
     'passed: migration, summary, filters, cleanup preview, cancel, confirm, access, group rules, approval, login, list sync, private and group targets, recent, mobile'
   );
 } finally {
-  await run('close').catch(() => {});
   await app.close();
 }
 async function verify(page, password, screenshot, entryUrl) {
@@ -117,10 +124,57 @@ async function verify(page, password, screenshot, entryUrl) {
   await page.goto(entryUrl);
   await page.locator('nav .links').waitFor();
   if (await page.locator('#credential').count()) throw Error('插件不应重复登录');
+  const monitor=page.locator('.robot-monitor');
+  await monitor.getByText('事件循环延迟 P99').waitFor();
+  await monitor.getByRole('button',{name:'刷新运行状态'}).click();
+  await monitor.locator('summary').click();
+  await monitor.locator('details[open]').waitFor();
+  await monitor.locator('summary').click();
+  const warning=page.getByText(/自动同步异常 · /).first();
+  await warning.click();
+  await text('查看与处理').first().click();
+  const alertDialog=page.getByRole('dialog',{name:'自动同步策略',exact:true});
+  await alertDialog.getByText(/平台请求超时/).waitFor();
+  if((await alertDialog.innerText()).includes('mock-private-token'))throw Error('泄露原始错误');
+  await text('确认异常',alertDialog).click();
+  await text('已确认本次异常',alertDialog).waitFor();
+  await alertDialog.getByRole('button',{name:'关闭'}).click();
+  await warning.waitFor({state:'hidden'});
   await nav('群管中心');
+  await page.getByRole("button",{name:"群聊互动",exact:true}).click();
+  await text("启用本群互动与发言统计").click();
+  for(const name of ['/群聊互动 · 本群菜单','/群活跃榜 · 持续参与','/我的群名片 · 个人足迹'])await text(name).click();
+  await text('/群周报').click();
+  await text('自动推送到本群').click();
+  await page.getByLabel('群周报推送日期').selectOption('3');
+  await page.getByLabel('群周报推送时间').fill('10:32');
+  await text('活跃高峰').click();
+  await text("保存分群配置").click();
+  await text("确认保存",page.getByRole("alertdialog")).click();
+  await text("本群配置已保存").waitFor();
+  await page.getByLabel("互动统计周期").selectOption("week");
+  await text("该时段暂无发言记录").waitFor();
+  await page.getByText(/活跃榜按活跃天数/).waitFor();
+  await text('预览群周报').click();
+  await page.getByAltText('群周报卡片').waitFor();
+  await page.getByLabel('筛选报表类型').selectOption('weekly');
+  await page.getByLabel('推送开始时间').fill('2024-01-01T10:00');
+  await page.getByLabel('推送结束时间').fill('2023-01-01T10:00');
+  await text('结束时间须晚于开始时间').waitFor();
+  await page.getByLabel('推送结束时间').fill('');
+  await text('测试发送').click();
+  await text('确认发送',page.getByRole('alertdialog')).click();
+  await page.locator('article').filter({hasText:'群周报 · 测试'}).first().waitFor();
+  await page.getByLabel('筛选报表类型').selectOption('daily');
+  await text('暂无匹配的推送记录').waitFor();
+  if (await page.getByLabel('群周报推送日期').inputValue() !== '3' || await page.getByLabel('群周报推送时间').inputValue() !== '10:32') throw Error('周报时间未保存');
+  await page.getByRole("button",{name:"分群配置",exact:true}).click();
   await text('启用入群验证').click();
   for (const name of ['平台审批', '平台黑名单', '按钮数量', '申请通知和列表显示审批按钮'])
     if (await text(name).count()) throw Error('OneBot 展示了不支持的功能 ' + name);
+  await text('欢迎或验证成功时提及新成员').click();
+  await text('收到申请时在群内通知').click();
+  await page.getByLabel(/申请通知模板/).fill('新申请：{name}');
   await text('启用自动群管').click();
   await text('开启聊天管理指令').click();
   await page.getByLabel('本群管理员 ID（每行一个）').fill('1001');
@@ -149,6 +203,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('导入此群').click();
   await text('确认导入', page.getByRole('alertdialog')).click();
   await page.getByText(/已导入，源文件保持不变/).waitFor();
+  await page.getByText(/导入操作者 · console:/).waitFor();
   await page.setViewportSize({ width: 320, height: 800 });
   if (!(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))) throw Error('migration overflow');
   await page.setViewportSize({ width: 1366, height: 840 });
@@ -222,7 +277,147 @@ async function verify(page, password, screenshot, entryUrl) {
   }
   await nav('好友管理');
   await text('柠檬').first().waitFor();
+  const pickBot=page.getByLabel('选择机器人',{exact:true});
+  await pickBot.selectOption(JSON.stringify(['telegram','stored']));
+  await text('离线示例').first().waitFor();
+  await text('无远程列表').waitFor();
+  if(await text('刷新列表').count())throw Error('无远程好友列表时不应展示刷新');
+  await pickBot.selectOption(JSON.stringify(['onebot','42']));
+  await text('柠檬').first().waitFor();
+  await text('同步策略').click();
+  const policyDialog=page.getByRole('dialog',{name:'自动同步策略',exact:true});
+  await policyDialog.getByLabel('同步间隔（秒）',{exact:true}).fill('450');
+  await policyDialog.getByLabel('名称冲突',{exact:true}).selectOption('keep');
+  await text('保存同步策略',policyDialog).click();
+  await text('确认保存',page.getByRole('alertdialog')).click();
+  await text('策略已保存',policyDialog).waitFor();
+  await policyDialog.getByText(/主动消息提醒/).click();
+  await text('添加提醒对象',policyDialog).click();
+  await policyDialog.getByLabel('发送平台 1').selectOption('qq-bot');
+  await policyDialog.getByLabel('提醒类型 1').selectOption('direct');
+  await policyDialog.getByPlaceholder('频道私信会话 ID').fill('session-test');
+  await policyDialog.getByLabel('发送平台 1').selectOption('icqq');
+  if (await policyDialog.getByLabel('提醒类型 1').locator('option[value=direct]').count()) throw Error('ICQQ 不能使用 QQ 频道私信');
+  if (await policyDialog.getByLabel('提醒对象 ID 1').inputValue()) throw Error('切换平台时需清除旧会话');
+  await policyDialog.getByLabel('发送账号 1').fill('456');
+  await policyDialog.getByLabel('提醒类型 1').selectOption('group');
+  await text('添加备用账号',policyDialog).click();
+  await policyDialog.getByLabel('发送平台 备用 1-1').selectOption('telegram');
+  await policyDialog.getByLabel('发送账号 备用 1-1').fill('789');
+  await policyDialog.getByLabel('提醒类型 备用 1-1').selectOption('group');
+  await policyDialog.getByLabel('提醒对象 ID 备用 1-1').fill('-123456');
+  await policyDialog.getByLabel('提醒对象 ID 1').fill('9876');
+  await policyDialog.getByLabel('同一轮异常只提醒一次').uncheck();
+  await policyDialog.getByLabel('提醒间隔（秒）').fill('300');
+  await text('保存通知设置',policyDialog).click();
+  await text('确认保存通知',page.getByRole('alertdialog')).click();
+  await text('通知设置已保存',policyDialog).waitFor();
+  await text('测试发送',policyDialog).click();
+  await text('确认测试',page.getByRole('alertdialog')).click();
+  await text('测试 · 发送失败',policyDialog).waitFor();
+  await policyDialog.getByText(/切换至 备用 1 · telegram/).first().waitFor();
+  await text('重试通知',policyDialog).click();
+  await text('确认重试',page.getByRole('alertdialog')).click();
+  await policyDialog.getByText(/手动重试自/).waitFor();
+  await policyDialog.getByLabel('通知结果').selectOption('failed');
+  await policyDialog.getByText(/已重试 /).first().waitFor();
+  await policyDialog.getByLabel('通知类型').selectOption('test');
+  await policyDialog.getByLabel('发送平台筛选').fill('telegram');
+  await policyDialog.getByLabel('发送机器人筛选').fill('789');
+  await policyDialog.getByText(/发送尝试 2 · 主备切换 2/).waitFor();
+  await policyDialog.getByLabel('统计周期').selectOption('week')
+  await text('发送趋势 · 按周',policyDialog).waitFor()
+  await policyDialog.getByRole('group',{name:'发送尝试趋势图'}).getByRole('button').first().click()
+  await policyDialog.getByText(/失败原因分布 · 2 次/).waitFor()
+  await text('按机器人',policyDialog).click()
+  await text('telegram / 789',policyDialog).waitFor()
+  await policyDialog.getByText(/切换路径（1）/).click()
+  await policyDialog.getByText(/主账号 · icqq .* → 备用 1 · telegram/).waitFor()
+  await page.setViewportSize({width:360,height:760})
+  if(!await policyDialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1))throw Error('统计图表横向溢出')
+  await page.setViewportSize({width:1366,height:840})
+  await policyDialog.getByLabel('统计周期').selectOption('month')
+  await text('发送趋势 · 按月',policyDialog).waitFor()
+  for(const [label,ext] of [['导出 Excel 报表','xlsx'],['导出 CSV 报表','csv']]){
+    const [file]=await Promise.all([page.waitForEvent('download'),text(label,policyDialog).click()])
+    if(!file.suggestedFilename().endsWith('.'+ext))throw Error('统计报表文件格式不正确')
+  }
+  const [noticeFile]=await Promise.all([page.waitForEvent('download'),text('导出 CSV',policyDialog).click()]);
+  if(!noticeFile.suggestedFilename().endsWith('.csv'))throw Error('通知导出文件名无效')
+  await policyDialog.getByLabel(/选择失败通知/).first().check();
+  await text('批量重试（1）',policyDialog).click();
+  await text('确认批量重试',page.getByRole('alertdialog')).click();
+  await policyDialog.getByText(/已入队 1 条/).waitFor();
+  await policyDialog.getByText(/自动清理 ·/).click();
+  await policyDialog.getByLabel('通知保留天数').fill('30');
+  await text('保存保留期',policyDialog).click();
+  await text('确认保留期',page.getByRole('alertdialog')).click();
+  await text('通知保留期已保存',policyDialog).waitFor();
+  await text('定时报表与发送记录',policyDialog).click()
+  await text('对象 1 · 发送失败',policyDialog).waitFor()
+  const [scheduledFile]=await Promise.all([page.waitForEvent('download'),text('下载 XLSX',policyDialog).click()])
+  if(!scheduledFile.suggestedFilename().endsWith('.xlsx'))throw Error('日报快照下载失败')
+  await text('归档与清理 · 日报永久保留',policyDialog).click()
+  const [archive]=await Promise.all([page.waitForEvent('download'),text('导出日报归档',policyDialog).click()])
+  if(!archive.suggestedFilename().endsWith('.json'))throw Error('归档格式不正确')
+  await policyDialog.getByLabel('报表保留天数').fill('90')
+  await text('保存报表保留期',policyDialog).click()
+  await text('确认保存报表保留期',page.getByRole('alertdialog')).click()
+  await text('报表保留期已保存',policyDialog).waitFor()
+  await text('清理到期报表',policyDialog).click()
+  await text('确认清理报表',page.getByRole('alertdialog')).click()
+  await text('已清理 0 份报表',policyDialog).waitFor()
+  await text('重试此对象',policyDialog).click()
+  await text('确认重试',page.getByRole('alertdialog')).click()
+  await text('报表已加入重试队列',policyDialog).waitFor()
+  await policyDialog.getByLabel('报表计划周期').selectOption('week')
+  await policyDialog.getByLabel('启用周报').check()
+  await policyDialog.getByLabel('报表发送时间').fill('10:25')
+  await policyDialog.getByLabel('报表发送星期').selectOption('3')
+  await text('复制已保存的提醒对象',policyDialog).click()
+  await text('保存周报计划',policyDialog).click()
+  await text('确认保存计划',page.getByRole('alertdialog')).click()
+  await text('周报计划已保存',policyDialog).waitFor()
+  await policyDialog.getByLabel('报表计划周期').selectOption('month')
+  await text('保存月报计划',policyDialog).waitFor()
+  await policyDialog.getByLabel('报表计划周期').selectOption('week')
+  await text('保存周报计划',policyDialog).waitFor()
+  if(await policyDialog.getByLabel('报表发送时间').inputValue()!=='10:25'||await policyDialog.getByLabel('报表发送星期').inputValue()!=='3'||await policyDialog.getByLabel('报表发送平台 备用 1-1').inputValue()!=='telegram')throw Error('周报计划未保存')
+  await policyDialog.getByRole('button',{name:'关闭'}).click();
+  await text('同步策略').click();
+  await policyDialog.getByText(/每 450 秒/).waitFor();
+  await policyDialog.getByText(/主动消息提醒/).click();
+  if(await policyDialog.getByLabel('发送账号 1').inputValue()!=='456'||await policyDialog.getByLabel('提醒对象 ID 备用 1-1').inputValue()!=='-123456'||await policyDialog.getByLabel('发送平台 备用 1-1').inputValue()!=='telegram')throw Error('跨平台备用账号未持久化');
+  if(await policyDialog.getByLabel('提醒对象 ID 1').inputValue()!=='9876'||await policyDialog.getByLabel('提醒间隔（秒）').inputValue()!=='300')throw Error('通知设置未持久化');
+  await policyDialog.getByRole('button',{name:'关闭'}).click();
+  await text('本地资料').first().click();
+  const profile = page.getByRole('dialog', {name:'本地资料',exact:true});
+  await profile.getByLabel('本地备注',{exact:true}).fill('独立本地备注');
+  await text('保存本地资料',profile).click();
+  await page.getByText(/独立本地备注/).first().waitFor();
+  await text('同步差异').click();
+  const differences=page.getByRole('dialog',{name:'同步差异',exact:true});
+  await differences.getByLabel('全部备注',{exact:true}).selectOption('platform');
+  await text('批量处理（1 项）',differences).click();
+  await text('确认处理',page.getByRole('alertdialog')).click();
+  await differences.getByText(/当前有 0 条/).waitFor();
+  await text('同步记录',differences).click();
+  await text('变更明细',differences).first().click();
+  await text('撤销本次操作',differences).click();
+  await text('确认撤销',page.getByRole('alertdialog')).click();
+  await differences.getByText('已撤销本次操作',{exact:true}).waitFor();
+  await text('待核对',differences).click();
+  await text('核对资料',differences).first().click();
+  await text('恢复平台备注',profile).click();
+  await text('保存本地资料',profile).click();
+  await differences.getByText(/当前有 0 条/).waitFor();
+  await differences.getByRole('button',{name:'关闭'}).click();
+  await page.getByText(/独立本地备注/).first().waitFor({state:'hidden'});
   await nav('群聊管理');
+  await text('本地资料').first().click();
+  await profile.getByLabel('本地备注',{exact:true}).fill('12345');
+  await text('保存本地资料',profile).click();
+  await page.getByText(/19 · 12345$/).first().waitFor();
   await text('成员').first().click();
   await text('已同步成员').waitFor();
   await page.getByRole('dialog', { name: '测试群 · 群成员' }).getByRole('button', { name: '关闭' }).click();
@@ -315,7 +510,13 @@ async function verify(page, password, screenshot, entryUrl) {
   await page.getByText(/已创建定时推送/).waitFor();
   await text('推送记录').click();
   await text('已定时').first().click();
+  await text('取消此目标', page.locator('details[open]')).first().click();
+  const confirmation = page.getByRole('alertdialog');
+  await confirmation.getByText(/群聊 · -991/).waitFor();
+  await text('取消', confirmation).click();
+  await confirmation.waitFor({state:'hidden'});
   await text('取消剩余推送', page.locator('details[open]')).click();
+  await confirmation.getByText(/可取消目标 2 个/).waitFor();
   await text('确认取消', page.getByRole('alertdialog')).click();
   await text('已取消').first().waitFor();
   await text('返回推送').click();
@@ -376,6 +577,9 @@ async function verify(page, password, screenshot, entryUrl) {
   const failureDownload = page.waitForEvent('download');
   await text('导出失败明细 XLSX', transfer).click();
   await failureDownload;
+  const auditDownload = page.waitForEvent('download');
+  await text('导出完整审计 XLSX', transfer).click();
+  if (!(await auditDownload).suggestedFilename().includes('修正审计')) throw Error('审计文件名错误');
   await text('返回导入导出', transfer).click();
   await transfer.getByLabel(/跳过错误行/).check();
   await text('预览映射结果', transfer).click();
@@ -425,7 +629,57 @@ async function verify(page, password, screenshot, entryUrl) {
   await transfer.getByRole('button', { name: '关闭', exact: true }).click();
 
   await nav('最近会话');
-  await text('暂无最近会话').waitFor();
+  await page.getByLabel('选择机器人',{exact:true}).selectOption(JSON.stringify(['onebot','42']));
+  for(const [name,title,platform] of [['会话好友','发送私信'],['会话群聊','发送群消息'],['频道会话','发送群消息','discord'],['话题会话','发送群消息','zulip'],['QQ好友会话','发送私信','qq-bot'],['QQ普通群','发送群消息','qq-bot'],['QQ文字频道','发送群消息','qq-bot'],['QQ频道私信','发送私信','qq-bot']]){
+    if(platform)await page.getByLabel('选择机器人',{exact:true}).selectOption(JSON.stringify([platform,'42']));
+    if(platform==='zulip'){
+      await text('旧版会话').waitFor();
+      if(await text('发送消息',text('旧版会话').locator('../..')).count())throw Error('旧版会话不能猜测目标');
+    }
+    const row=text(name).locator('../..');
+    await text('发送消息',row).click();
+    const modal=page.getByRole('dialog',{name:title,exact:true});
+    await text('新增气泡',modal).click();
+    const canvas=page.getByRole('dialog',{name:'气泡设计器'});
+    await canvas.getByRole('textbox',{name:'回复文字'}).fill(name+'测试');
+    await text('应用气泡',canvas).click();
+    await text('确认'+title,modal).click();
+    await modal.waitFor({state:'hidden'});
+    await page.getByText(/平台已确认发送/).waitFor();
+  }
+  await nav('自动化工作流');
+  await text('全部归档').click();
+  await text('全部工作流（含已删除任务）').waitFor();
+  await page.getByLabel('归档状态').selectOption('success');
+  await text('返回实时记录').click();
+  await text('执行记录').click();
+  await text('查看历史归档').click();
+  await page.getByLabel('归档状态').selectOption('failed');
+  await text('返回实时记录').click();
+  await text('查看历史归档').waitFor();
+  await nav('数据分析');
+  await text('每日消息量 · UTC').waitFor();
+  await text('指令统计').click();
+  await text('/sample').waitFor();
+  await text('完成 1').waitFor();
+  await text('匹配 22 / 22 项').waitFor();
+  await text('下一页', page.getByRole('navigation',{name:'分页'})).click();
+  await text('2 / 2').waitFor();
+  const searchCommand = page.getByLabel('搜索指令或应用');
+  await searchCommand.fill('SAMPLE');
+  await text('/sample').waitFor();
+  await searchCommand.fill('test-catalog');
+  await text('匹配 21 / 22 项').waitFor();
+  await searchCommand.fill('missing-command');
+  await text('没有匹配的指令或应用').waitFor();
+  await text('清空搜索').click();
+  await text('匹配 22 / 22 项').waitFor();
+  await text('用户统计').click();
+  await text('每日活跃用户 · UTC').waitFor();
+  await page.getByLabel('会话范围',{exact:true}).selectOption('private');
+  await text('活跃用户').locator('..').getByText('0',{exact:true}).waitFor();
+  await page.setViewportSize({width:360,height:790});
+  if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('统计页横向溢出');
   if (errors.length) throw Error(errors.join(', '));
   return 'passed';
 }

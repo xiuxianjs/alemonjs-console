@@ -87,7 +87,14 @@ async function verify(page, secret, entryUrl) {
   await page.route('**/api/contacts?*', route => {
     const kind = new URL(route.request().url()).searchParams.get('kind');
     if (kind === 'accounts') return route.fulfill({json:{data:[]}});
-    const items = kind === 'members' ? [{ id: 'u1', name: '测试成员', note: '' }] :
+    const items = kind === 'members' ? [
+      { id: 'u1', name: '测试成员', note: '', role: 'member' },
+      { id: 'u2', name: '平台管理员', note: '', role: 'admin' },
+      { id: 'u3', name: '保护对象', note: '', role: 'member', protected: true },
+      { id: '101', name: '自己', note: '', role: 'member' },
+      { id: 'u5', name: '未识别', note: '' },
+      { id: 'u6', name: '创群者', note: '', role: 'owner' }
+    ] :
       Array.from({ length: 35 }, (_, i) => ({ name: '对象' + i, id: String(i + 100), note: '1' }));
     if (kind === 'groups') items.unshift({ id: 'g1', name: '测试群', note: '1' });
     return route.fulfill({json:{data:{updatedAt: Date.now(), items, total: items.length, partial:false}}});
@@ -143,6 +150,8 @@ async function verify(page, secret, entryUrl) {
       groups: [{ id: 'g1', name: '测试群', note: '1' }],
       members: [{ id: 'u1', name: '测试成员', note: '' }]
     };
+    if (op === 'requests' && route.request().postDataJSON().history)
+      data.requests = [{ id:'processed', name:'已处理示例', note:'已同意', state:'accepted' }];
     if (['friends', 'groups', 'requests'].includes(op)) {
       data[op] = [...(data[op] || []), ...Array.from({ length: 35 }, (_, i) => ({ name: '对象' + i, id: String(i + 100), note: '1' }))];
     }
@@ -547,6 +556,12 @@ async function verify(page, secret, entryUrl) {
   await text('成员').click();
   const members = page.getByRole('dialog', { name: '测试群 · 群成员' });
   await text('测试成员', members).waitFor();
+  await text('当前机器人', members).waitFor();
+  await text('受保护成员', members).waitFor();
+  await text('身份未确认，请刷新成员列表', members).waitFor();
+  await text('群主', members).waitFor();
+  check(await members.getByRole('button', { name: '取消管理员' }).count() === 1, 'administrator demotion action missing');
+  check(await members.getByRole('button', { name: /更多操作/ }).count() === 1, 'unsafe member actions visible');
   const actions = members.getByRole('button', { name: '测试成员 更多操作' });
   await actions.press('ArrowUp');
   const menu = members.getByRole('menu');
@@ -558,6 +573,7 @@ async function verify(page, secret, entryUrl) {
     }),
     'menu outside viewport'
   );
+  check(await menu.getByRole('menuitem', { name: '取消管理员' }).count() === 0, 'ordinary member can be demoted');
   const focusedItem = () => menu.locator('[role="menuitem"]:focus').innerText();
   check((await focusedItem()) === '移出群聊', 'menu did not open at last action');
   await page.keyboard.press('ArrowDown');
@@ -597,6 +613,9 @@ async function verify(page, secret, entryUrl) {
   await page.getByRole('button', { name: /同意 · 对象12/ }).click();
   await page.getByRole('dialog', { name: '同意 · 对象12' }).waitFor();
   await page.keyboard.press('Escape');
+  await page.getByLabel('显示已处理申请').check();
+  await text('已处理示例').waitFor();
+  check(await page.getByRole('button',{name:/同意 · 已处理示例|拒绝 · 已处理示例/}).count()===0,'已处理的申请不能重审');
   await navigate('好友管理');
   await text('对象12').waitFor();
   check((await search.inputValue()) === '对象12', 'lost query after navigation');

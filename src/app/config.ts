@@ -9,6 +9,7 @@ export type Options = {
   groupReaders?: string[];
   pushers?: string[];
   moderators?: string[];
+  statistics?: boolean;
   activity?: boolean;
 };
 export function config(): Options {

@@ -34,7 +34,10 @@ export function directory(scope: ListScope) {
   check(scope.kind === 'friends' || scope.kind === 'groups', '请选择好友或群聊目录');
   return hash('contact-import', owner(account(scope)), scope.kind);
 }
-export const importScope = (q: ListScope, app?: string) => ({ directory: directory(q), ...(app !== undefined ? { caller: importCaller(app) } : {}) });
+export const importScope = (q: ListScope, app?: string) => ({
+  directory: directory(q),
+  ...(app !== undefined ? { caller: importCaller(app) } : {})
+});
 function changes<T extends { id: string }>(before: T[], after: T[]) {
   const old = new Map(before.map((x) => [x.id, x]));
   return after.flatMap((x) => {
@@ -108,17 +111,17 @@ export function normalizeIssues(input: ContactIssue[]) {
       '无效的失败明细'
     );
     check(!x.source || (validId(x.source.platform) && validId(x.source.botId)), '失败行来源无效');
-    check(x.kind === undefined || x.kind === 'friends' || x.kind === 'groups','失败行目录无效');
-    check(x.code === undefined || ['unsafe_id','source_mismatch','invalid_row'].includes(x.code),'失败行校验状态无效');
+    check(x.kind === undefined || x.kind === 'friends' || x.kind === 'groups', '失败行目录无效');
+    check(x.code === undefined || ['unsafe_id', 'source_mismatch', 'invalid_row'].includes(x.code), '失败行校验状态无效');
     const row = x.row;
     check(!row || [row.name, row.note, row.groups, row.tags, row.target].every((s) => typeof s === 'string'), '失败行字段无效');
     return {
       line: x.line,
       id: x.id,
       reason: x.reason,
-      ...(x.source ? {source: account(x.source)} : {}),
-      ...(x.kind ? {kind:x.kind} : {}),
-      ...(x.code ? {code:x.code} : {}),
+      ...(x.source ? { source: account(x.source) } : {}),
+      ...(x.kind ? { kind: x.kind } : {}),
+      ...(x.code ? { code: x.code } : {}),
       ...(row ? { row: { name: row.name, note: row.note, groups: row.groups, tags: row.tags, target: row.target } } : {})
     };
   });

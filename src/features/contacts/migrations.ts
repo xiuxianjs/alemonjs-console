@@ -88,7 +88,7 @@ export async function listContactImports(q: ImportHistory, app?: string) {
   const { rows, count } = await (
     await sql()
   ).contactImports.findAndCountAll({
-    where: importScope(q,app),
+    where: importScope(q, app),
     attributes: ['summary'],
     order: [
       ['createdAt', 'DESC'],
@@ -101,12 +101,12 @@ export async function listContactImports(q: ImportHistory, app?: string) {
 }
 async function find(q: ImportQuery, attributes: string[], app?: string) {
   check(validId(q.id), '无效的导入编号');
-  const row = await (await sql()).contactImports.findOne({ where: { id: q.id, ...importScope(q,app) }, attributes });
+  const row = await (await sql()).contactImports.findOne({ where: { id: q.id, ...importScope(q, app) }, attributes });
   check(row, '找不到该导入记录', 404);
   return row;
 }
 export async function getContactFailures(q: ImportQuery, app?: string): Promise<ContactIssue[]> {
-  return JSON.parse(String((await find(q, ['issues'],app)).get('issues')));
+  return JSON.parse(String((await find(q, ['issues'], app)).get('issues')));
 }
 export function reportContactFailures(q: FailureReport, authorize: () => void, actor?: string) {
   return write(async () => {
@@ -127,7 +127,7 @@ function restore<T extends { id: string }>(current: T[], delta: { id: string; be
 export function undoContactImport(q: UndoImport, authorize: () => void, app?: string) {
   return write(async () => {
     check(q.confirm === true, '请确认撤销导入');
-    const row = await find(q, ['id', 'summary', 'undo'],app);
+    const row = await find(q, ['id', 'summary', 'undo'], app);
     const info = JSON.parse(String(row.get('summary'))) as ContactImportRecord;
     check((info.status === 'imported' || info.status === 'partial') && row.get('undo'), '本次导入没有可撤销的更改', 409);
     const delta = JSON.parse(String(row.get('undo'))) as Restore;
@@ -170,7 +170,7 @@ async function markCorrections(original: import('sequelize').Model, errors: Cont
 }
 async function prepareCorrections(q: CorrectionQuery, app?: string) {
   check(Array.isArray(q.changes) && q.changes.length > 0 && q.changes.length <= 100000, '请选择待修正的行');
-  const source = await find(q, ['id', 'summary', 'issues'],app);
+  const source = await find(q, ['id', 'summary', 'issues'], app);
   const original = JSON.parse(String(source.get('summary'))) as ContactImportRecord;
   const errors = JSON.parse(String(source.get('issues'))) as ContactIssue[];
   let origin: ReturnType<typeof account> | undefined;
@@ -183,7 +183,7 @@ async function prepareCorrections(q: CorrectionQuery, app?: string) {
     check(code !== 'source_mismatch' && (!old.kind || old.kind === q.kind), '来源不匹配，请从原始名单重新导入');
     check(code !== 'unsafe_id' || c.id !== old.id.trim(), '原 ID 精度不可靠，请从原始数据重新填写文本 ID');
     const target = c.target ?? old.row?.target ?? '';
-    if (['服务器','server'].includes(String(target).trim())) check(old.source, '缺少服务器来源，请从原始名单重新导入');
+    if (['服务器', 'server'].includes(String(target).trim())) check(old.source, '缺少服务器来源，请从原始名单重新导入');
     const current = old.source ?? account(q);
     check(!origin || (origin.platform === current.platform && origin.botId === current.botId), '请按来源账号分批修正');
     origin = current;
@@ -231,13 +231,13 @@ async function prepareCorrections(q: CorrectionQuery, app?: string) {
 }
 export const previewContactCorrections = (q: CorrectionQuery, app?: string) =>
   write(async () => {
-    const { prepared, digest } = await prepareCorrections(q,app);
+    const { prepared, digest } = await prepareCorrections(q, app);
     return { ...prepared.summary, digest };
   });
 export const importContactCorrections = (q: CorrectionCommit, authorize: () => void, actor?: string) =>
   write(async () => {
     check(q.confirm === true, '请确认重新导入');
-    const { source, errors, selected, original, input, prepared, digest } = await prepareCorrections(q,actor);
+    const { source, errors, selected, original, input, prepared, digest } = await prepareCorrections(q, actor);
     check(q.digest === digest, '修正内容或名单已变化，请重新预览', 409);
     return commitPlan(
       {

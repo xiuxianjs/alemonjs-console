@@ -1,3 +1,8 @@
+import {getGroupActivityRanking,getGroupMemberProfile} from './activity.js';
+import {listGroupReportRuns,states} from './report-history.js';
+import {getGroupReport,sendGroupReport,testGroupReport,retryGroupReport,resendGroupReport} from './reports.js';
+import {getGroupInteraction} from './interaction.js';
+import {getGroupInteractionMenu,getInteractionCard} from './interaction-chat.js';
 import {
   listCommunityMembers,
   communityAction,
@@ -31,6 +36,7 @@ import { getGroupInfo, getGroupBotInfo, getGroupMember, refreshGroupMembers, rec
 import { groupStats, listLegacyGroups, previewLegacyGroup, importLegacyGroup } from './legacy.js';
 import { restartVerification, bypassVerification } from './engine.js';
 export const operations = {
+  getGroupInteractionMenu,getGroupMemberProfile,getGroupActivityRanking,getGroupInteraction, getInteractionCard,getGroupReport,sendGroupReport,testGroupReport,retryGroupReport,resendGroupReport,listGroupReportRuns,
   listCommunityMembers,
   communityAction,
   listGroupRoles,
@@ -127,7 +133,39 @@ export async function call(method: Method, input: unknown, caller: string, autho
         throw Error('该平台未接入此群管功能');
     }
     authorize();
-    return operations[method](input as never, caller);
+    const run = () => {
+      switch (method) {
+        case 'decideJoinRequest':
+          return operations[method](input as never, caller, undefined, authorize);
+        case 'resolveCleanup':
+          return operations[method](input as never, caller, async () => {
+            authorize();
+            return true;
+          });
+        case 'syncJoinRequests':
+        case 'importLegacyGroup':
+        case 'updateGroupRules':
+        case 'setGroupAccess':
+        case 'communityAction':
+        case 'platformAction':
+        case 'setJoinPolicy':
+        case 'testGroupReport':
+        case 'retryGroupReport':
+        case 'resendGroupReport':
+        case 'sendGroupReport':
+        case 'sendGroupCard':
+        case 'recallGroupReply':
+        case 'restartVerification':
+        case 'bypassVerification':
+        case 'reviewVerification':
+          return operations[method](input as never, caller, authorize);
+        default:
+          return operations[method](input as never, caller);
+      }
+    };
+    const result = await run();
+    authorize();
+    return result;
   });
   jobs.add(task);
   try {
@@ -146,7 +184,9 @@ const obj = <T extends Record<string, any>>(properties: T, required = Object.key
   required,
   additionalProperties: false as const
 });
+const reportPlan=obj({enabled:bool,automatic:bool,time:text,day:number,summary:bool,peak:bool,trend:bool,ranking:bool});
 const rules = {
+  daily:reportPlan,weekly:reportPlan,monthly:reportPlan,
   channelId: text,
   muteDuring: bool,
   choiceCount: number,
@@ -160,13 +200,16 @@ const rules = {
   remindText: text,
   ownerApproval: bool,
   requestButtons: bool,
+  requestTemplate: text,
   cards: bool,
   autoApprove: bool,
   allow: { type: 'array' as const, items: id, maxItems: 200 },
   chat: bool,
+  interaction: bool, interactionMenu:bool,activityRanking:bool,memberProfile:bool,publicRanking: bool, personalStats: bool, groupOverview: bool, interactionCards: bool, interactionZone: number, rankingSize: number,
   admins: { type: 'array' as const, items: id, maxItems: 200 },
   blacklist: { type: 'array' as const, items: id, maxItems: 200 },
   notify: bool,
+  welcomeMention: bool,
   welcome: text,
   leave: text,
   verify: bool,
@@ -207,6 +250,7 @@ const policy = obj({ id: text, enabled: bool, shared: bool, remark: text, expire
 const view = { ...text, enum: ['help', 'panel', 'ranking', 'inactive', 'requests', 'policy'] };
 const totals = obj({ muted: number, kicked: number, recalled: number, approved: number, rejected: number, verified: number });
 const migration = obj({
+  actor: text,
   fingerprint: id,
   at: number,
   imported: bool,
@@ -218,7 +262,33 @@ const migration = obj({
   speakers: number,
   names: number
 });
+const interactionPeriod = {...text, enum:['today','yesterday','week','month','7d','30d']};
+const interactionFields = {...scope, period:interactionPeriod,page:number,userId:id};
+const interactionCardSchema=obj({trend:obj({label:text,counts:{type:'array',items:number}}),title:text,subtitle:text,rows:{type:'array',items:obj({label:text,value:text})},buttons:{type:'array',items:obj({title:text,command:text})}},['title','subtitle','rows','buttons']);
+const reportQuery={...scope,kind:{...text,enum:['daily','weekly','monthly']}};
+const runFields={kind:reportQuery.kind,id:text,state:{...text,enum:[...states]},source:text,started:number,finished:number,from:number,until:number,zone:number,channelId:text,revision:number,mode:text,reason:text,parent:text,test:bool};
+const runResult=obj(runFields);
+const reportSend={...reportQuery,revision:number,confirm:bool};
+const activityWindow={period:interactionPeriod,from:number,until:number,zone:number};
 const specs = {
+  getGroupInteractionMenu:['获取本群已启用的互动入口',obj(scope),interactionCardSchema,false],
+  getGroupActivityRanking:['查询群活跃榜',obj({...scope,period:interactionPeriod,page:number},Object.keys(scope)),obj({...activityWindow,page:number,size:number,total:number,items:{type:'array',items:obj({rank:number,name:text,activeDays:number,activeHours:number,messages:number})}}),false],
+  getGroupMemberProfile:['获取成员群名片统计',obj({...scope,userId:id,period:interactionPeriod},[...Object.keys(scope),'userId']),obj({...activityWindow,name:text,hidden:bool,messages:number,rank:number,activeDays:number,longestStreak:number,peakHour:number,peakMessages:number,hourly:{type:'array',items:number},days:{type:'array',items:obj({date:number,messages:number})}}),false],
+  listGroupReportRuns:['按群和时间查询报表推送记录',obj({...scope,kind:reportQuery.kind,state:runFields.state,from:number,until:number,offset:number,limit:number},Object.keys(scope)),obj({total:number,items:{type:'array',items:obj({...runFields,retryable:bool})}}),false],
+  testGroupReport:['向本群发送带测试标记的报表',obj(reportSend),runResult,true],
+  retryGroupReport:['重试本群失败报表',obj({...scope,id,revision:number,confirm:bool}),runResult,true],
+  resendGroupReport:['按所属日期向本群补发报表',obj({...reportSend,date:text}),runResult,true],
+  getGroupReport:['生成已结束的群聊日报、周报或月报',obj(reportQuery),obj({kind:reportQuery.kind,from:number,until:number,zone:number,revision:number,card:interactionCardSchema}),false],
+  sendGroupReport:['立即推送本群已配置的互动报表',obj(reportSend),runResult,true],
+  getGroupInteraction: ['群聊互动统计、公开排名与成员发言',obj(interactionFields,Object.keys(scope)),obj({
+    period:interactionPeriod,from:number,until:number,zone:number,page:number,size:number,total:number,
+    items:{type:'array',items:obj({rank:number,name:text,messages:number})},
+    messages:number, active:number,mine:number,rank:number,hidden:bool,
+    days:{type:'array',items:obj({date:number,messages:number,mine:number})},
+    mineHourly:{type:'array',items:number},hourly:{type:'array',items:number}
+  }),false],
+  getInteractionCard: ['群聊互动卡片与快捷操作',obj({...interactionFields,view:{...text,enum:['ranking','overview','personal','menu','activity','profile']}},[...Object.keys(scope),'view']),
+    interactionCardSchema,false],
   listCommunityMembers: [
     '读取频道成员或 Telegram 管理员样本',
     obj(scope),
@@ -428,6 +498,10 @@ const specs = {
 export const groupActions = Object.fromEntries(
   (Object.keys(specs) as Method[]).map((method) => {
     const [description, inputSchema, outputSchema, write] = specs[method];
+    const allowed = (caller?: string) => {
+      const readers = config().groupReaders;
+      return mayManage(caller) || (!write && !!caller && Array.isArray(readers) && readers.includes(caller));
+    };
     return [
       method,
       {
@@ -435,11 +509,11 @@ export const groupActions = Object.fromEntries(
         inputSchema,
         outputSchema,
         effect: write ? ('write' as const) : ('read' as const),
-        authorize: (_: unknown, { callerApp }: { callerApp?: string }) => {
-          const readers = config().groupReaders;
-          return mayManage(callerApp) || (!write && !!callerApp && Array.isArray(readers) && readers.includes(callerApp));
-        },
-        handler: (input: unknown, { callerApp }: { callerApp?: string }) => call(method, input, callerApp!)
+        authorize: (_: unknown, { callerApp }: { callerApp?: string }) => allowed(callerApp),
+        handler: (input: unknown, { callerApp }: { callerApp?: string }) =>
+          call(method, input, callerApp!, () => {
+            if (!allowed(callerApp)) throw Error('群管授权已失效');
+          })
       }
     ];
   })

@@ -4,10 +4,18 @@ import { normalizeIssues, logImport, restorePoint, type ImportInfo } from './imp
 import { randomUUID } from 'node:crypto';
 import { socialTarget } from 'alemonjs';
 import { check } from 'alemonjs/panel';
-import { account, hash, validId, type Contact, type Account } from '../../infrastructure/storage.js';
+import { account, read, hash, validId, type Contact, type Account } from '../../infrastructure/storage.js';
 import { write } from '../../infrastructure/sql.js';
 import { listKey, listContactLists, type ListScope, type ContactList } from './audience.js';
-import { mergedDirectory, listManualContacts, persist } from './manual.js';
+import {
+  mergedDirectory,
+  mergeSnapshot,
+  serverPlatforms as servers,
+  owners,
+  type SavedContact,
+  listManualContacts,
+  persist
+} from './manual.js';
 import { put } from './settings.js';
 
 export type ContactBundle = {
@@ -26,7 +34,6 @@ export type ContactTransfer = ListScope & {
   lines?: number[];
 };
 export type ContactCommit = ContactTransfer & ImportInfo & { digest: string; confirm: boolean };
-const servers = ['discord', 'kook', 'heybox', 'qq-bot'];
 type Progress = (done: number, invalid: number[]) => Promise<void>;
 type Checkpoint = { processed: number; invalid: number[] };
 async function validateBundle(input: ContactTransfer, issues: ContactIssue[], progress?: Progress, checkpoint?: Checkpoint) {
@@ -80,7 +87,12 @@ async function validateBundle(input: ContactTransfer, issues: ContactIssue[], pr
       issues.push({
         line: i + 1,
         id: validId(x?.id) ? x.id : '',
-        code: !validId(x?.id) || scientificId(x.id) ? 'unsafe_id' : x.server && input.platform !== b.source.platform ? 'source_mismatch' : 'invalid_row',
+        code:
+          !validId(x?.id) || scientificId(x.id)
+            ? 'unsafe_id'
+            : x.server && input.platform !== b.source.platform
+            ? 'source_mismatch'
+            : 'invalid_row',
         reason: String(e instanceof Error ? e.message : e).slice(0, 512)
       });
     }
@@ -138,7 +150,8 @@ export async function plan(input: ContactTransfer, issues: ContactIssue[] = [], 
     );
   const book = await listManualContacts(a),
     lists = await listContactLists(input);
-  const directory = await mergedDirectory(a, kind, undefined, book);
+  const raw = await read(a, kind);
+  const directory = mergeSnapshot(raw, book, kind);
   const prior = book[kind],
     oldLists = structuredClone(lists.lists);
   const current = new Map(directory.items.map((x) => [x.id, x]));
@@ -186,9 +199,10 @@ export async function plan(input: ContactTransfer, issues: ContactIssue[] = [], 
       }
     });
   }
-  if (input.rowIssues?.length) for (const issue of normalizeIssues(input.rowIssues)) {
-    issues.push({ ...issue, source: issue.source ?? account(original.source), kind: issue.kind ?? kind });
-  }
+  if (input.rowIssues?.length)
+    for (const issue of normalizeIssues(input.rowIssues)) {
+      issues.push({ ...issue, source: issue.source ?? account(original.source), kind: issue.kind ?? kind });
+    }
   issues.sort((a, b) => a.line - b.line);
   if (issues.length) {
     check(input.skipInvalid === true && issues.every((i) => i.line > 0), issues[0].reason);
@@ -197,7 +211,7 @@ export async function plan(input: ContactTransfer, issues: ContactIssue[] = [], 
   const bundle = { ...original, contacts, lists: filtered };
 
   const saved = new Map(book[kind].map((x) => [x.id, x]));
-  const state = hash(book[kind], lists.revision, directory.items);
+  const state = hash(book[kind], lists.revision, raw.items);
   const digest = hash(a, kind, original, overwrite, !!input.skipInvalid, issues, state);
 
   let added = 0,
@@ -205,22 +219,52 @@ export async function plan(input: ContactTransfer, issues: ContactIssue[] = [], 
     created = 0,
     links = 0,
     dormant = 0;
+  let protectedFields = 0;
+  const conflictSamples: { id: string; field: 'name' | 'note'; current: string; incoming: string; decision: 'manual' | 'keep' | 'file' }[] =
+    [];
   for (const x of bundle.contacts) {
     const old = current.get(x.id);
+    const prior = saved.get(x.id);
     if (!old) added++;
-    else {
-      if (old.name !== x.name || old.note !== x.note) conflicts++;
-    }
-    const prefer = old && !overwrite ? old : x;
-    const row = {
-      archived: true,
+    else if (old.name !== x.name || old.note !== x.note) conflicts++;
+    const fields = owners(prior);
+    const row: SavedContact = {
       id: x.id,
-      name: !overwrite && prefer.name === x.id && x.name ? x.name : prefer.name || x.name,
-      note: prefer.note && prefer.note !== '手动导入' ? prefer.note : x.note,
       manual: true,
+      fields,
+      ...(prior?.accepted ? { accepted: { ...prior.accepted } } : {}),
+      origin: !old ? 'import' : prior?.origin ?? (prior?.archived ? 'import' : prior ? 'manual' : 'profile'),
+      name: old?.name ?? prior?.name ?? x.id,
+      note: old?.note ?? prior?.note ?? '',
       ...(x.server ? { server: true } : {})
     };
-    saved.set(x.id, row);
+    let changed = !old;
+    for (const field of ['name', 'note'] as const) {
+      const incoming = x[field];
+      const value = row[field];
+      const missing = !fields[field] && (!value || (field === 'name' && value === x.id));
+      const meaningful = !!incoming.trim() && (field !== 'name' || incoming !== x.id);
+      const locked = fields[field] === 'manual';
+      const take = !locked && meaningful && (overwrite || missing || !old) && (incoming !== value || !old);
+      if ((old || prior) && incoming !== value) {
+        if (locked) protectedFields++;
+        if (conflictSamples.length < 20)
+          conflictSamples.push({
+            id: x.id,
+            field,
+            current: value.slice(0, 200),
+            incoming: incoming.slice(0, 200),
+            decision: locked ? 'manual' : take ? 'file' : 'keep'
+          });
+      }
+      if (take) {
+        row[field] = incoming;
+        fields[field] = 'import';
+        if (row.accepted) delete row.accepted[field];
+        changed = true;
+      }
+    }
+    if (changed) saved.set(x.id, row);
   }
   book[kind] = [...saved.values()];
   const byName = new Map(lists.lists.map((l) => [l.type + ':' + l.name, l]));
@@ -254,6 +298,8 @@ export async function plan(input: ContactTransfer, issues: ContactIssue[] = [], 
       added,
       existing: bundle.contacts.length - added,
       conflicts,
+      protectedFields,
+      conflictSamples,
       created,
       links,
       dormant
@@ -287,7 +333,7 @@ export async function commitPlan(
   if (finish) {
     const now = await listManualContacts(input),
       groups = await listContactLists(input);
-    const data = await mergedDirectory(account(input), input.kind, undefined, now);
+    const data = await read(account(input), input.kind);
     check(state === hash(now[input.kind], groups.revision, data.items), '后台处理期间名单已变化，请重新预览', 409);
     // Both directories share one SQL row. Keep edits to the other directory made during staging.
     const other = input.kind === 'groups' ? 'friends' : 'groups';
@@ -323,7 +369,7 @@ export function importContactBundle(input: ContactCommit, authorize: () => void,
         input,
         actor,
         { count: 0, added: 0 },
-        issues.length && (e as {status?:number} | null)?.status === 400 ? issues : [{ line: 0, id: '', reason }]
+        issues.length && (e as { status?: number } | null)?.status === 400 ? issues : [{ line: 0, id: '', reason }]
       ).catch(() => {});
       throw e;
     }

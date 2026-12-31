@@ -334,7 +334,9 @@ function Actions({ items, set, data, branch = false }: { data: DraftData; items:
         return (
           <section key={i} className={'wfNode wf-' + s.kind}>
             <div className='row'>
-              <strong>{s.kind === 'delay' ? '延时执行' : s.kind === 'if' ? '条件判断' : s.kind === 'send' ? '发送消息' : '调用插件'}</strong>
+              <strong>
+                {s.kind === 'delay' ? '延时执行' : s.kind === 'if' ? '条件判断' : s.kind === 'send' ? '发送消息' : '调用插件'}
+              </strong>
               <div className='actions'>
                 <ButtonGroup label={'第 ' + (i + 1) + ' 个节点排序'}>
                   <Button aria-label='上移' title='上移' disabled={!i} onClick={() => move(i, i - 1)}>
@@ -427,7 +429,7 @@ function Result({ report: r }: { report: FlowReport }) {
             </strong>
             <small>{s.ms} ms</small>
           </div>
-          <p>{s.detail}</p>
+          <p>{s.detail || { ok: '完成', skip: '跳过', error: '失败' }[s.status]}</p>
           {s.parts && (
             <div className='wfBubble'>
               {s.parts.map((part, j) =>
@@ -469,6 +471,8 @@ export default function Workflows() {
       .some((n) => n.kind === 'call' && n.action === a.id)
   );
   const [result, show] = useState<FlowReport>();
+  type Archive = { page: number; more: boolean; active: boolean; records: FlowReport[] };
+  const [archive, setArchive] = useState<Archive & { filter: string; all: boolean }>();
   const [runs, history] = useState<FlowReport[]>();
   const [error, fail] = useState('');
   const [loading, wait] = useState(false);
@@ -536,13 +540,25 @@ export default function Workflows() {
       base(updated.revision);
     }
   }
-  async function run(realHistory = false) {
+  async function run(realHistory = false, page = 0, filter = '', all = false) {
     const id = ++request.current;
     fail('');
     show(undefined);
     wait(true);
     try {
-      if (realHistory) {
+      if (page > 0) {
+        const data = await admin<Archive>(sessionId, 'flow-history', '', {
+          archive: true,
+          ...(all ? { all } : { flowId: w.id }),
+          page,
+          ...(filter ? { status: filter } : {})
+        });
+        if (id === request.current) {
+          setArchive({ ...data, filter, all });
+          history(data.records);
+        }
+      } else if (realHistory) {
+        setArchive(undefined);
         const records = await admin<FlowReport[]>(sessionId, 'flow-history', '', {});
         if (id === request.current) history(records.filter((r) => r.id === w.id));
       } else {
@@ -679,18 +695,54 @@ export default function Workflows() {
                 <Button disabled={loading} onClick={() => run(true)}>
                   执行记录
                 </Button>
+                <Button disabled={loading} onClick={() => run(true, 1, '', true)}>
+                  全部归档
+                </Button>
               </Allowed>
             </div>
             {runs ? (
               <>
                 {can('flow-preview') && <Button onClick={() => history(undefined)}>← 返回模拟</Button>}
+                {archive ? (
+                  <>
+                    <div className='row'>
+                      <NativeSelect
+                        aria-label='归档状态'
+                        disabled={loading}
+                        value={archive.filter}
+                        onChange={(e) => run(true, 1, e.currentTarget.value, archive.all)}
+                      >
+                        <option value=''>全部状态</option>
+                        <option value='success'>运行完成</option>
+                        <option value='failed'>运行失败</option>
+                        <option value='skipped'>未触发</option>
+                      </NativeSelect>
+                      <Button disabled={loading || archive.page === 1} onClick={() => run(true, archive.page - 1, archive.filter, archive.all)}>
+                        上一页
+                      </Button>
+                      <span>第 {archive.page} 页</span>
+                      <Button disabled={loading || !archive.more} onClick={() => run(true, archive.page + 1, archive.filter, archive.all)}>
+                        下一页
+                      </Button>
+                    </div>
+                    <p>{archive.all ? '全部工作流（含已删除任务）' : '当前工作流'}</p>
+                    <p>{archive.active ? '保留最近 90 天的执行结果，仅展示步骤状态和耗时。' : '当前未启用归档，仅显示已保存的记录。'}</p>
+                    <Button disabled={loading} onClick={() => run(true)}>
+                      返回实时记录
+                    </Button>
+                  </>
+                ) : (
+                  <Button disabled={loading} onClick={() => run(true, 1)}>
+                    查看历史归档
+                  </Button>
+                )}
                 {!runs.length && <p>暂无实际执行记录</p>}
                 {runs.map((r, i) => (
                   <Collapsible
-                    key={i}
+                    key={JSON.stringify([r.id, r.time, i])}
                     label={
                       <>
-                        {new Date(r.time).toLocaleString()} · {status[r.status]}
+                        {archive?.all && (r.name || r.id) + ' · '}{new Date(r.time).toLocaleString()} · {status[r.status]}
                       </>
                     }
                   >

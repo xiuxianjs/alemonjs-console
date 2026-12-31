@@ -1,3 +1,6 @@
+import {runReports,pruneReports} from './reports.js';
+import { countInteraction, inScope, pruneInteraction } from './interaction.js';
+import { handleInteraction } from './interaction-chat.js';
 import { guildMemberSubjects, guildEventDetails } from 'alemonjs';
 import { support } from '../groups/support.js';
 import { clearReplies } from './details.js';
@@ -16,7 +19,7 @@ import { sql, write } from '../../infrastructure/sql.js';
 import { hash, validId } from '../../infrastructure/storage.js';
 import { directory, group, settings, type Group } from './rules.js';
 import { incoming, base, rememberGroup, clearObserved } from './records.js';
-import { apply, exempt, guard, sweepWindows, clearWindows } from './guard.js';
+import { apply, exempt, ordinaryMember, guard, sweepWindows, clearWindows } from './guard.js';
 import { context, groupPlatform, type Event } from './platform.js';
 
 const lanes = new Map<string, Promise<unknown>>();
@@ -64,12 +67,15 @@ function prompt(c: Challenge, reminder = false) {
   return text.includes('入群验证 ' + c.answer) ? text : text + '\n请回复「入群验证 ' + c.answer + '」';
 }
 const current = (g: Group, userId: string) => ({ directory: directory(g), userId, state: ['scheduled', 'sending', 'pending', 'review'] });
-async function change(id: string, state: string | string[], values: Record<string, unknown>) {
+async function change(id: string, state: string | string[], values: Record<string, unknown>, authorize: () => void = () => {}) {
   const { challenges } = await sql();
-  const [n] = await write(() => challenges.update({ ...values, updatedAt: Date.now() }, { where: { id, state } }));
+  const [n] = await write(() => {
+    authorize();
+    return challenges.update({ ...values, updatedAt: Date.now() }, { where: { id, state } });
+  });
   return n > 0;
 }
-async function start(g: Group, userId: string, name: string, event: Event, manual = '') {
+async function start(g: Group, userId: string, name: string, event: Event, manual = '', authorize: () => void = () => {}) {
   const { rules } = settings(g);
   const { challenges } = await sql();
   const eventId = guildEventDetails(event).eventId;
@@ -109,18 +115,20 @@ async function start(g: Group, userId: string, name: string, event: Event, manua
         { where: current(g, userId), transaction }
       );
       await challenges.create({ ...c, actor: manual }, { transaction });
+      authorize();
     });
   });
   if (delay) return { id, state: 'scheduled' };
-  return deliver(c, event);
+  return deliver(c, event, authorize);
 }
-async function deliver(c: Challenge, event: Event) {
+async function deliver(c: Challenge, event: Event, authorize: () => void = () => {}) {
   const g = group(c),
     id = c.id;
   let sent = false,
     buttons = false;
   try {
     buttons = await groupPlatform.buttons(g, event);
+    authorize();
     if (settings(g).rules.verify && !stopped) sent = await groupPlatform.say(g, prompt(c), event, buttons ? c : undefined);
   } catch {}
   const activated = await change(id, 'sending', {
@@ -130,7 +138,7 @@ async function deliver(c: Challenge, event: Event) {
   if (activated && sent && buttons) await hold(c).catch(() => console.warn('[alemonjs-console] 跳过验证临时禁言'));
   return { id, state: sent ? 'pending' : 'review' };
 }
-export async function restartVerification(input: Group & { userId: string; confirm: boolean }, actor: string) {
+export async function restartVerification(input: Group & { userId: string; confirm: boolean }, actor: string, authorize: () => void = () => {}) {
   const g = group(input),
     u = input.userId;
   if (!validId(u) || input.confirm !== true) throw Error('请确认验证对象');
@@ -140,22 +148,22 @@ export async function restartVerification(input: Group & { userId: string; confi
     const m = await groupPlatform.info(g, u);
     if (
       m.protected ||
-      (support(g.platform).managed && !['member', 'normal', 'ordinary', '成员'].includes(m.role)) ||
+      (support(g.platform).managed && !ordinaryMember(m.role)) ||
       exempt(g, u) ||
       !settings(g).rules.verify
     )
       throw Error('仅允许普通成员重新验证');
-    const result = await start(g, u, m.name || u, { ...context(g), MessageId: randomUUID(), UserId: u }, actor);
+    const result = await start(g, u, m.name || u, { ...context(g), MessageId: randomUUID(), UserId: u }, actor, authorize);
     if (!result) throw Error('未能开始验证');
     return result;
   });
 }
-export async function bypassVerification(input: Group & { userId: string; confirm: boolean }, actor: string) {
+export async function bypassVerification(input: Group & { userId: string; confirm: boolean }, actor: string, authorize: () => void = () => {}) {
   const g = group(input);
   if (!validId(input.userId) || input.confirm !== true) throw Error('请确认放行对象');
   const row = await (await sql()).challenges.findOne({ where: { ...current(g, input.userId), state: ['scheduled', 'pending', 'review'] } });
   if (!row) throw Error('没有待验证记录');
-  return review({ ...g, id: String(row.get('id')), accept: true, confirm: true }, actor);
+  return review({ ...g, id: String(row.get('id')), accept: true, confirm: true }, actor, authorize);
 }
 async function fail(c: Challenge, detail: string) {
   const g = group(c);
@@ -225,7 +233,9 @@ async function answer(g: Group, userId: string, event: Event) {
       await groupPlatform.say(
         g,
         message(settings(g).rules.successText || settings(g).rules.welcome || '{user}，验证通过。', c, settings(g).rules.timeout),
-        event
+        event,
+        undefined,
+        userId
       );
     }
   } else if (--c.remaining <= 0) await fail(c, '验证次数用尽');
@@ -233,7 +243,7 @@ async function answer(g: Group, userId: string, event: Event) {
     await groupPlatform.say(g, '验证字符不正确。' + prompt(c), event);
   return true;
 }
-export async function review(input: Group & { id: string; accept: boolean; confirm: boolean }, caller: string) {
+export async function review(input: Group & { id: string; accept: boolean; confirm: boolean }, caller: string, authorize: () => void = () => {}) {
   const g = group(input);
   if (!validId(input.id) || typeof input.accept !== 'boolean' || input.confirm !== true) throw Error('请确认验证记录');
   const { challenges } = await sql();
@@ -247,7 +257,7 @@ export async function review(input: Group & { id: string; accept: boolean; confi
         answer: '',
         actor: caller,
         detail: input.accept ? '人工放行' : '人工取消，不移出成员'
-      }))
+      }, authorize))
     )
       throw Error('验证已结束');
     await release(input.id);
@@ -284,10 +294,10 @@ export async function processEvent(e: Event) {
     await serial(g, 'requests', () => incoming(g, e));
     return;
   }
-  if (e.name === 'interaction.create' && !/^(?:notAutoConfirmation:)?ac[vg]:/.test(String(e.MessageText || ''))) return;
+  if (e.name === 'interaction.create' && !/^(?:notAutoConfirmation:)?ac[vgi]:/.test(String(e.MessageText || ''))) return;
   await rememberGroup(g, e);
 
-  if (!validId(userId) || userId === g.botId || e.IsBot) return;
+  if (!validId(userId) || userId === g.botId || isBot || e.IsBot) return;
   const name = String(e.UserName || userId).slice(0, 256);
 
   if (time > 0 && Date.now() - (time < 1e12 ? time * 1000 : time) > 120000) return;
@@ -299,10 +309,21 @@ export async function processEvent(e: Event) {
   await serial(g, userId, async () => {
     if (stopped) return;
     const { rules } = settings(g);
+    if (e.name === 'interaction.create' && /^(?:notAutoConfirmation:)?aci:/.test(String(e.MessageText || ''))) {
+      if(!rules.blacklist.includes(userId))await handleInteraction(g,userId,e);
+      return;
+    }
+    let counted=false;
+    if(e.name==='message.create' && inScope(g,e.ChannelId)){
+      const now=Date.now();
+      const stamp=time>0?(time<1e12?time*1000:time):Number(e.Timestamp);
+      counted=await countInteraction(g,userId,name,String(e.MessageId||''),String(e.ChannelId||g.groupId),
+        Number.isFinite(stamp)&&stamp<=now&&stamp>now-120000?stamp:now).catch(()=>{console.warn('[alemonjs-console] 群聊互动统计写入失败');return false;});
+    }
     if (e.name === 'interaction.create' && /^(?:notAutoConfirmation:)?acg:/.test(String(e.MessageText || ''))) {
       if (!rules.chat || !rules.cards || g.platform !== 'qq-bot') return;
       const button = takeButton(g, userId, String(e.MessageText));
-      if (button) await handleChat(g, userId, { ...e, MessageText: '/群管' + button.command }, String(e.MessageText));
+      if (button) await handleChat(g, userId, { ...e, MessageText: '/管理' + button.command }, String(e.MessageText));
       return;
     }
     if (e.name === 'member.remove') {
@@ -320,10 +341,13 @@ export async function processEvent(e: Event) {
         return;
       }
       if (rules.verify && !exempt(g, userId, e)) await start(g, userId, name, e);
-      else if (rules.welcome) await groupPlatform.say(g, render(rules.welcome, name, userId), e);
+      else if (rules.welcome) await groupPlatform.say(g, render(rules.welcome, name, userId), e, undefined, userId);
     } else if (e.name === 'message.create' && rules.chat && (await handleChat(g, userId, e))) return;
     else if (rules.verify && (await answer(g, userId, e))) return;
-    else if (e.name === 'message.create') await guard(g, userId, name, e);
+    else if (e.name === 'message.create') {
+      if(await guard(g, userId, name, e))return;
+      if(counted&&!rules.blacklist.includes(userId))await handleInteraction(g,userId,e);
+    }
   });
 }
 async function sweep() {
@@ -332,6 +356,7 @@ async function sweep() {
   sweepWindows(now);
   expirePlans(now);
   expireButtons(now);
+  await pruneInteraction(now).catch(() => console.warn('[alemonjs-console] 群聊互动过期统计清理失败'));
   expireMutes(now);
   await write(() => requests.update({ state: 'expired', updatedAt: now }, { where: { state: 'pending', expiresAt: { [Op.lte]: now } } }));
   await releaseFinished();
@@ -383,13 +408,25 @@ async function sweep() {
     });
   }
 }
+let reporting:Promise<void>|undefined;
+let reportMinute=-1,prunedAt=0;
 export function tick() {
+  const now=Date.now(),minute=Math.floor(now/60000);
+  if(!stopped&&!reporting&&minute!==reportMinute){
+    reportMinute=minute;
+    reporting=runReports(now,()=>stopped).then(async()=>{
+      if(now-prunedAt>=3600000){await pruneReports(now);prunedAt=now}
+    }).catch(()=>console.warn('[alemonjs-console] 群报表调度失败')).finally(()=>reporting=undefined);
+  }
   if (!stopped && !working) working = sweep().finally(() => (working = undefined));
   return working;
 }
 export async function startEngine() {
-  const { requests, challenges, logs, coverage } = await sql();
+  const { requests, challenges, logs, coverage, events,groupReportRuns } = await sql();
+  await groupReportRuns.update({state:'unconfirmed'},{where:{state:'pending'}});
   if (!config().activity) await coverage.destroy({ where: {} });
+  // A plugin moderation request may already have reached the platform before shutdown.
+  await events.update({ state: 'unconfirmed' }, { where: { state: 'pending' } });
   await requests.update({ state: 'unconfirmed' }, { where: { state: 'processing' } });
   await logs.update({ state: 'unconfirmed' }, { where: { state: 'processing' } });
   await challenges.update(
@@ -397,13 +434,14 @@ export async function startEngine() {
     { where: { [Op.or]: [{ state: ['sending', 'processing'] }, { state: 'pending', expiresAt: { [Op.lte]: Date.now() } }] } }
   );
   stopped = false;
+  reportMinute=-1;
   await tick();
   timer = setInterval(() => void tick()?.catch(() => console.warn('[alemonjs-console] 群管任务扫描失败')), 5000).unref();
 }
 export async function stopEngine() {
   stopped = true;
   clearInterval(timer);
-  await Promise.allSettled([working, ...lanes.values()]);
+  await Promise.allSettled([reporting,working, ...lanes.values()]);
   clearWindows();
   clearCleanup();
   clearButtons();

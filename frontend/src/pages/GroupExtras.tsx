@@ -25,6 +25,7 @@ type Props = {
 const metrics = { muted: '禁言', kicked: '移出', approved: '同意申请', rejected: '拒绝申请', verified: '验证通过', recalled: '撤回' };
 type Totals = Record<keyof typeof metrics, number>;
 type Legacy = {
+  actor: string;
   fingerprint: string;
   imported: boolean;
   at: number;
@@ -225,6 +226,7 @@ export function GroupExtras({ caps, group: g, migrate, request, wait, busy, move
             {data && (
               <>
                 <h3>{data.imported ? '导入记录 · ' + new Date(data.at).toLocaleString() : '待导入数据'}</h3>
+                {data.imported && data.actor && <p className='break-all'>导入操作者 · {data.actor}</p>}
                 <p>
                   发言记录 {data.speakers} 人 · 昵称 {data.names} 人 · 已有成员 {data.conflicts} 人
                 </p>
@@ -242,9 +244,16 @@ export function GroupExtras({ caps, group: g, migrate, request, wait, busy, move
                     验证 {data.rules.attempts} 次 · {data.rules.timeout} 秒 · 延迟 {data.rules.delaySeconds} 秒 · {data.rules.choiceCount} 选{' '}
                     {data.rules.choiceTargets} · 失败转人工复核
                   </p>
+                  {data.rules.requestTemplate && !data.preserveRules && (
+                    <div>
+                      <strong>申请通知模板 · 启用通知后内容将发到群内</strong>
+                      <p className='whitespace-pre-wrap break-all'>{data.rules.requestTemplate}</p>
+                    </div>
+                  )}
                   <details>
                     <summary>查看词条和消息</summary>
                     <p>{data.rules.words.join('、') || '无词条'}</p>
+                    <p>欢迎提及 · {on(data.rules.welcomeMention)}（平台支持时生效）</p>
                     <p>欢迎语 · {data.rules.welcome || '关闭'}</p>
                     <p>离群语 · {data.rules.leave || '关闭'}</p>
                     <p>验证题 · {data.rules.choicePrompt || '使用默认题目'}</p>

@@ -242,7 +242,7 @@ export default function ContactTransfer({ scope, busy, saved }: { scope: ListSco
             '，已有 ' +
             preview.existing +
             '。' +
-            (overwrite ? '使用文件中的名称和备注。' : '保留已有名称和备注。') +
+            (overwrite ? '采用文件非空值，手动设置保留。' : '保留已有名称和备注。') +
             '跳过 ' +
             preview.failed +
             ' 条。' +
@@ -382,7 +382,7 @@ export default function ContactTransfer({ scope, busy, saved }: { scope: ListSco
                           if (bundle) void run(() => review(bundle, rows, skipInvalid, value));
                         }}
                       />{' '}
-                      优先使用文件里的名称和备注
+                      优先使用文件中的非空名称和备注，保留手动设置
                     </label>
                     <label>
                       <input
@@ -616,7 +616,26 @@ export default function ContactTransfer({ scope, busy, saved }: { scope: ListSco
                               </p>
                             ))}
                         </details>
-                        <p>所有导入记录将保存在人工名单中。未匹配的关联会在对应 ID 出现后生效。</p>
+                        {preview.protectedFields > 0 && (
+                          <p>保留 {preview.protectedFields} 个手动设置的字段。如需更改，请在名单中打开「本地资料」。</p>
+                        )}
+                        {!!preview.conflictSamples?.length && (
+                          <details>
+                            <summary>查看字段冲突与处理结果（前 20 项）</summary>
+                            {preview.conflictSamples.map((x) => (
+                              <p className='break-all' key={x.id + x.field}>
+                                {x.id} · {x.field === 'name' ? '名称' : '备注'} ·{' '}
+                                {x.decision === 'file' ? '采用文件' : x.decision === 'manual' ? '保留手动设置' : '保留现值'}
+                                <br />
+                                当前值 {x.current || '空'}　文件值 {x.incoming || '空'}
+                              </p>
+                            ))}
+                          </details>
+                        )}
+                        <p>
+                          文件新增的联系人会保留在本地。已有平台联系人只保存采用的字段，分组和标签合并保留。未匹配的关联会在对应 ID
+                          出现后生效。
+                        </p>
                         <strong>
                           可导入 {preview.added + preview.existing} 条 · 跳过 {preview.failed} 条
                         </strong>

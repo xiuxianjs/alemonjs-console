@@ -22,6 +22,7 @@ const { default: router } = await import(new URL('http/routers/router.js', runti
 const { setDirectSend } = await import(new URL('cbp/processor/transport.js', runtime));
 const { actionRequestResolves, actionRequestTimeouts } = await import(new URL('cbp/processor/request-registry.js', runtime));
 const core = await import('alemonjs');
+const {consoleCatalog}=await import('../lib/features/catalog.js');
 const name = 'management-fixture';
 const rootDir = fileURLToPath(new URL('../', import.meta.url));
 const { koaRouter } = await import('../lib/api-router.js');
@@ -376,7 +377,16 @@ async function dispatch(
     setDirectSend(null);
   }
 }
-test('custom permission covers aliases, help visibility, scope, actor, mention, platform and bot', async () => {
+function collectCommands(t){
+  const observer=new ChildrenApp('analytics');
+  const commands=[];
+  observer.pushCycle({onCommandFinished:r=>{commands.push([r.kind,r.command,r.outcome])}});
+  observer.on();
+  t.after(()=>observer.un());
+  return commands;
+}
+test('custom permission covers aliases, help visibility, scope, actor, mention, platform and bot', async (t) => {
+  const commands=collectCommands(t);
   await request();
   const rule = {
     trigger: '/限制',
@@ -400,6 +410,8 @@ test('custom permission covers aliases, help visibility, scope, actor, mention, 
   };
   const help = { trigger: '/帮助', aliases: [], text: '菜单', image: '', enabled: true, help: true, automatic: true };
   await request('rules', [rule, help]);
+  assert.deepEqual(consoleCatalog({kind:'commands',search:'别名',enabled:true}).items,[{kind:'commands',trigger:'/限制',aliases:['/别名'],enabled:true}]);
+  assert.equal(consoleCatalog({kind:'commands',limit:1,offset:1}).items.length,1);
   const ok = { mention: true, userId: 'u' };
   for (const [opts, reason] of [
     [{ scope: 'private' }, '仅允许群聊'],
@@ -413,6 +425,8 @@ test('custom permission covers aliases, help visibility, scope, actor, mention, 
     assert.deepEqual(await dispatch('/别名', { ...ok, ...opts }), [], reason);
   }
   assert.deepEqual(await dispatch('/别名', ok), ['收到 访客']);
+  assert.deepEqual(commands.at(-1),['custom','/限制','completed']);
+  assert.ok(commands.some(([kind,key,outcome])=>kind==='custom'&&key==='/限制'&&outcome==='denied'));
   assert.doesNotMatch((await dispatch('/帮助'))[0], /限制/);
   assert.match((await dispatch('/帮助', ok))[0], /限制/);
   const menu = { ...help, help: false, automatic: false, aliases: ['/help'], blocks: [{ type: 'text', text: '目录\n{{help.commands}}' }] };
@@ -435,6 +449,7 @@ test('custom permission covers aliases, help visibility, scope, actor, mention, 
 test('DSL and legacy permissions control plugin dispatch', async (t) => {
   const { useMessage, Format } = await import('alemonjs');
   let hits = 0;
+  const commands=collectCommands(t);
   const app = new ChildrenApp('alpha');
   const routes = Router.create({ events: ['message.create'] });
   routes.group({}).use('查看', async () => async (event) => {
@@ -447,7 +462,7 @@ test('DSL and legacy permissions control plugin dispatch', async (t) => {
       hits++;
     }
   };
-  app.register({ responseRouter: { current: [...routes.define.current, raw] } });
+  app.register({ responseRouter: { current: [...routes.define.current,raw,{prefix:'/前缀',handler:raw.handler},{regular:/^正则/,handler:raw.handler}] } });
   app.on();
   t.after(() => app.un());
   const view = await request();
@@ -464,6 +479,9 @@ test('DSL and legacy permissions control plugin dispatch', async (t) => {
   await request('permission', { id: legacy, permission: null });
   await dispatch('/原始');
   assert.equal(hits, 2);
+  await dispatch('/前缀 secret-arg');
+  await dispatch('正则 secret-arg');
+  assert.deepEqual(commands,[['exact','/原始','denied'],['dsl','查看','denied'],['dsl','查看','completed'],['exact','/原始','completed'],['prefix','/前缀','completed'],['regular','/^正则/','completed']]);
   await request('permission', { id: dsl, permission: null });
 });
 
@@ -524,6 +542,17 @@ test('workflow preview, webhook dispatch, branches, safe history and timer dedup
   assert(view.actions.some((a) => a.id === 'weather:temperature'));
   const action = { kind: 'call', action: 'weather:temperature', input: '位置 {{targetId}}' };
   const send = (text) => ({ kind: 'send', text });
+  const {onWorkflowFinished}=await import('alemonjs/panel');
+  const {startHistory,stopHistory}=await import('../lib/features/workflows/history.js');
+  const store=await import('../lib/infrastructure/sql.js');
+  const openArchive=async()=>{
+    const cwd=process.cwd();
+    try {process.chdir(dir);await startHistory()} finally {process.chdir(cwd)}
+  };
+  t.after(async()=>{stopHistory();await store.close()});
+  await openArchive();
+  const observed=[];
+  t.after(onWorkflowFinished(record=>{observed.push(record)}));
   const flow = {
     id: 'weather',
     enabled: false,
@@ -563,6 +592,9 @@ test('workflow preview, webhook dispatch, branches, safe history and timer dedup
   assert.equal((await preview(timer, { date: '2026-01-06T09:15' })).status, 'skipped');
   const before = raw();
   await request('workflows', [flow, timer]);
+  const catalog=consoleCatalog({kind:'workflows',search:'天气'});
+  assert.ok(catalog.items.some(item=>item.id==='weather'&&item.trigger==='webhook'&&item.steps===2));
+  assert.doesNotMatch(JSON.stringify(catalog),/targetId|secret|qq-bot|temperature/);
   const live = (id) =>
     onProcessor('message.create', {
       MessageId: id,
@@ -593,6 +625,17 @@ test('workflow preview, webhook dispatch, branches, safe history and timer dedup
   assert.deepEqual(calls[1], ['位置 g', 'timer']);
   const history = await request('flow-history', {});
   assert.equal(history.length, 2);
+  assert.equal(observed.length,2);
+  stopHistory();
+  await store.close();
+  await openArchive();
+  const archived=await request('flow-history',{archive:true,flowId:flow.id,status:'success'});
+  assert.equal(archived.active,true);
+  assert.equal(archived.records.length,1);
+  assert.equal(archived.records[0].executionId,observed.find(r=>r.id===flow.id).executionId);
+  assert.equal(new Set(observed.map(r=>r.executionId)).size,2);
+  assert.doesNotMatch(JSON.stringify(observed),/私密消息|冷 16|位置 g/);
+  assert(observed.every(r=>r.steps.every(s=>s.detail===''&&!s.parts)));
   assert(history.every((r) => r.status === 'success'));
   assert.doesNotMatch(JSON.stringify(history), /私密消息|冷 16|位置 g/);
   app.un();
@@ -948,6 +991,7 @@ test('event replies run before plugins and support silent interception', async (
   await request('event-reply', { ...rule, event: 'unknown' }, 400);
   await request('event-reply', { ...rule, forward: 'false' }, 400);
   await request('event-reply', rule);
+  assert.deepEqual(consoleCatalog({kind:'events',search:'member.add'}).items,[{kind:'events',event:'member.add',enabled:true,forward:false}]);
   assert.deepEqual((await request()).responses, [rule]);
   assert.deepEqual(await emit(), ['欢迎 青柠']);
   assert.deepEqual(await emit('member.remove'), ['start', 'plugin', 'finish']);
@@ -964,12 +1008,15 @@ test('event replies run before plugins and support silent interception', async (
 
 test('account-scoped social actions use authenticated console endpoints', async (t) => {
   const actions = [];
+  let profile = { user_id: '9', group_id: '321', role: 'member' };
   t.after(() => setDirectSend(null));
   setDirectSend((envelope) => {
     const { action, input } = envelope.payload;
     actions.push({ action, input });
     const data =
-      action === 'channel.list'
+      action === 'member.info'
+        ? profile
+        : action === 'channel.list'
         ? [
             { guild_id: 'g1', id: 'c1', name: '公告', type: 0 },
             { guild_id: 'g1', id: 'v1', name: '语音', type: 2 }
@@ -987,29 +1034,6 @@ test('account-scoped social actions use authenticated console endpoints', async 
     });
     return true;
   });
-  const application = {
-    BotId: '10001',
-    Platform: 'onebot',
-    UserId: '9',
-    MessageId: 'private-request-1',
-    tag: 'REQUEST_ADD_FRIEND'
-  };
-  onProcessor('private.friend.add', application);
-  const { observeRequest } = await import('../lib/features/contacts/management.js');
-  observeRequest({ ...application, name: 'private.friend.add' });
-  await wait(30);
-  const bot = (await request('social', { op: 'bots' })).find((b) => b.BotId === '10001').key;
-  const call = (op, data = {}, status = 200) => request('social', { bot, op, ...data }, status);
-  assert.equal((await call('friends'))[0].name, '好友');
-  assert.equal((await call('groups'))[0].id, '321');
-  assert.equal((await call('members', { group: '321' }))[0].name, '柠檬');
-  await call('kick', { user: '9', group: '321' }, 400);
-  await call('deleteFriend', { confirm: true, user: '9' }, 400);
-  await call('mute', { group: '321', user: '9', value: 60, confirm: true });
-  assert.equal(actions.at(-1).action, 'member.mute');
-  assert.equal(actions.at(-1).input.BotId, '10001');
-  assert.equal(actions.at(-1).input.GuildId, '321');
-  assert.equal(actions.at(-1).input.params.duration, 60);
   const queue = await import('../lib/features/contacts/push.js');
   const cwd = process.cwd();
   try {
@@ -1022,6 +1046,50 @@ test('account-scoped social actions use authenticated console endpoints', async 
     await queue.stopPushes();
     await (await import('../lib/infrastructure/sql.js')).close();
   });
+  const application = {
+    BotId: '10001',
+    Platform: 'onebot',
+    UserId: '9',
+    MessageId: 'private-request-1',
+    tag: 'REQUEST_ADD_FRIEND'
+  };
+  onProcessor('private.friend.add', application);
+  const { observeRequest } = await import('../lib/features/contacts/management.js');
+  await observeRequest({ ...application, name: 'private.friend.add' });
+  await wait(30);
+  const account = (await request('social', { op: 'bots' })).find((b) => b.BotId === '10001');
+  assert.equal(account.requiresMemberRole, true);
+  const bot = account.key;
+  const call = (op, data = {}, status = 200) => request('social', { bot, op, ...data }, status);
+  assert.equal((await call('friends'))[0].name, '好友');
+  assert.equal((await call('groups'))[0].id, '321');
+  assert.equal((await call('members', { group: '321' }))[0].name, '柠檬');
+  await call('kick', { user: '9', group: '321' }, 400);
+  await call('deleteFriend', { confirm: true, user: '9' }, 400);
+  const memberInput = { group: '321', user: '9', confirm: true };
+  const ordinary = profile;
+  const beforeGuard = actions.length;
+  await call('kick', { ...memberInput, user: '10001' }, 403);
+  for (const role of ['owner', 'admin', 'unknown']) {
+    profile = { ...ordinary, role };
+    await call('kick', memberInput, 403);
+    await call('mute', { ...memberInput, value: 60 }, 403);
+    await call('admin', { ...memberInput, value: true }, 403);
+  }
+  profile = { ...ordinary, IsBot: true };
+  await call('card', { ...memberInput, value: '测试' }, 403);
+  profile = { ...ordinary, group_id: 'other' };
+  await call('mute', { ...memberInput, value: 0 }, 409);
+  assert.ok(actions.slice(beforeGuard).every(x => ['connection.status', 'member.info'].includes(x.action)));
+  profile = { ...ordinary, role: 'admin' };
+  await call('admin', { ...memberInput, value: false });
+  assert.equal(actions.at(-1).action, 'member.admin');
+  profile = ordinary;
+  await call('mute', { group: '321', user: '9', value: 60, confirm: true });
+  assert.equal(actions.at(-1).action, 'member.mute');
+  assert.equal(actions.at(-1).input.BotId, '10001');
+  assert.equal(actions.at(-1).input.GuildId, '321');
+  assert.equal(actions.at(-1).input.params.duration, 60);
   const direct = { group: '321', confirm: true };
   await call('sendGroup', {
     ...direct,
@@ -1044,7 +1112,7 @@ test('account-scoped social actions use authenticated console endpoints', async 
   await call('sendGroup', { ...direct, blocks: [{ type: 'mention' }] }, 400);
   await call('sendUser', { confirm: true, user: '8', blocks: [{ type: 'mention', userId: '9' }] }, 400);
   await call('sendGroup', { ...direct, blocks: [{ type: 'attachment', url: 'file:///tmp/test' }] }, 400);
-  assert.equal(actions.length, length);
+  assert.deepEqual(actions.slice(length).map(x => x.action), Array(3).fill("connection.status"));
   await call('sendUser', { user: '8', confirm: true, blocks: [{ type: 'markdown', items: [{ kind: 'mention', userId: '7' }] }] }, 400);
   for (const kind of ['sender', 'everyone']) await call('sendGroup', { ...direct, blocks: [{ type: 'markdown', items: [{ kind }] }] }, 400);
   await call('sendUser', { user: '8', confirm: true, blocks: [{ type: 'markdown', text: '**你好**' }] });
@@ -1061,7 +1129,7 @@ test('account-scoped social actions use authenticated console endpoints', async 
     ]
   });
   assert.deepEqual(
-    actions.slice(-2).map((x) => x.input.params.format.map((p) => p.value)),
+    actions.filter((x) => x.action !== 'connection.status').slice(-2).map((x) => x.input.params.format.map((p) => p.value)),
     [['A'], ['B', '9']]
   );
   const { observeConnection } = await import(new URL('console/connections.js', runtime));
@@ -1076,7 +1144,7 @@ test('account-scoped social actions use authenticated console endpoints', async 
   const beforeSend = actions.length;
   await call('sendGroup', message, 400);
   await call('sendGroup', { ...message, channel: false, confirm: true }, 400);
-  assert.equal(actions.length, beforeSend);
+  assert.ok(actions.slice(beforeSend).every(x => x.action === "connection.status"));
   await call('sendGroup', { ...message, confirm: true });
   assert.equal(actions.at(-1).input.ChannelId, 'c1');
   assert.equal(actions.at(-1).input.GuildId, 'g1');
@@ -1313,6 +1381,11 @@ test('custom command JSON migration previews without writing, restores assets an
   }
   assert.deepEqual((await request()).rules, before.rules);
   assert.deepEqual((await request()).assets, before.assets);
+  writeFileSync(assetPath, Buffer.concat([png, Buffer.from('wrong')]));
+  await request('rules-preview', { bundle }, 400);
+  await request('rules-import', { bundle, replace: true }, 400);
+  assert.deepEqual((await request()).rules,before.rules);
+  rmSync(assetPath);
   const merged = await request('rules-import', { bundle, replace: false });
   assert.deepEqual(merged.rules, [original, second, exported.rules[0]]);
   assert.ok(readFileSync(assetPath).equals(png));
@@ -1389,6 +1462,12 @@ test('事件迁移保留多气泡、内嵌画布、素材、静默拦截和启�
     await request('events-import',{bundle:bad,replace:true},400);
   }
   assert.deepEqual((await request()).responses,remaining);
+  const assetPath=join(file+'.console','assets',uploaded);
+  writeFileSync(assetPath,Buffer.from('broken'));
+  await request('events-preview',{bundle},400);
+  await request('events-import',{bundle,replace:true},400);
+  assert.deepEqual((await request()).responses,remaining);
+  rmSync(assetPath);
   const merged=await request('events-import',{bundle,replace:false});
   assert.deepEqual(merged.responses.find(x=>x.event===silent.event),other);
   assert.deepEqual(merged.responses.find(x=>x.event===image.event),bundle.responses[0]);

@@ -68,7 +68,9 @@ export async function instance(activity = false) {
         user: payload.UserId,
         group: payload.ChannelId,
         guildId: payload.GuildId,
+        topic: payload.params.topic,
         channel: payload.target.scope === 'channel',
+        deliveryScope:payload.target.scope,
         confirm: true
       });
       return [{ code: 2000, data: true }];
@@ -90,6 +92,11 @@ export async function instance(activity = false) {
       ? [{ id: '19', name: '测试群', note: '3' }]
       : [];
   });
+  const fetchList = platform.fetchList;
+  const mockFetch = mock.method(platform, 'fetchList', async (a,kind,...args)=>{
+    if(kind==='members')return fetchList(a,kind,...args);
+    return fixture.batch ?? {rows:await platform.social({op:kind,bot:JSON.stringify([a.platform,a.botId])}), partial:false};
+  });
   const server = new Koa().use(router.routes()).listen(0, '127.0.0.1');
   await once(server, 'listening');
   return {
@@ -101,6 +108,7 @@ export async function instance(activity = false) {
     url: 'http://127.0.0.1:' + server.address().port + '/apps/' + name + '/',
     async close() {
       mockDelivery.mock.restore();
+      mockFetch.mock.restore();
       mockSocial.mock.restore();
       server.close();
       server.closeAllConnections();

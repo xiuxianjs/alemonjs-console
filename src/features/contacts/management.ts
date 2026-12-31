@@ -1,3 +1,6 @@
+import { serverContext, verifyServerTarget } from '../groups/server-target.js';
+import { exempt, ordinaryMember } from '../groups/guard.js';
+import { routable, liveRoute, ambiguous } from '../../infrastructure/routing.js';
 import {
   contactRows,
   socialCapabilities,
@@ -7,66 +10,33 @@ import {
   useChannel,
   useMember,
   useMedia,
-  useRequest,
   ResultCode
 } from 'alemonjs';
 import { check, ConsoleError, home, connectionSnapshot, estimateMaterials } from 'alemonjs/panel';
-import { randomUUID } from 'node:crypto';
+import { decideRequest, listSocialRequests, requestAccounts } from './social-requests.js';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-const requests = new Map<
-  string,
-  { bot: string; kind: string; flag: string; user: string; group: string; subType: string; time: number; filtered: boolean }
->();
-
-export function observeRequest(event: Record<string, any>) {
-  if (!['private.friend.add', 'private.guild.add'].includes(event.name)) return;
-  if (!event.Platform || !event.BotId || !socialCapabilities(event.Platform).features.includes('requests')) return;
-  const bot = JSON.stringify([String(event.Platform), String(event.BotId)]);
-  const raw = event['value'];
-  const tag = String(event['tag'] || '');
-
-  if (event.Platform === 'onebot' && !raw?.flag && !tag.startsWith('REQUEST_')) {
-    return;
-  }
-  if (tag === 'milky.group_invitation') {
-    return;
-  }
-  const flag = String(raw?.flag || event['MessageId'] || '');
-
-  if (!flag || [...requests.values()].some((x) => x.bot === bot && x.kind === event.name && x.flag === flag)) {
-    return;
-  }
-  if (requests.size >= 200) {
-    requests.delete(requests.keys().next().value!);
-  }
-  requests.set(randomUUID(), {
-    bot,
-    kind: event.name,
-    flag,
-    user: String(event['UserId'] ?? ''),
-    group: String(raw?.data?.group_id ?? raw?.group_id ?? event['GuildId'] ?? ''),
-    subType: raw?.sub_type === 'invite' || tag.includes('invited') ? 'invite' : 'add',
-    time: Date.now(),
-    filtered: !!raw?.data?.is_filtered
-  });
-}
-
-export function clearRequests() {
-  requests.clear();
-}
+export { observeRequest } from './social-requests.js';
 
 export async function social(input: Record<string, any>, authorize: () => void = () => {}, actor = 'service') {
   const { op, bot, group = '', user = '', value } = input;
-  const bots = await connectionSnapshot(input.refresh === true && (op === 'bots' || op === 'mediaInfo'));
+  const refresh = input.refresh === true || (op === 'mediaInfo' && ambiguous(input.platform)) || !['bots', 'requests', 'mediaInfo'].includes(op);
+  // Only expose social routing fields, independent of framework diagnostics.
+  const bots = (await connectionSnapshot(refresh)).map(({ Platform, BotId, key, state, seen, canReconnect, canRouteByBotId }) => ({
+    Platform, BotId, key, state, seen, canReconnect, canRouteByBotId
+  }));
   authorize();
-  if (op === 'bots') return bots.map((b) => ({ ...b, features: socialCapabilities(b.Platform).features }));
+  if (op === 'bots') return bots.map(b => {
+    const blocked = liveRoute(b) && !routable(bots, b.Platform, b.BotId);
+    const features = socialCapabilities(b.Platform).features;
+    return { ...b, routingBlocked: blocked, requiresMemberRole: features.includes('admin'), features: blocked ? features.filter(key => key === 'requests') : features };
+  });
   if (op === 'mediaInfo') {
     const { platform, uploads } = input;
     check(typeof platform === 'string' && Number.isSafeInteger(uploads) && uploads >= 0 && uploads <= 48, '无效的图片预判参数');
     const accounts = bots
-      .filter((b) => b.Platform === platform && !['offline', 'stopped'].includes(b.state))
+      .filter((b) => b.Platform === platform && routable(bots, b.Platform, b.BotId))
       .map((b) => ({ key: b.key, id: b.BotId }));
     const selected = bot ? accounts.find((b) => b.key === bot) : accounts.length === 1 ? accounts[0] : undefined;
     if (!selected) return { accounts };
@@ -85,28 +55,38 @@ export async function social(input: Record<string, any>, authorize: () => void =
       quota: quota?.code === ResultCode.Ok ? quota.data : undefined
     };
   }
-  const account = bots.find((b) => b.key === bot);
+  let account = bots.find((b) => b.key === bot);
+  if (!account && op === 'requests') {
+    const stored = (await requestAccounts()).find((a) => JSON.stringify([a.platform, a.botId]) === bot);
+    if (stored) account = { Platform: stored.platform, BotId: stored.botId, key: bot, state: 'offline', seen: 0, canReconnect: false, canRouteByBotId: false };
+  }
   check(account && socialCapabilities(account.Platform).features.includes(op), '当前账号不支持此操作');
   if (op === 'requests') {
-    const list = [];
-
-    for (const [id, r] of requests) {
-      if (Date.now() - r.time > 86400000) {
-        requests.delete(id);
-        continue;
-      }
-      if (r.bot === bot) {
-        list.push({
-          id,
-          name: r.kind === 'private.friend.add' ? '好友申请' : r.subType === 'invite' ? '群邀请' : '入群申请',
-          note: [r.user, r.group, new Date(r.time).toLocaleString()].filter(Boolean).join(' · ')
-        });
-      }
-    }
-
-    return list.reverse();
+    const result = await listSocialRequests({
+      platform: account.Platform,
+      botId: String(account.BotId),
+      history: input.history,
+      limit: 200,
+      offset: input.offset
+    });
+    authorize();
+    return result.items.map((r) => ({
+      id: r.id,
+      state: r.state,
+      name: r.kind === 'friend' ? '好友申请' : '群邀请',
+      note: [
+        r.userId,
+        r.groupId,
+        new Date(r.time).toLocaleString(),
+        { pending: '', processing: '处理中', accepted: '已同意', rejected: '已拒绝', unconfirmed: '结果未确认，请在平台核对' }[r.state]
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    }));
   }
   const { Platform, BotId } = account;
+  check(liveRoute(account), '机器人已离线');
+  check(routable(bots, Platform, BotId), '该适配器存在多个账号，无法确认操作目标');
   const event = { Platform, BotId };
   const api = useSocial(event)[0];
 
@@ -126,7 +106,9 @@ export async function social(input: Record<string, any>, authorize: () => void =
   }
 
   if (op === 'friends' || op === 'groups') return (await api.directory(op, authorize)).rows;
-  const context = { ...event, GuildId: group, ChannelId: group };
+  const g = { platform: Platform, botId: String(BotId), groupId: group };
+  const server = ['discord', 'kook', 'qq-bot'].includes(Platform);
+  const context = server ? serverContext(g) : { ...event, GuildId: group, ChannelId: group };
   const member = useMember(context)[0];
   if (op === 'members') {
     if (input.after !== undefined) check(target(input.after), '无效游标');
@@ -135,14 +117,20 @@ export async function social(input: Record<string, any>, authorize: () => void =
     return contactRows(r.data, 'members');
   }
   check(input.confirm === true, '请确认操作');
-  check(!['offline', 'stopped'].includes(account.state), '机器人已离线');
-  check(
-    !['onebot', 'milky'].includes(Platform) || bots.filter((b) => b.Platform === Platform).length === 1,
-    '该适配器存在多个账号，无法确认操作目标'
-  );
-  const pending = requests.get(input.id);
+  if (['kick', 'mute', 'admin', 'card'].includes(op)) {
+    check(!exempt(g, user), '目标为受保护成员', 403);
+    if (server) await verifyServerTarget(g, user, authorize);
+    else if (['onebot', 'milky', 'icqq'].includes(Platform)) {
+      const result = await member.profile({ guildId: group, userId: user });
+      authorize();
+      const identity = result.data;
+      check(result.code === ResultCode.Ok && identity, '无法核对目标成员身份', 409);
+      const demote = op === 'admin' && value === false;
+      const allowed = demote ? ['admin', 'administrator', '管理员'].includes(identity.role) : ordinaryMember(identity.role);
+      check(allowed && !identity.isBot && !identity.isMaster && !exempt(g, user), '成员身份不符或受保护', 403);
+    }
+  }
   const guild = useGuild(context)[0];
-  const request = useRequest(event)[0];
   function operation() {
     switch (op) {
       case 'deleteFriend':
@@ -165,18 +153,6 @@ export async function social(input: Record<string, any>, authorize: () => void =
       case 'admin':
         check(typeof value === 'boolean', '无效管理权限');
         return member.admin({ userId: user, enable: value });
-      case 'decide':
-        check(pending && pending.bot === bot && Date.now() - pending.time < 86400000 && typeof value === 'boolean', '申请已失效');
-        requests.delete(input.id);
-        return pending.kind === 'private.friend.add'
-          ? request.friend({ flag: pending.flag, approve: value })
-          : request.guild({
-              flag: pending.flag,
-              subType: pending.subType,
-              approve: value,
-              guildId: pending.group,
-              filtered: pending.filtered
-            });
       default:
         throw new ConsoleError('不支持的操作');
     }
@@ -192,10 +168,18 @@ export async function social(input: Record<string, any>, authorize: () => void =
   authorize();
   audit('start');
   try {
+    if (op === 'decide') {
+      const receipt = await decideRequest(
+        { platform: Platform, botId: String(BotId), id: input.id, approve: value, confirm: input.confirm },
+        authorize,
+        actor
+      );
+      audit('ok');
+      return receipt;
+    }
     const result = await operation();
     check(result.code === ResultCode.Ok && result.data !== false, '平台未确认成功，请检查机器人权限、连接和适配器支持情况', 502);
   } catch (error) {
-    if (op === 'decide' && pending && pending.bot === bot) requests.set(input.id, pending);
     audit('failed');
     throw error;
   }

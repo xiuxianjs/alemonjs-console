@@ -10,7 +10,7 @@ export function legacyFixture(gid = '909') {
   const save = (path, x) => writeFileSync(join(root, path), JSON.stringify(x));
   writeFileSync(
     join(root, 'config/config.yaml'),
-    'joinRequest:\n  approval: owner\n  buttons: false\nverify:\n  times: 4\n  timeout: 100\n  openGroups: ["909"]\nweb:\n  token: NEVER_IMPORT_THIS\n'
+    'joinRequest:\n  approval: owner\n  buttons: false\n  template: ["申请人：{name}", "风险：{risk}"]\nverify:\n  times: 4\n  timeout: 100\n  openGroups: ["909"]\nweb:\n  token: NEVER_IMPORT_THIS\n'
   );
   const saved = {
     auto: { words: ['示例词'], enabled: true, floodCount: 5, bannedMuteSeconds: 60 },
@@ -41,6 +41,8 @@ export async function testImport(t, { reader, admin, group, withAppContext, api,
     const preview = () => admin('previewLegacyGroup', g);
     const p = await preview();
     assert.equal(p.rules.verify, false);
+    assert.equal(p.rules.welcomeMention,true);
+    assert.equal(p.rules.requestTemplate, '申请人：{name}\n风险：{risk}');
     assert.equal(p.rules.ownerApproval, true);
     assert.equal(p.rules.wordMute, 60);
     assert.equal(p.rules.requestButtons, false);
@@ -65,9 +67,26 @@ export async function testImport(t, { reader, admin, group, withAppContext, api,
     }
     assert.equal((await reader('listSpeakers', g)).total, 1);
     assert.equal((await reader('getGroupRules', g)).revision, 0);
+    const { config } = await import('../lib/app/config.js');
+    const moderators = config().moderators;
+    const { groupActions } = await import('../lib/features/groups/api.js');
+    const temporary = 'migration-moderator';
+    moderators.push(temporary);
+    imports.addHook('afterCreate', 'revoke-migration', () => moderators.splice(moderators.indexOf(temporary), 1));
+    try {
+      await assert.rejects(groupActions.importLegacyGroup.handler({ ...g, confirm: true, fingerprint: p.fingerprint }, { callerApp: temporary }), /授权已失效/);
+      assert.equal(await imports.count({ where: g }), 0);
+      assert.equal((await reader('listSpeakers', g)).total, 1);
+      assert.equal((await reader('getGroupRules', g)).revision, 0);
+    } finally {
+      imports.removeHook('afterCreate', 'revoke-migration');
+      if (moderators.includes(temporary)) moderators.splice(moderators.indexOf(temporary), 1);
+    }
     const result = await Promise.all([apply(), apply()]);
     assert.deepEqual(result[0], result[1]);
     assert.equal(result[0].imported, true);
+    assert.equal(result[0].actor, 'example-admin');
+    await assert.rejects(groupActions.importLegacyGroup.handler({ ...g, confirm: true, fingerprint: 'a'.repeat(64) }, { callerApp: 'example-admin' }), /其他预览/);
     assert.equal(fixture.read(), before);
     await plugin.onDispose();
     await plugin.onReady();
@@ -81,6 +100,16 @@ export async function testImport(t, { reader, admin, group, withAppContext, api,
     );
     assert.equal((await reader('getGroupAccess', g)).admins.length, 0);
     assert.equal((await preview()).imported, true);
+    assert.equal((await preview()).actor, 'example-admin');
+    assert.equal((await reader('getGroupRules', g)).rules.requestTemplate,p.rules.requestTemplate);
+    const migrated=(await db.sql()).imports;
+    const old=structuredClone(result[0]);
+    delete old.rules.requestTemplate;
+    delete old.rules.welcomeMention;
+    await migrated.update({report:JSON.stringify(old)},{where:g});
+    assert.equal((await preview()).rules.requestTemplate,'');
+    assert.equal((await apply()).rules.requestTemplate,'');
+    assert.equal((await reader('getGroupRules', g)).rules.requestTemplate,p.rules.requestTemplate);
     const other = { ...g, groupId: '911' };
     await admin('updateGroupRules', { ...other, revision: 0, patch: { welcome: '保留' }, confirm: true });
     const draft = await admin('previewLegacyGroup', other);

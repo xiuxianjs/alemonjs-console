@@ -1,3 +1,5 @@
+import { listSocialRequests, type RequestQuery, type RequestDecision } from './social-requests.js';
+import { social } from './management.js';
 import { socialCapabilities, useGuildDirectory, ResultCode, type SocialDestination } from 'alemonjs';
 import { config } from '../../app/config.js';
 import { account, validId, hash, owner, type Account } from '../../infrastructure/storage.js';
@@ -6,7 +8,7 @@ import { sql } from '../../infrastructure/sql.js';
 import { platform, type Directory } from '../../infrastructure/platform.js';
 import { mayManage } from '../moderation/index.js';
 import { sync } from './index.js';
-import { available } from './worker.js';
+import { available, routingBlocked } from './worker.js';
 
 export type Push = Account & SocialDestination & { requestId: string; confirm: boolean; text: string };
 type Status = { requestId: string; state: string };
@@ -47,10 +49,28 @@ async function push(input: Push, caller: string): Promise<Status> {
   return { requestId, state: result.state === 'sending' ? 'pending' : result.state };
 }
 export const socialOps = {
+  async listSocialRequests(input: RequestQuery, caller: string) {
+    if (!mayManage(caller)) throw Error('未授权');
+    const page = await listSocialRequests(input);
+    if (!mayManage(caller)) throw Error('未授权');
+    return page;
+  },
+  async decideSocialRequest(input: RequestDecision, caller: string) {
+    const authorize = () => {
+      if (!mayManage(caller)) throw Error('未授权');
+    };
+    authorize();
+    const a = account(input);
+    return (await social(
+      { op: 'decide', bot: JSON.stringify([a.platform, a.botId]), id: input.id, value: input.approve, confirm: input.confirm },
+      authorize,
+      caller
+    )) as { id: string; state: 'accepted' | 'rejected' };
+  },
   async getSocialCapabilities(input: Account) {
     const a = account(input);
     const { features, friendKind, groupKind, partial } = socialCapabilities(a.platform);
-    return { ...a, features, friendKind, groupKind, partial, online: available(a) };
+    return { ...a, features, friendKind, groupKind, partial, online: available(a), routingBlocked: routingBlocked(a) };
   },
   async syncContacts(input: Account & { kind: Directory; groupId?: string }, caller: string) {
     const a = account(input);
@@ -63,8 +83,13 @@ export const socialOps = {
     )
       throw Error('不支持此同步或未授权');
     online(a);
-    const check = () => online(a);
-    const s = await sync(input, kind, () => platform.fetchList(a, kind, groupId, check), check);
+    const check = () => {
+      // Revocation is a local cancellation, not a platform failure.
+      if (!mayManage(caller)) throw Object.assign(Error('同步授权已失效'), { name: 'AbortError' });
+      online(a);
+    };
+    const s = await sync(input, kind, () => platform.fetchList(a, kind, groupId, check), check, 'plugin', caller);
+    check();
     return { total: s.items.length, updatedAt: s.updatedAt, partial: !!s.partial };
   },
   async listPushChannels(input: Account & { guildId: string }) {
@@ -100,10 +125,19 @@ function obj<T extends object>(properties: T, required = Object.keys(properties)
   return { type: 'object' as const, additionalProperties: false as const, properties, required };
 }
 const meta = {
+  listSocialRequests: [
+    '读取好友申请和群邀请',
+    obj({ ...who, history: bool, limit: num, offset: num }, ['platform', 'botId']),
+    obj({
+      total: num,
+      items: { type: 'array' as const, items: obj({ id, time: num, kind: text, userId: text, groupId: text, state: text }) }
+    })
+  ],
+  decideSocialRequest: ['审批好友申请或群邀请', obj({ ...who, id, approve: bool, confirm: bool }), obj({ id, state: text })],
   getSocialCapabilities: [
     '查询账号的通讯录和主动推送能力',
     obj(who),
-    obj({ ...who, features: { type: 'array' as const, items: text }, online: bool, partial: bool, friendKind: text, groupKind: text })
+    obj({ ...who, features: { type: 'array' as const, items: text }, online: bool, routingBlocked: bool, partial: bool, friendKind: text, groupKind: text })
   ],
   syncContacts: [
     '刷新通讯录快照',
@@ -120,7 +154,7 @@ const meta = {
     obj(
       {
         ...who,
-        scope: { ...text, enum: ['user', 'group', 'channel'] },
+        scope: { ...text, enum: ['user', 'group', 'channel','direct'] },
         id,
         guildId: id,
         topic: id,
@@ -143,10 +177,13 @@ export const socialActions = Object.fromEntries(
         description,
         inputSchema,
         outputSchema,
-        effect: method === 'pushMessage' || method === 'syncContacts' ? ('write' as const) : ('read' as const),
+        effect:
+          method === 'pushMessage' || method === 'decideSocialRequest' || method === 'syncContacts'
+            ? ('write' as const)
+            : ('read' as const),
         authorize: (_: unknown, { callerApp }: { callerApp?: string }) =>
           method === 'getSocialCapabilities' ||
-          (method === 'syncContacts'
+          (method === 'syncContacts' || method === 'listSocialRequests' || method === 'decideSocialRequest'
             ? mayManage(callerApp)
             : method === 'listPushChannels'
             ? allowed(callerApp) || mayManage(callerApp)

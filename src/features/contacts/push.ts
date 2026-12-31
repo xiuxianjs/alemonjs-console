@@ -1,3 +1,40 @@
+import { routable, type BotRoute } from '../../infrastructure/routing.js';
+import {
+  dispatchReports,
+  reportAllowed,
+  getContactSyncReportRetention,
+  setContactSyncReportRetention,
+  exportContactSyncReportArchive,
+  cleanContactSyncReports,
+  getContactSyncReportSchedule,
+  setContactSyncReportSchedule,
+  listContactSyncReports,
+  getContactSyncReport,
+  retryContactSyncReport
+} from './report-schedule.js';
+import { notificationReportTables } from './notification-report.js';
+import {
+  listContactSyncNotifications,
+  getContactSyncNotificationStats,
+  exportContactSyncNotifications,
+  retryContactSyncNotifications,
+  getContactSyncNotificationRetention,
+  setContactSyncNotificationRetention
+} from './notification-history.js';
+import {
+  getContactSyncNotification,
+  sendNotification,
+  type Submit,
+  listContactSyncSenders,
+  getContactSyncNotifications,
+  setContactSyncNotifications,
+  dispatchNotifications,
+  noticeAllowed,
+  type NoticeRef
+} from './notifications.js';
+import { getContactSyncPolicy, setContactSyncPolicy, getContactSyncStatus, controlSync, listContactSyncAlerts } from './policy.js';
+import { listContactSyncRecords, getContactSyncDetails, undoContactSync } from './sync-log.js';
+import { resolveContactConflicts, listContactConflicts, getContactProfile, updateContactProfile } from './profile.js';
 import {
   socialCapabilities,
   getPushFormats,
@@ -47,7 +84,7 @@ import {
   delayedAccounts,
   type AudienceFilter
 } from './audience.js';
-import { available } from './worker.js';
+import { available, wakeSync } from './worker.js';
 
 export type PushInput = Account & {
   requestId: string;
@@ -73,6 +110,7 @@ type Delivery = {
   history: { at: number; state: State; detail: string }[];
 };
 type Job = Account & {
+  notice?: NoticeRef;
   requestId: string;
   app?: string;
   createdAt: number;
@@ -108,6 +146,41 @@ type Method =
   | 'importContactBundle'
   | 'previewContactIds'
   | 'importContactIds'
+  | 'exportContactSyncNotificationReport'
+  | 'getContactSyncReportRetention'
+  | 'setContactSyncReportRetention'
+  | 'exportContactSyncReportArchive'
+  | 'cleanContactSyncReports'
+  | 'getContactSyncReportSchedule'
+  | 'setContactSyncReportSchedule'
+  | 'listContactSyncReports'
+  | 'getContactSyncReport'
+  | 'retryContactSyncReport'
+  | 'getContactSyncNotificationStats'
+  | 'exportContactSyncNotifications'
+  | 'retryContactSyncNotifications'
+  | 'getContactSyncNotificationRetention'
+  | 'setContactSyncNotificationRetention'
+  | 'listContactSyncNotifications'
+  | 'getContactSyncNotification'
+  | 'testContactSyncNotification'
+  | 'retryContactSyncNotification'
+  | 'listContactSyncSenders'
+  | 'getContactSyncNotifications'
+  | 'setContactSyncNotifications'
+  | 'getContactSyncPolicy'
+  | 'setContactSyncPolicy'
+  | 'getContactSyncStatus'
+  | 'retryContactSync'
+  | 'acknowledgeContactSyncAlert'
+  | 'listContactSyncAlerts'
+  | 'resolveContactConflicts'
+  | 'listContactSyncRecords'
+  | 'getContactSyncDetails'
+  | 'undoContactSync'
+  | 'listContactConflicts'
+  | 'getContactProfile'
+  | 'updateContactProfile'
   | 'listManualContacts'
   | 'removeManualContacts'
   | 'listContactLists'
@@ -190,13 +263,12 @@ function normalizeTarget(a: Account, t: SocialDestination) {
   return to;
 }
 export const delivery = {
-  async online(j: Job) {
-    if (j.app) return available(j);
-    const bots = (await platform.social({ op: 'bots' })) as { Platform: string; BotId: string; state: string }[];
-    const matches = bots.filter(
-      (b) => b.Platform === j.platform && !['offline', 'stopped', 'connecting', 'reconnecting'].includes(b.state)
-    );
-    return matches.some((b) => String(b.BotId) === j.botId) && (!['onebot', 'milky'].includes(j.platform) || matches.length === 1);
+  async online(j: Job, refresh = true) {
+    if (j.app && !available(j)) return false;
+    const bots = (await platform.social({ op: 'bots', refresh })) as BotRoute[];
+    // Event-only adapters may have no connection snapshot for an observed plugin account.
+    if (j.app && !bots.some((b) => b.Platform === j.platform)) return true;
+    return routable(bots, j.platform, j.botId);
   },
   async prepare(j: Job, target: SocialDestination) {
     const api = useSocial({ Platform: j.platform, BotId: j.botId })[0];
@@ -226,7 +298,10 @@ async function deliver(id: string) {
       error = '插件推送权限已撤销';
       throw Error();
     }
-    if (!(await delivery.online(claimed))) throw Error();
+    // Only local text preparation may use an observed connection. Each actual
+    // bubble below always refreshes, including after a wait or account change.
+    const cached = claimed.items.length > 1 && claimed.types.every((type) => type === 'text');
+    if (!(await delivery.online(claimed, !cached)) && (!cached || !(await delivery.online(claimed)))) throw Error();
     error = '无法准备消息，请检查素材、内容及平台能力';
     const parts = await delivery.prepare(claimed, item.target);
     if (!parts.length || (item.total && item.total !== parts.length)) {
@@ -256,6 +331,13 @@ async function deliver(id: string) {
           return true;
         });
         return;
+      }
+      // Media preparation and earlier bubbles can outlive a connection.
+      error = '账号离线或无法唯一定位';
+      if (!(await delivery.online(claimed))) throw Error();
+      if (claimed.notice && !(await (claimed.notice.report ? reportAllowed : noticeAllowed)(claimed.notice, claimed.requestId))) {
+        error = claimed.notice.report ? '报表计划已变化或授权失效' : '同步通知已失效';
+        throw Error();
       }
       if (!active || !authorized()) {
         error = '服务停止或推送权限已撤销';
@@ -310,7 +392,7 @@ function options(input: Options) {
 function prepareContent(blocks: ReplyBlock[], list: SocialDestination[], formats: Awaited<ReturnType<typeof getPushFormats>>[]) {
   const content = validateSocialBlocks(
     blocks,
-    list.some((t) => t.scope === 'user')
+    list.some((t) => t.scope === 'user'||t.scope==='direct')
   );
   try {
     for (const f of formats) checkPushFormats(f, content);
@@ -436,7 +518,7 @@ async function createDirectory(input: DirectoryInput, app: string | undefined, a
     })
   );
 }
-async function create(input: PushInput, app?: string, authorize: () => void = () => {}) {
+async function create(input: PushInput, app?: string, authorize: () => void = () => {}, notice?: NoticeRef) {
   const a = account(input);
   const { requestId, blocks, scheduleAt, maxRetries } = options(input);
   const { targets } = input;
@@ -463,6 +545,7 @@ async function create(input: PushInput, app?: string, authorize: () => void = ()
     const createdAt = Date.now();
     const j = makeJob(a, app, requestId, createdAt, scheduleAt, maxRetries, content, list);
     authorize();
+    if (notice) j.notice = notice;
     await campaigns.create({ id, owner: owner(a), caller: callerKey(app), createdAt, fingerprint, ...fields(j) });
     return true;
   });
@@ -474,6 +557,7 @@ async function update(method: 'retryPush' | 'cancelPush', input: PushChange, app
   check(validId(input.requestId) && input.confirm === true && Number.isInteger(input.revision), '需要当前记录版本和确认');
   const j = await mutate(jobId(a, app ?? (input as { app?: string }).app, input.requestId), (job) => {
     authorize();
+    check(!job.notice || method !== 'retryPush', job.notice?.report ? '请在定时报表记录中重试' : '请在同步通知记录中重试');
     check(job.revision === input.revision, '推送状态已变化，请刷新', 409);
     let count = 0;
     job.items.forEach((item, i) => {
@@ -520,16 +604,23 @@ export async function getPush(input: PushQuery, app?: string) {
   check(validId(input.requestId), '无效的推送编号');
   return view(await load(jobId(account(input), app ?? (input as { app?: string }).app, input.requestId)));
 }
-export function pushCall(method: Method, input: any, app?: string, authorize: () => void = () => {}) {
+export function pushCall(method: Method, input: any, app?: string, verifySession: () => void = () => {}) {
   check(active, '推送服务尚未启动', 503);
   check(input && typeof input === 'object', '参数无效');
   if (app !== undefined) check(permitted(app), '插件未获推送权限', 403);
+  let needsModerator = false;
+  const authorize = () => {
+    verifySession();
+    if (app === undefined) return;
+    check(permitted(app), '插件推送授权已失效', 403);
+    if (needsModerator) check(config().moderators?.includes(app), '修改名单或频率还需要 moderators 授权', 403);
+  };
   const task = Promise.resolve()
     .then(async () => {
       authorize();
       const manage = () => {
+        needsModerator = true;
         authorize();
-        if (app) check(permitted(app) && config().moderators?.includes(app), '修改名单或频率还需要 moderators 授权', 403);
       };
       switch (method) {
         case 'getPushRate':
@@ -545,7 +636,7 @@ export function pushCall(method: Method, input: any, app?: string, authorize: ()
           return changeContactTemplate(input, manage);
         case 'listContactImports':
           manage();
-          return listContactImports(input,app);
+          return listContactImports(input, app);
         case 'pauseContactImportJob':
           manage();
           return changeContactJobState(input, true, manage, app);
@@ -560,7 +651,7 @@ export function pushCall(method: Method, input: any, app?: string, authorize: ()
           return retryContactImportJob(input, manage, app);
         case 'previewContactCorrections':
           manage();
-          return previewContactCorrections(input,app);
+          return previewContactCorrections(input, app);
         case 'importContactCorrections':
           manage();
           return importContactCorrections(input, manage, app);
@@ -578,7 +669,7 @@ export function pushCall(method: Method, input: any, app?: string, authorize: ()
           return cancelContactImportJob(input, manage, app);
         case 'getContactFailures':
           manage();
-          return getContactFailures(input,app);
+          return getContactFailures(input, app);
         case 'reportContactFailures':
           manage();
           return reportContactFailures(input, manage, app);
@@ -599,6 +690,114 @@ export function pushCall(method: Method, input: any, app?: string, authorize: ()
         case 'importContactIds':
           manage();
           return importContactIds(input, manage, app);
+        case 'getContactSyncReportRetention':
+          manage();
+          return getContactSyncReportRetention(input);
+        case 'setContactSyncReportRetention':
+          manage();
+          return setContactSyncReportRetention(input, manage, app);
+        case 'exportContactSyncReportArchive':
+          manage();
+          return exportContactSyncReportArchive(input);
+        case 'cleanContactSyncReports':
+          manage();
+          return cleanContactSyncReports(input, manage);
+        case 'getContactSyncReportSchedule':
+          manage();
+          return getContactSyncReportSchedule(input);
+        case 'setContactSyncReportSchedule':
+          manage();
+          return setContactSyncReportSchedule(input, manage, app);
+        case 'listContactSyncReports':
+          manage();
+          return listContactSyncReports(input);
+        case 'getContactSyncReport':
+          manage();
+          return getContactSyncReport(input);
+        case 'retryContactSyncReport':
+          manage();
+          return retryContactSyncReport(input, manage, app);
+        case 'exportContactSyncNotificationReport':
+          manage();
+          check(input.format === 'xlsx' || input.format === 'csv', '报表格式请选择 xlsx 或 csv');
+          return notificationReportTables(input, await getContactSyncNotificationStats(input));
+        case 'getContactSyncNotificationStats':
+          manage();
+          return getContactSyncNotificationStats(input);
+        case 'exportContactSyncNotifications':
+          manage();
+          return exportContactSyncNotifications(input);
+        case 'retryContactSyncNotifications':
+          manage();
+          return retryContactSyncNotifications(input, submitNotification, manage, app);
+        case 'getContactSyncNotificationRetention':
+          manage();
+          return getContactSyncNotificationRetention(input);
+        case 'setContactSyncNotificationRetention':
+          manage();
+          return setContactSyncNotificationRetention(input, manage);
+        case 'listContactSyncNotifications':
+          manage();
+          return listContactSyncNotifications(input);
+        case 'getContactSyncNotification':
+          manage();
+          return getContactSyncNotification(input);
+        case 'testContactSyncNotification':
+        case 'retryContactSyncNotification':
+          manage();
+          check('id' in input === (method === 'retryContactSyncNotification'), '通知操作参数无效');
+          return sendNotification(input, submitNotification, manage, app);
+        case 'listContactSyncSenders':
+          manage();
+          return listContactSyncSenders(input);
+        case 'getContactSyncNotifications':
+          manage();
+          return getContactSyncNotifications(input);
+        case 'setContactSyncNotifications':
+          manage();
+          return setContactSyncNotifications(input, manage, app);
+        case 'getContactSyncPolicy':
+          manage();
+          return getContactSyncPolicy(input);
+        case 'setContactSyncPolicy':
+          manage();
+          return setContactSyncPolicy(input, manage);
+        case 'getContactSyncStatus':
+          manage();
+          return getContactSyncStatus(input);
+        case 'retryContactSync':
+          manage();
+          return controlSync(input, true, manage).then((s) => {
+            wakeSync();
+            return s;
+          });
+        case 'acknowledgeContactSyncAlert':
+          manage();
+          return controlSync(input, false, manage);
+        case 'listContactSyncAlerts':
+          manage();
+          return listContactSyncAlerts();
+        case 'resolveContactConflicts':
+          manage();
+          return resolveContactConflicts(input, manage, app);
+        case 'listContactSyncRecords':
+          manage();
+          return listContactSyncRecords(input, app);
+        case 'getContactSyncDetails':
+          manage();
+          return getContactSyncDetails(input, app);
+        case 'undoContactSync':
+          manage();
+          return undoContactSync(input, manage, app);
+        case 'listContactConflicts':
+          manage();
+          return listContactConflicts(input);
+        case 'getContactProfile':
+          manage();
+          return getContactProfile(input);
+        case 'updateContactProfile':
+          manage();
+          return updateContactProfile(input, manage);
         case 'listManualContacts':
           return listManualContacts(input);
         case 'removeManualContacts':
@@ -619,7 +818,7 @@ export function pushCall(method: Method, input: any, app?: string, authorize: ()
           return createDirectory(input, app, authorize);
         case 'getPushCapabilities': {
           const a = account(input);
-          check(['user', 'group', 'channel'].includes(input.scope), '无效推送范围');
+          check(['user', 'group', 'channel','direct'].includes(input.scope), '无效推送范围');
           return getPushFormats(a.platform, a.botId, input.scope);
         }
         case 'createPush':
@@ -634,6 +833,10 @@ export function pushCall(method: Method, input: any, app?: string, authorize: ()
         default:
           throw new ConsoleError('未知推送操作');
       }
+    })
+    .then(result => {
+      if (app !== undefined) authorize();
+      return result;
     })
     .finally(() => jobs.delete(task));
   jobs.add(task);
@@ -658,6 +861,52 @@ export function tickPushes() {
   });
   return running;
 }
+let noticeTimer: ReturnType<typeof setInterval> | undefined;
+let notifying: Promise<void> | undefined;
+const submitNotification: Submit = async (input, ref) => {
+  check(active, '推送服务已停止');
+  // Panel campaigns share the request ID namespace. Never reconcile a foreign receipt.
+  const reconcile = (job: Job | PushRecord) => {
+    const n = job.notice;
+    if (
+      !n ||
+      n.directory !== ref.directory ||
+      n.target !== ref.target ||
+      n.incident !== ref.incident ||
+      n.recovery !== ref.recovery ||
+      n.report !== ref.report ||
+      (n.job && n.job !== ref.job)
+    )
+      return null;
+    return 'state' in job ? job : view(job);
+  };
+  const existing = await (await sql()).campaigns.findByPk(jobId(input, undefined, input.requestId));
+  if (existing) return reconcile(decode(existing));
+  try {
+    return reconcile(await create(input, undefined, () => check(active, '推送服务已停止'), ref));
+  } catch (error) {
+    // A submission error may follow a successful enqueue. Verify the durable job first.
+    if (!active) throw error;
+    const saved = await (await sql()).campaigns.findByPk(jobId(input, undefined, input.requestId));
+    return saved ? reconcile(decode(saved)) : null;
+  }
+};
+export function tickNotifications(now = Date.now()) {
+  if (!active || notifying) return notifying;
+  notifying = dispatchNotifications(submitNotification, now).finally(() => {
+    notifying = undefined;
+  });
+  return notifying;
+}
+let reporting: Promise<void> | undefined;
+let reportTimer: ReturnType<typeof setInterval> | undefined;
+export function tickReports(now = Date.now()) {
+  if (!active || reporting) return reporting;
+  reporting = dispatchReports(submitNotification, now).finally(() => {
+    reporting = undefined;
+  });
+  return reporting;
+}
 export async function startPushes() {
   if (active) return;
   const { campaigns } = await sql();
@@ -671,11 +920,15 @@ export async function startPushes() {
   active = true;
   timer = setInterval(() => void tickPushes()?.catch(() => console.warn('[alemonjs-console] 推送队列处理失败')), 1000);
   timer.unref();
+  reportTimer = setInterval(() => void tickReports()?.catch(() => console.warn('[alemonjs-console] 报表任务检查失败')), 5000).unref();
+  noticeTimer = setInterval(() => void tickNotifications()?.catch(() => console.warn('[alemonjs-console] 同步提醒检查失败')), 5000).unref();
 }
 export async function stopPushes() {
   active = false;
   clearInterval(timer);
-  await Promise.allSettled([...jobs, running, stopContactImports()]);
+  clearInterval(noticeTimer);
+  clearInterval(reportTimer);
+  await Promise.allSettled([...jobs, running, notifying, reporting, stopContactImports()]);
 }
 const descriptions = {
   listContactTemplates: '读取映射模板',
@@ -700,6 +953,41 @@ const descriptions = {
   importContactBundle: '导入通讯录、分组与标签',
   previewContactIds: '批量识别好友和群 ID',
   importContactIds: '导入人工名单',
+  exportContactSyncNotificationReport: '导出同步通知统计报表',
+  getContactSyncReportRetention: '查询报表保留期',
+  setContactSyncReportRetention: '设置报表保留期',
+  exportContactSyncReportArchive: '分页归档报表和投递记录',
+  cleanContactSyncReports: '清理过期报表',
+  getContactSyncReportSchedule: '读取定时报表计划',
+  setContactSyncReportSchedule: '保存定时报表计划',
+  listContactSyncReports: '查询定时报表发送记录',
+  getContactSyncReport: '读取定时报表快照',
+  retryContactSyncReport: '重试定时报表失败对象',
+  getContactSyncNotificationStats: '查询同步通知发送统计',
+  exportContactSyncNotifications: '分页导出通知尝试明细',
+  retryContactSyncNotifications: '批量重试失败通知',
+  getContactSyncNotificationRetention: '读取通知记录保留期',
+  setContactSyncNotificationRetention: '配置通知记录自动清理',
+  listContactSyncNotifications: '分页查询同步通知记录',
+  getContactSyncNotification: '查看通知投递及主备切换记录',
+  testContactSyncNotification: '测试指定对象的通知通道',
+  retryContactSyncNotification: '重试明确失败的通知',
+  listContactSyncSenders: '查询通知发送账号及平台能力',
+  getContactSyncNotifications: '查询同步通知配置',
+  setContactSyncNotifications: '配置同步异常和恢复通知',
+  getContactSyncPolicy: '查询自动同步策略',
+  setContactSyncPolicy: '保存自动同步策略',
+  getContactSyncStatus: '查询同步状态与重试排期',
+  retryContactSync: '重新排期失败的目录',
+  acknowledgeContactSyncAlert: '确认同步异常提醒',
+  listContactSyncAlerts: '查询未确认同步告警',
+  resolveContactConflicts: '批量核对平台与本地字段',
+  listContactSyncRecords: '分页查询同步记录',
+  getContactSyncDetails: '查询同步变更明细',
+  undoContactSync: '撤销本地同步或批量核对',
+  listContactConflicts: '分页查询通讯录本地字段与平台差异',
+  getContactProfile: '读取平台和本地资料差异、分组和标签',
+  updateContactProfile: '修改本地联系人资料、分组和标签',
   listManualContacts: '查询人工名单',
   removeManualContacts: '移除人工名单条目',
   listContactLists: '读取通讯录分组和标签',
@@ -734,6 +1022,26 @@ export const pushActions = Object.fromEntries(
         method === 'inspectContactImport' ||
         method === 'previewContactImport' ||
         method === 'previewContactIds' ||
+        method === 'getContactSyncNotification' ||
+        method === 'exportContactSyncNotificationReport' ||
+        method === 'getContactSyncReportRetention' ||
+        method === 'exportContactSyncReportArchive' ||
+        method === 'getContactSyncReportSchedule' ||
+        method === 'listContactSyncReports' ||
+        method === 'getContactSyncReport' ||
+        method === 'getContactSyncNotificationStats' ||
+        method === 'exportContactSyncNotifications' ||
+        method === 'getContactSyncNotificationRetention' ||
+        method === 'listContactSyncNotifications' ||
+        method === 'listContactSyncSenders' ||
+        method === 'getContactSyncNotifications' ||
+        method === 'getContactSyncPolicy' ||
+        method === 'getContactSyncStatus' ||
+        method === 'listContactSyncAlerts' ||
+        method === 'listContactSyncRecords' ||
+        method === 'getContactSyncDetails' ||
+        method === 'listContactConflicts' ||
+        method === 'getContactProfile' ||
         method === 'listManualContacts' ||
         method === 'listContactLists' ||
         method === 'previewDirectoryPush' ||
@@ -746,6 +1054,7 @@ export const pushActions = Object.fromEntries(
         type: 'object' as const,
         properties: {
           json:
+            method === 'resolveContactConflicts' ||
             method === 'previewContactCorrections' ||
             method === 'importContactCorrections' ||
             method === 'createContactImportJob' ||

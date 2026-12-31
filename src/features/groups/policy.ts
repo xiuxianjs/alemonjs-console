@@ -37,7 +37,7 @@ export async function getJoinPolicy(input: Group) {
   throw Error('策略分页过多');
 }
 const running = new Set<string>();
-export async function setJoinPolicy(input: Group & { id: string; enabled: boolean; confirm: boolean }) {
+export async function setJoinPolicy(input: Group & { id: string; enabled: boolean; confirm: boolean }, _caller?: string, authorize: () => void = () => {}) {
   const g = group(input),
     k = directory(g);
   if (input.confirm !== true || typeof input.enabled !== 'boolean' || running.has(k)) throw Error('请确认操作或等待当前请求完成');
@@ -46,6 +46,7 @@ export async function setJoinPolicy(input: Group & { id: string; enabled: boolea
     const old = await getJoinPolicy(g);
     if (old.shared || old.id !== input.id) throw Error('策略跨群共享或已变更，请在平台核对');
     if (old.enabled === input.enabled) return old;
+    authorize();
     const api = policies(g);
     const r = old.id
       ? await api.update({ id: old.id, enabled: input.enabled })

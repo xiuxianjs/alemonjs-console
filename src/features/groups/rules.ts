@@ -1,3 +1,5 @@
+import {kinds,reportDefaults,validateReport} from './report-settings.js';
+import { checkTemplate } from './request-template.js';
 import { support } from './support.js';
 import { pool, sets } from './quiz.js';
 import { account, hash, validId, type Account } from '../../infrastructure/storage.js';
@@ -17,13 +19,24 @@ export const defaults = {
   remindText: '',
   ownerApproval: false,
   requestButtons: true,
+  requestTemplate: '',
   cards: true,
   autoApprove: false,
   allow: [] as string[],
   chat: false,
+  daily:reportDefaults(),weekly:reportDefaults(),monthly:reportDefaults(),
+  interaction: false,
+  interactionMenu:false, activityRanking:false, memberProfile:false,
+  publicRanking: true,
+  personalStats: true,
+  groupOverview: true,
+  interactionCards: true,
+  interactionZone: 8,
+  rankingSize: 10,
   admins: [] as string[],
   blacklist: [] as string[],
   notify: false,
+  welcomeMention: false,
   welcome: '',
   leave: '',
   verify: false,
@@ -48,11 +61,20 @@ export function group(input: Group) {
   return { ...a, groupId: input.groupId };
 }
 const cache = new Map<string, { revision: number; rules: Rules }>();
+const scheduled=new Map<string,Group>();
+function track(g:Group,r:Rules){
+  if(r.interaction&&kinds.some(k=>r[k].enabled&&r[k].automatic))scheduled.set(directory(g),g);
+  else scheduled.delete(directory(g));
+}
+export function scheduledGroups(){return [...scheduled.values()]}
 export async function loadRules() {
-  cache.clear();
+  cache.clear();scheduled.clear();
   const { rules } = await sql();
-  for (const row of await rules.findAll())
-    cache.set(String(row.get('id')), { revision: Number(row.get('revision')), rules: validate(JSON.parse(String(row.get('body')))) });
+  for (const row of await rules.findAll()){
+    const value=validate(JSON.parse(String(row.get('body'))));
+    cache.set(String(row.get('id')), { revision: Number(row.get('revision')), rules:value });
+    track(group(row.get() as Group),value);
+  }
 }
 export function settings(g: Group) {
   return cache.get(directory(group(g))) ?? { revision: 0, rules: defaults };
@@ -69,12 +91,29 @@ export function validate(patch: Partial<Rules>, base = defaults) {
   )
     throw Error('无效的群配置字段');
   const x = { ...base, ...patch };
+  for(const kind of kinds){
+    x[kind]=validateReport(kind,x[kind]);
+    if(x[kind].enabled&&x[kind].ranking&&!x.publicRanking)throw Error('报表展示排名需要开启公开排名');
+  }
+  checkTemplate(x.requestTemplate);
   if (x.channelId !== '' && !validId(x.channelId)) throw Error('频道 ID 无效');
-  for (const k of ['muteDuring', 'ownerApproval', 'requestButtons', 'cards', 'autoApprove', 'chat', 'notify', 'verify', 'guard'] as const)
+  for (const k of [
+    'welcomeMention',
+    'muteDuring',
+    'ownerApproval',
+    'requestButtons',
+    'cards',
+    'autoApprove',
+    'chat', 'interaction', 'interactionMenu','activityRanking','memberProfile', 'publicRanking', 'personalStats', 'groupOverview', 'interactionCards',
+    'notify',
+    'verify',
+    'guard'
+  ] as const)
     if (typeof x[k] !== 'boolean') throw Error('开关无效');
   for (const s of [x.welcome, x.leave, x.choicePrompt, x.successText, x.timeoutText, x.failKickText, x.remindText])
     if (typeof s !== 'string' || s.length > 500 || s.includes('\0')) throw Error('模板最多 500 字符');
   for (const [n, min, max] of [
+    [x.interactionZone, -12, 14], [x.rankingSize, 3, 10],
     [x.timeout, 30, 86400],
     [x.attempts, 1, 20],
     [x.choiceCount, 4, 12],
@@ -110,7 +149,7 @@ export function validate(patch: Partial<Rules>, base = defaults) {
     exempt: [...new Set(x.exempt)]
   };
 }
-export async function update(input: Change, caller: string) {
+export async function update(input: Change, caller: string, authorize: () => void = () => {}) {
   const g = group(input),
     id = directory(g);
   if (input.confirm !== true) throw Error('请确认修改');
@@ -122,7 +161,9 @@ export async function update(input: Change, caller: string) {
     throw Error('当前平台不支持该自动处置');
   if (!p.approval && (proposed.notify || proposed.autoApprove)) throw Error('当前平台无入群审批');
   if (proposed.channelId && !p.guild) throw Error('该平台无通知频道');
+  if (proposed.interaction && !(proposed.activityRanking || proposed.memberProfile || proposed.publicRanking || proposed.personalStats || proposed.groupOverview || kinds.some(k=>proposed[k].enabled))) throw Error('请至少启用一项群聊互动指令');
   if (p.guild) {
+    if (proposed.interaction && !proposed.channelId) throw Error('群聊互动需指定文字频道');
     if ((proposed.verify || proposed.welcome || proposed.leave) && !proposed.channelId) throw Error('请先选择通知频道');
     if (proposed.channelId && proposed.channelId !== settings(g).rules.channelId) {
       const { listGroupChannels } = await import('./community.js');
@@ -131,6 +172,7 @@ export async function update(input: Change, caller: string) {
   }
   const { rules, db, challenges } = await sql();
   return write(async () => {
+    authorize();
     const old = settings(g);
     if (old.revision !== input.revision) throw Error('配置已更新，请刷新');
     const next = { revision: old.revision + 1, rules: proposed };
@@ -144,8 +186,9 @@ export async function update(input: Change, caller: string) {
           { state: 'cancelled', actor: caller, updatedAt: Date.now() },
           { where: { directory: id, state: ['scheduled', 'sending', 'pending', 'review'] }, transaction }
         );
+      authorize();
     });
-    cache.set(id, next);
+    cache.set(id, next);track(g,next.rules);
     return structuredClone(next);
   });
 }

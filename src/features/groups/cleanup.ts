@@ -7,7 +7,7 @@ import { key, hash, validId } from '../../infrastructure/storage.js';
 import { available } from '../contacts/worker.js';
 import { activityVersion, flushActivity, clearVersions } from '../moderation/index.js';
 import { group, directory, settings, type Group } from './rules.js';
-import { apply, exempt } from './guard.js';
+import { apply, exempt, ordinaryMember } from './guard.js';
 
 type Candidate = { userId: string; name: string; joinedAt: number; lastSeen: number };
 type Plan = { id: string; expiresAt: number; items: Candidate[]; since: number; days: number; total: number };
@@ -43,7 +43,7 @@ async function scan(g: Group, days: number) {
   for (const x of rows) {
     const joinedAt = x.joinedAt || 0,
       lastSeen = seen.get(x.id) || 0;
-    if (!validId(x.id) || x.protected || exempt(g, x.id) || !['member', 'ordinary', 'normal', '成员'].includes(x.role?.toLowerCase() || ''))
+    if (!validId(x.id) || x.protected || exempt(g, x.id) || !ordinaryMember(x.role))
       continue;
     if (joinedAt < since || joinedAt >= cutoff || (days === 0 ? lastSeen >= joinedAt : lastSeen >= cutoff)) continue;
     if (versions.get(x.id) !== activityVersion(g, g.groupId, x.id)) continue;
@@ -99,7 +99,8 @@ export async function resolveCleanup(
           undefined,
           () => valid(u),
           caller,
-          x.joinedAt
+          x.joinedAt,
+          authorized
         );
       }
       results.push({ userId: u, state });

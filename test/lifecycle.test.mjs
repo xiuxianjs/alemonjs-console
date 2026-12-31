@@ -217,6 +217,17 @@ test('operation routes follow plugin lifetime while historical data and executio
     assert.equal(response.status, 200);
     return (await response.json()).data;
   };
+  const contactsOnly = await grant(['view.friends']);
+  assert.equal((await post('statistics', contactsOnly, {accounts:true})).status,403);
+  const observer = await grant(['view.runtime']);
+  assert.equal((await post('runtime-status', observer, {})).status, 200);
+  assert.equal((await post('statistics', observer, {accounts:true})).status, 403);
+  assert.equal((await post('runtime-status', member, {})).status, 403);
+  const analyst = await grant(['view.statistics']);
+  assert.equal((await post('statistics', analyst, {accounts:true})).status,200);
+  assert.equal((await post('statistics', analyst, {platform:'onebot',botId:'42',from:0,until:100})).status,200);
+  assert.equal((await post('statistics',reader,{accounts:true})).status,403);
+  assert.equal((await post('social',analyst,{op:'friends'})).status,403);
   const requestReader = await grant(['view.requests']);
   friendEvent('live-request');
   let applications = [];
@@ -259,7 +270,7 @@ test('operation routes follow plugin lifetime while historical data and executio
   assert.match(JSON.stringify(sent), /历史回调/);
   await mount();
   assert.deepEqual(snapshot(), before);
-  assert.deepEqual(await requests(auth), []);
+  assert.deepEqual(await requests(auth), applications);
   assert.equal((await state({ authorization: reader })).status, 401);
   const editor = await grant(['rules']);
   const oldRules = JSON.parse(before[0]).rules;
@@ -270,6 +281,26 @@ test('operation routes follow plugin lifetime while historical data and executio
   const afterWrite = (await written.json()).data;
   for (const key of ['rules', 'responses', 'workflows', 'assets']) assert.deepEqual(afterWrite[key], [], key);
   assert.equal(matchReply({ MessageText: '/历史' }, 'message.create').text, '原有回复');
+  const listManager = await grant(['contacts.sync', 'contacts.import', 'push.manageLists', 'view.friends']);
+  for (const method of ['listContactSyncSenders', 'getContactSyncNotifications', 'setContactSyncNotifications','listContactSyncNotifications','getContactSyncNotification','testContactSyncNotification','retryContactSyncNotification']) {
+    assert.equal((await post('push', listManager, { method, input: { platform: 'icqq', botId: '42', kind: 'friends' } })).status, 403);
+  }
+  const notificationSender=await grant(['contacts.sync','contacts.import','push.manageLists','view.friends','push.createPush'])
+  for (const method of ['listContactSyncNotifications','getContactSyncNotification','retryContactSyncNotification','getContactSyncNotificationStats','exportContactSyncNotificationReport','retryContactSyncNotifications','exportContactSyncNotifications','setContactSyncNotificationRetention','getContactSyncNotificationRetention']) {
+    assert.equal((await post('push', notificationSender, { method, input: { platform: 'icqq', botId: '42', kind: 'friends' } })).status, 403);
+  }
+  const notificationReviewer=await grant(['contacts.sync','contacts.import','push.manageLists','view.friends','push.createPush','push.history'])
+  assert.equal((await post('push', notificationReviewer, {method:'exportContactSyncNotifications',input:{platform:'icqq',botId:'42',kind:'friends'}})).status,403)
+  assert.equal((await post('push', notificationReviewer, {method:'exportContactSyncNotificationReport',input:{platform:'icqq',botId:'42',kind:'friends',format:'xlsx'}})).status,403)
+  for (const method of ['getContactSyncReportRetention','setContactSyncReportRetention','exportContactSyncReportArchive','cleanContactSyncReports','getContactSyncReportSchedule','setContactSyncReportSchedule','listContactSyncReports','getContactSyncReport','retryContactSyncReport']) {
+    assert.equal((await post('push',notificationReviewer,{method,input:{platform:'icqq',botId:'42',kind:'friends',period:'day'}})).status,403)
+  }
+  for (const method of ['retryPush','cancelPush']){
+    const onlyChange=await grant(['push.'+method]);
+    assert.equal((await post('push',onlyChange,{method,input:{}})).status,403);
+    const onlyRead=await grant(['push.history']);
+    assert.equal((await post('push',onlyRead,{method,input:{}})).status,403);
+  }
   const sender = await grant(['push.createPush']);
   const single = await grant(['push.createPush', 'view.friends']);
   const allFriends = await grant(['push.createPush', 'view.friends', 'push.createDirectoryPush']);
@@ -287,14 +318,29 @@ test('operation routes follow plugin lifetime while historical data and executio
     await resume;
     return [{ key: 'fixture', Platform: 'onebot', BotId: '42', features: ['sendGroup'] }];
   });
+  const { sets } = await (await import('../lib/infrastructure/sql.js')).sql();
+  const reading = Promise.withResolvers();
+  const originalFind = sets.findAll.bind(sets);
+  const find = t.mock.method(sets, 'findAll', async options => {
+    const rows = await originalFind(options);
+    if (options?.group?.includes('botId')) {
+      reading.resolve();
+      await resume;
+    }
+    return rows;
+  });
+  const accounts = fetch(new URL('contacts?kind=accounts', url), { headers: { authorization: single } });
   const pending = post('social', sender, { op: 'sendGroup', bot: 'fixture', group: '9', value: '不能发出', confirm: true });
   try {
     await Promise.race([entered, pending.then((r) => assert.fail('提前返回 ' + r.status))]);
+    await Promise.race([reading.promise, accounts.then(r => assert.fail('账号查询提前返回 ' + r.status))]);
     await authenticate('auth-logout', auth, {});
   } finally {
     release();
     mocked.mock.restore();
+    find.mock.restore();
   }
+  assert.equal((await accounts).status, 401);
   assert.equal((await pending).status, 401);
   assert.equal((await state({ authorization: sender })).status, 401);
   assert.doesNotMatch(JSON.stringify(sent), /不能发出/);

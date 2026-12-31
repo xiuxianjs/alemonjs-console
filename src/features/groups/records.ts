@@ -1,3 +1,4 @@
+import { renderRequest } from './request-template.js';
 import { guildEventDetails, guildRequestDetails } from 'alemonjs';
 import { support } from '../groups/support.js';
 import { ResultCode, useRequest } from 'alemonjs';
@@ -165,26 +166,37 @@ export async function incoming(g: Group, e: Event, manualOnly = false) {
   });
   if (manualOnly) return;
   if (inserted && settings(g).rules.blacklist.includes(userId) && available(g)) {
-    await decide({ ...g, id, approve: false, confirm: true, reason: '本群黑名单' }, 'auto');
+    await decide({ ...g, id, approve: false, confirm: true, reason: '本群黑名单' }, 'auto', 'blacklist');
     return;
   }
   const policy = settings(g).rules;
   if (inserted && policy.autoApprove && policy.allow.includes(userId) && !request.risk && !request.isBot && available(g)) {
-    await decide({ ...g, id, approve: true, confirm: true, reason: '本群审批白名单' }, 'allowlist');
+    await decide({ ...g, id, approve: true, confirm: true, reason: '本群审批白名单' }, 'allowlist', 'allowlist');
     return;
   }
-  if (inserted && policy.notify && policy.cards && policy.requestButtons && policy.chat && g.platform === 'qq-bot') {
+  if (!inserted || !policy.notify) return;
+  const custom = renderRequest(policy.requestTemplate, request);
+  if (policy.cards && policy.requestButtons && policy.chat && g.platform === 'qq-bot') {
     const { transport } = await import('./cards.js');
     await transport.send(
       g,
       {
         title: '收到入群申请',
         subtitle: '请核对申请人及验证信息',
-        rows: [
-          { label: '申请人', value: name },
-          { label: '成员 ID', value: userId },
-          { label: '申请说明', value: detail || '未填写' }
-        ],
+        rows: custom
+          ? [
+              { label: '成员 ID', value: userId },
+              ...custom
+                .split('\n')
+                .filter(Boolean)
+                .slice(0, 10)
+                .map((value) => ({ label: '申请', value }))
+            ]
+          : [
+              { label: '申请人', value: name },
+              { label: '成员 ID', value: userId },
+              { label: '申请说明', value: detail || '未填写' }
+            ],
         buttons: [
           { title: '同意入群', command: '同意 ' + id },
           { title: '拒绝申请', command: '拒绝 ' + id }
@@ -194,32 +206,44 @@ export async function incoming(g: Group, e: Event, manualOnly = false) {
     );
     return;
   }
-  if (inserted && settings(g).rules.notify) await groupPlatform.say(g, '收到入群申请：' + name + '（' + userId + '），请在群管中心审核。');
+  await groupPlatform.say(g, custom || '收到入群申请：' + name + '（' + userId + '），请在群管中心审核。');
 }
-export async function decide(input: Decision, caller: string) {
+export async function decide(input: Decision, caller: string, policy?: 'blacklist' | 'allowlist', authorize: () => void = () => {}) {
   const g = group(input),
     { id, approve, reason = '' } = input;
   if (input.confirm !== true || typeof approve !== 'boolean' || !validId(id) || typeof reason !== 'string' || reason.length > 200)
     throw Error('请确认审批对象和理由');
   if (!available(g)) throw Error('机器人离线或账号不唯一');
   const { requests } = await sql();
-  const now = Date.now();
+  function verify(userId: string, expiresAt: number) {
+    authorize();
+    if (!available(g) || expiresAt <= Date.now()) throw Error('机器人离线或申请已过期');
+    const rules = settings(g).rules;
+    if (policy === 'blacklist' && !rules.blacklist.includes(userId)) throw Error('审批策略已变更');
+    if (policy === 'allowlist' && (!rules.autoApprove || !rules.allow.includes(userId))) throw Error('审批策略已变更');
+    if (approve && rules.blacklist.includes(userId)) throw Error('请先解除本群黑名单');
+  }
   const row = await write(async () => {
+    const now = Date.now();
     const where = { id, directory: directory(g), state: 'pending', expiresAt: { [Op.gt]: now } };
-    if (approve) {
-      const target = await requests.findOne({ where });
-      if (
-        caller === 'allowlist' &&
-        target &&
-        (!settings(g).rules.autoApprove || !settings(g).rules.allow.includes(String(target.get('userId'))))
-      )
-        throw Error('审批策略已变更');
-      if (target && settings(g).rules.blacklist.includes(String(target.get('userId')))) throw Error('请先解除本群黑名单');
-    }
+    const target = await requests.findOne({ where });
+    if (!target) throw Error('申请已过期、已处理或正在审批');
+    const original = target.get() as Record<string, any>;
+    verify(original.userId, Number(original.expiresAt));
     const [claimed] = await requests.update({ state: 'processing', actor: caller, updatedAt: now, reason }, { where });
     if (!claimed) throw Error('申请已过期、已处理或正在审批');
-    return (await requests.findByPk(id))!.get() as Record<string, any>;
+    return original;
   });
+  // Only release the claim before dispatch. A missing platform receipt can never prove non-delivery.
+  try {
+    verify(row.userId, Number(row.expiresAt));
+  } catch (error) {
+    await write(() => requests.update(
+      { state: 'pending', actor: row.actor, reason: row.reason, updatedAt: row.updatedAt },
+      { where: { id, state: 'processing', actor: caller } }
+    ));
+    throw error;
+  }
   let state = 'unconfirmed';
   try {
     const ok = await groupPlatform.decide({
@@ -240,17 +264,23 @@ export async function decide(input: Decision, caller: string) {
 }
 
 // Fetch the full remote list before writing anything. Historical entries never trigger automation.
-export async function syncJoinRequests(input: Group) {
+export async function syncJoinRequests(input: Group, _caller?: string, authorize: () => void = () => {}) {
   const g = group(input);
   if (g.platform !== 'qq-bot' || !available(g)) throw Error('需要在线的 QQ 官方普通群');
+  const check = () => {
+    authorize();
+    if (!available(g)) throw Error('账号不可用');
+  };
   const api = useRequest(context(g))[0];
   const pages = new Set<string>(),
     rows = new Map<string, Record<string, unknown>>();
   let cursor = '';
   for (;;) {
     if (pages.has(cursor) || pages.size >= 100) throw Error('申请列表分页异常');
+    check();
     pages.add(cursor);
     const r = await api.list({ guildId: g.groupId, pagination: { Cursor: cursor, Limit: 50 } });
+    check();
     if (r.code !== ResultCode.Ok || !Array.isArray(r.data?.Items)) throw Error('平台申请列表不可用');
     for (const item of r.data.Items) {
       if ((item.guildId && item.guildId !== g.groupId) || !validId(item.id) || !validId(item.userId)) throw Error('平台申请标识或归属异常');
@@ -286,6 +316,7 @@ export async function syncJoinRequests(input: Group) {
       let inserted = 0;
       const ids = [...rows.keys()];
       for (let i = 0; i < ids.length; i += 100) {
+        check();
         const chunk = ids.slice(i, i + 100);
         const existing = new Set(
           (await requests.findAll({ where: { id: chunk }, attributes: ['id'], transaction })).map((x) => String(x.get('id')))
@@ -294,6 +325,7 @@ export async function syncJoinRequests(input: Group) {
         if (missing.length) await requests.bulkCreate(missing, { transaction });
         inserted += missing.length;
       }
+      check();
       return { total: rows.size, inserted };
     })
   );

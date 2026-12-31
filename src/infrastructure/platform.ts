@@ -6,13 +6,9 @@ export type Batch = { rows: Contact[]; partial: boolean };
 const context = (a: Account) => ({ Platform: a.platform, BotId: a.botId });
 export const friends = new Set(socialPlatforms.filter((p) => socialCapabilities(p).friends));
 export const groups = new Set(socialPlatforms.filter((p) => socialCapabilities(p).groups));
-export const ambiguous = (p: string) => p === 'onebot' || p === 'milky';
-export const restricted = (p: string, k: Directory) => socialCapabilities(p).partial && (p !== 'qq-bot' || k === 'groups');
-export async function discover(): Promise<Account[]> {
-  const accounts = await useConnection({})[0].accounts();
-  return accounts
-    .filter((a) => a.ready || (ambiguous(a.platform) && accounts.some((b) => b.platform === a.platform && a.botId !== b.botId)))
-    .map(({ platform, botId }) => ({ platform, botId }));
+export { ambiguous } from './routing.js';
+export async function discover() {
+  return useConnection({})[0].accounts();
 }
 export async function fetchList(a: Account, kind: Directory, groupId = '', check = () => {}, ordinaryGroup = false): Promise<Batch> {
   const api = useSocial(context(a))[0];

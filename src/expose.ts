@@ -1,3 +1,7 @@
+import { robotStatus } from './features/runtime-status.js';
+import { consoleCatalog, type CatalogQuery } from './features/catalog.js';
+import { workflowHistory, type HistoryQuery } from './features/workflows/history.js';
+import { messageStats, statisticsAccounts, type MessageQuery } from './features/statistics/messages.js';
 import { pushActions } from './features/contacts/push.js';
 import { socialActions } from './features/contacts/social.js';
 import { groupActions } from './features/groups/api.js';
@@ -19,9 +23,13 @@ const row = {
     name: text,
     note: text,
     server: { type: 'boolean' as const },
+    localName: { type: 'boolean' as const },
+    localNote: { type: 'boolean' as const },
     manual: { type: 'boolean' as const },
     role: text,
+    protected: { type: 'boolean' as const },
     scope: text,
+    destination: { ...object, properties: { scope: text, id, guildId: id, topic: id }, required: ['scope', 'id'] },
     lastSeen: number,
     count: number
   },
@@ -61,6 +69,81 @@ export const expose = Expose.create().provide({
     ...pushActions,
     ...socialActions,
     ...groupActions,
+    listConsoleCatalog: {
+      description: '列出自定义指令、事件响应或工作流的基本信息',
+      effect: 'read',
+      inputSchema: {
+        ...object,
+        properties: {
+          kind: { ...text, enum: ['commands', 'events', 'workflows'] },
+          enabled: { type: 'boolean' },
+          search: { ...text, maxLength: 256 },
+          ...page
+        },
+        required: ['kind']
+      },
+      outputSchema: text,
+      authorize: (_, ctx) => mayManage(ctx.callerApp),
+      handler: (input, ctx) => {
+        if (!mayManage(ctx.callerApp)) throw Error('目录查询未授权');
+        return JSON.stringify(consoleCatalog(input as CatalogQuery));
+      }
+    },
+    getWorkflowHistory: {
+      description: '查询工作流执行归档',
+      effect: 'read',
+      inputSchema: {
+        ...object,
+        properties: { all: { type: 'boolean' }, flowId: text, status: { ...text, enum: ['success', 'failed', 'skipped'] }, page: number }
+      },
+      outputSchema: text,
+      authorize: (_, ctx) => mayManage(ctx.callerApp),
+      handler: async (input, ctx) => {
+        const result = await workflowHistory(input as HistoryQuery);
+        if (!mayManage(ctx.callerApp)) throw Error('查询授权已失效');
+        return JSON.stringify(result);
+      }
+    },
+    getRobotStatus: {
+      description: '只读运行状态、账号、应用和今日统计摘要',
+      effect: 'read',
+      inputSchema: { ...object, properties: {} },
+      outputSchema: text,
+      authorize: (_, ctx) => mayManage(ctx.callerApp),
+      handler: async (_, ctx) => {
+        const result = await robotStatus();
+        if (!mayManage(ctx.callerApp)) throw Error('运行状态授权已失效');
+        return JSON.stringify(result);
+      }
+    },
+    listStatisticsAccounts: {
+      description: '列出保留期内有统计数据的机器人',
+      effect: 'read',
+      inputSchema: { ...object, properties: {} },
+      outputSchema: text,
+      authorize: (_, ctx) => mayManage(ctx.callerApp),
+      handler: async (_, ctx) => {
+        const accounts = await statisticsAccounts();
+        if (!mayManage(ctx.callerApp)) throw Error('统计授权已失效');
+        return JSON.stringify(accounts);
+      }
+    },
+    getMessageStatistics: {
+      description: '按机器人和时间段统计消息、活跃用户与指令',
+      effect: 'read',
+      inputSchema: {
+        ...object,
+        properties: { ...owner, from: number, until: number, scope: { ...text, enum: ['private', 'group'] } },
+        required: ['platform', 'botId', 'from', 'until']
+      },
+      outputSchema: text,
+      authorize: (_, ctx) => mayManage(ctx.callerApp),
+      handler: async (input, ctx) => {
+        const result = await messageStats(input as MessageQuery);
+        if (!mayManage(ctx.callerApp)) throw Error('统计授权已失效');
+        return JSON.stringify(result);
+      }
+    },
     listMembers: action('members', '群成员'),
     moderateMember: {
       effect: 'write',

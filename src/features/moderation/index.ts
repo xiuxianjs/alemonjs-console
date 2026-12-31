@@ -1,7 +1,8 @@
 import { support, isChannel } from '../groups/support.js';
 import { ResultCode, useMember } from 'alemonjs';
+import { groupPlatform } from '../groups/platform.js';
 import { markMute } from '../groups/mutes.js';
-import { settings } from '../groups/rules.js';
+import { exempt, ordinaryMember } from '../groups/guard.js';
 import { config } from '../../app/config.js';
 import { account, hash, key, owner, validId, type Account } from '../../infrastructure/storage.js';
 import { sql, write } from '../../infrastructure/sql.js';
@@ -22,6 +23,9 @@ export function mayManage(caller?: string) {
   return !!caller && Array.isArray(allowed) && allowed.includes(caller);
 }
 export const actions = {
+  async role(c: Command) {
+    return groupPlatform.role(c, c.userId);
+  },
   async execute(c: Command) {
     const member = useMember({ Platform: c.platform, BotId: c.botId, GuildId: c.groupId, SpaceId: 'GROUP:' + c.groupId })[0];
     const who = { guildId: c.groupId, userId: c.userId };
@@ -33,6 +37,7 @@ export const actions = {
 const operations = new Map<string, Promise<Receipt>>();
 export async function moderate(c: Command, caller: string): Promise<Receipt> {
   if (!mayManage(caller)) throw Error('调用插件未授权');
+  c = { ...c };
   const a = account(c);
   if (
     c.confirm !== true ||
@@ -49,6 +54,7 @@ export async function moderate(c: Command, caller: string): Promise<Receipt> {
   const task = (async () => {
     const { events } = await sql();
     const previous = await events.findByPk(id);
+    if (!mayManage(caller)) throw Error('调用插件未授权');
     if (previous) {
       if (
         previous.get('groupId') !== c.groupId ||
@@ -64,7 +70,10 @@ export async function moderate(c: Command, caller: string): Promise<Receipt> {
     const snapshot = await getMember(a, c.groupId, c.userId);
     const target = snapshot.target;
     if (!target || Date.now() - snapshot.updatedAt > 3600000 || snapshot.partial) throw Error('缺少近期完整的群成员列表');
-    if (settings(c).rules.admins.includes(c.userId) || /owner|admin|群主|管理员/i.test(target.role ?? '')) throw Error('受保护的群成员');
+    // Legacy snapshots did not persist bot/master flags. Require a fresh sync before using one.
+    if (target.protected == null) throw Error('缺少成员保护信息，请重新同步群成员');
+    const protectedMember = () => target.protected || exempt(c, c.userId) || /owner|admin|群主|管理员/i.test(target.role ?? '');
+    if (protectedMember()) throw Error('受保护的群成员');
     await write(() =>
       events.create({
         id,
@@ -78,16 +87,21 @@ export async function moderate(c: Command, caller: string): Promise<Receipt> {
         state: 'pending'
       })
     );
-    let state = 'unconfirmed';
+    let state = 'skipped';
+    const authorized = () => available(a) && mayManage(caller) && !protectedMember();
     try {
-      if (available(a) && mayManage(caller)) {
+      // The stored role can change while this operation waits for its SQL claim.
+      const role = authorized() ? await actions.role(c).catch(() => 'unknown') : 'unknown';
+      if (ordinaryMember(role) && authorized()) {
         markMute(c, c.userId);
+        state = 'unconfirmed';
         if (await actions.execute(c)) state = 'confirmed';
       }
     } finally {
       await write(() => events.update({ state }, { where: { id } }));
       refreshGroup(a, c.groupId);
     }
+    if (!mayManage(caller)) throw Error('调用插件未授权');
     return { requestId: c.requestId, state };
   })().finally(() => operations.delete(id));
   operations.set(id, task);

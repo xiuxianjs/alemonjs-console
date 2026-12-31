@@ -1,18 +1,8 @@
 import { instance } from './instance.mjs';
-import { writeFileSync } from 'node:fs';
-import { join, dirname } from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { createRequire } from 'node:module';
+import {withChrome} from './chrome.mjs';
 import assert from 'node:assert/strict';
-const cli = join(dirname(createRequire(import.meta.url).resolve('@playwright/cli/package.json')), 'playwright-cli.js');
 const app = await instance(true);
-const run = async (...args) => {
-  const { stdout } = await promisify(execFile)(process.execPath, [cli, '-s=ac' + process.pid, ...args], { cwd: app.dir, timeout: 180000 });
-  if (stdout.includes('### Error'))
-    throw Error(stdout.split('### Error')[1].split('###')[0].slice(0, 550).replaceAll(app.password, '[private]'));
-  return stdout;
-};
+
 try {
   const { authenticate } = await import(new URL('./application/runtime/console/auth.js', import.meta.resolve('alemonjs')));
   const auth = (body) => authenticate('auth-roles', 'Bearer ' + app.token, body);
@@ -33,16 +23,9 @@ try {
       role: v.roles.find((r) => r.name === name).id
     });
   }
-  await run('open', new URL('/', app.url).href, '--browser=chrome');
-  const file = join(app.dir, 'permissions.js');
-  writeFileSync(file, 'async page=>(' + verify.toString() + ')(page,' + JSON.stringify(app.password) + ',' + JSON.stringify(app.url) + ')', {
-    mode: 0o600
-  });
-  const output = await run('run-code', '--filename=' + file);
-  assert.ok(output.includes('permissions passed'));
+  assert.equal(await withChrome(page=>verify(page,app.password,app.url)), 'permissions passed');
   console.log('permissions passed');
 } finally {
-  await run('close').catch(() => {});
   await app.close();
 }
 async function verify(page, password, url) {

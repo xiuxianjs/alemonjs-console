@@ -14,7 +14,7 @@ import { available, refreshGroup } from '../contacts/worker.js';
 import { platform } from '../../infrastructure/platform.js';
 import { groupPlatform, type Event } from './platform.js';
 import { directory, settings, type Group } from './rules.js';
-import { apply, exempt } from './guard.js';
+import { apply, exempt, ordinaryMember } from './guard.js';
 import { getGroupMuteState, checkGroupPermission, setGroupAccess, platformAction, listPlatformBlacklist } from './access.js';
 import { previewCleanup, resolveCleanup } from './cleanup.js';
 import { records, decide } from './records.js';
@@ -41,7 +41,8 @@ export function getGroupHelp(g: Group) {
     text:
       !support(g.platform).managed && support(g.platform).events
         ? [
-            '群管统计' + (support(g.platform).recall ? '、撤回' : '') + (support(g.platform).room ? '' : '、群信息、成员、刷新成员'),
+            '/管理帮助 · 管理指令请加 /管理 前缀',
+            '统计' + (support(g.platform).recall ? '、撤回' : '') + (support(g.platform).room ? '' : '、群信息、成员、刷新成员'),
             ...(support(g.platform).joinEvents
               ? ['进群验证、验证状态、绕过验证 ID' + (!support(g.platform).room || support(g.platform).memberInfo ? '、重新验证 ID' : '')]
               : []),
@@ -57,10 +58,10 @@ export function getGroupHelp(g: Group) {
   };
 }
 const help = [
-  '群信息、群管统计、撤回、开关 开/关、违禁词 添加/删除/清空、刷屏设置 10 8 600',
+  '群信息、统计、撤回、开关 开/关、违禁词 添加/删除/清空、刷屏设置 10 8 600',
   '进群验证 开/关、验证状态、重新验证 ID、绕过验证 ID',
   '面板、发言榜 7、潜水榜 7、查昵称 ID、自动审批、自动审批 开启或关闭',
-  '群管帮助 · 管理指令请加 /群管 前缀',
+  '/管理帮助 · 管理指令请加 /管理 前缀',
   '禁言 ID 10m、解禁 ID、踢人 ID、全员禁言、解除全员禁言、禁言状态',
   '拉黑 ID、解除拉黑 ID、黑名单、管理员、授权 ID、撤权 ID',
   '平台黑名单、平台拉黑 ID、平台解除拉黑 ID',
@@ -94,13 +95,20 @@ async function resolve(g: Group, e: Event, args: string[], index: string) {
   if (!validId(id)) throw Error('请提供成员 ID');
   return id;
 }
+// Avoid matching everyday messages such as “管理员在吗” when parsing group commands.
+const chatCommands = new Set(
+  ('帮助 我的openid 统计 群信息 撤回 开关 进群验证 开启验证 关闭验证 违禁词 刷屏设置 验证状态 重新验证 绕过验证 ' +
+    '面板 发言榜 潜水榜 自动审批 查昵称 管理员 黑名单 平台黑名单 禁言状态 刷新成员 成员 入群申请 同意 通过 拒绝 ' +
+    '确认清理 取消清理 全员禁言 解除全员禁言 授权 撤权 拉黑 解除拉黑 平台拉黑 平台解除拉黑 禁言 解禁 踢人').split(' ')
+);
+const cleanupCommand = /^(?:查看|清理)(从未|\d+天未)发言的人$/;
 export async function handleChat(g: Group, u: string, e: Event, buttonKey?: string) {
   const raw = String(e.MessageText || '')
     .trim()
-    .replace(/^[#/]群成员(?=\s|$)/, '/群管成员')
-    .replace(/^[#/](群信息|入群申请|进群验证|(?:查看|清理)(?:从未|\d+天未)发言的人)(?=\s|$)/, '/群管$1');
-  const match = /^[#/]?群管\s*(\S*)\s*(.*)$/u.exec(raw);
-  if (!match) return false;
+    .replace(/^\/群成员(?=\s|$)/, '/管理成员')
+    .replace(/^\/(群信息|入群申请|进群验证|(?:查看|清理)(?:从未|\d+天未)发言的人)(?=\s|$)/, '/管理$1');
+  const match = /^\/管理\s*(\S*)\s*(.*)$/u.exec(raw);
+  if (!match || (match[1] && !chatCommands.has(match[1]) && !cleanupCommand.test(match[1]))) return false;
   const actor = 'chat:' + u,
     cmd = match[1],
     args = match[2] ? match[2].split(/\s+/) : [],
@@ -112,11 +120,16 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
   seen.set(key, Date.now());
   if (seen.size > 2000) seen.delete(seen.keys().next().value!);
   const { revision, rules } = settings(g);
-  const current = () => settings(g).revision === revision && available(g);
+  let expectedRevision = revision;
+  const current = () => settings(g).revision === expectedRevision && available(g);
+  const authorize = () => {
+    if (!current()) throw Error('本群权限已变更');
+  };
   const permission = async () => {
     if (!current()) return '';
     if (e.IsMaster === true) return 'owner';
     const auth = await checkGroupPermission({ ...g, userId: u });
+    if (!current()) return '';
     if (auth.canGrant) return 'owner';
     if (auth.canManage) return 'admin';
     return '';
@@ -144,8 +157,8 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
     if (rules.ownerApproval && auth !== 'owner' && ['入群申请', '同意', '通过', '拒绝'].includes(cmd))
       return '本群仅群主或机器人主人可以审批';
     const save = async (patch: Partial<Rules>) => update({ ...g, revision, patch, confirm: true }, actor);
-    if (cmd === '撤回') return (await recallGroupReply({ ...g, confirm: true }, actor)).state;
-    if (cmd === '统计' || cmd === '群管统计') {
+    if (cmd === '撤回') return (await recallGroupReply({ ...g, confirm: true }, actor, authorize)).state;
+    if (cmd === '统计') {
       const s = await groupStats(g);
       return (
         '禁言 ' +
@@ -179,7 +192,7 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
           { label: '累计禁言 / 移出', value: stats.muted + ' / ' + stats.kicked }
         ],
         buttons: [
-          { title: '群管面板', command: '面板' },
+          { title: '管理面板', command: '面板' },
           { title: '查看成员', command: '成员' }
         ]
       };
@@ -205,7 +218,7 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
         const code = randomUUID().slice(0, 8);
         if (clearWords.size >= 500) clearWords.delete(clearWords.keys().next().value!);
         clearWords.set(key, { revision, until: Date.now() + 300000, code });
-        return '五分钟内发送 /群管违禁词 确认清空 ' + code;
+        return '五分钟内发送 /管理违禁词 确认清空 ' + code;
       }
       if (operation === '确认清空') {
         const saved = clearWords.get(key);
@@ -220,7 +233,7 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
     }
     if (cmd === '刷屏设置') {
       if (!args.length) return rules.floodSeconds + ' 秒内允许 ' + rules.floodCount + ' 条，禁言 ' + rules.floodMute + ' 秒';
-      if (args.length !== 3 || !args.every((x) => /^\d+$/.test(x))) return '格式为 /群管刷屏设置 10 8 600';
+      if (args.length !== 3 || !args.every((x) => /^\d+$/.test(x))) return '格式为 /管理刷屏设置 10 8 600';
       const [floodSeconds, floodCount, floodMute] = args.map(Number);
       await save({ floodSeconds, floodCount, floodMute });
       return '本群刷屏设置已更新';
@@ -247,15 +260,15 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
     if (cmd === '重新验证' || cmd === '绕过验证') {
       const userId = await resolve(g, e, args, memberIndex);
       if (userId === u || !current()) return '不可操作此成员';
-      const r = await (cmd === '重新验证' ? restartVerification : bypassVerification)({ ...g, userId, confirm: true }, actor);
+      const r = await (cmd === '重新验证' ? restartVerification : bypassVerification)({ ...g, userId, confirm: true }, actor, authorize);
       return r.state === 'passed' ? '已人工放行' : r.state === 'pending' ? '已重新发送验证题' : '发题未确认，请人工复核';
     }
     if (cmd === '自动审批' && args.length) {
       if (auth !== 'owner') return '仅群主或机器人主人可调整平台自动审批';
-      if (!['开启', '关闭', '开', '关'].includes(args[0])) return '请使用 /群管自动审批 开启 或 关闭';
+      if (!['开启', '关闭', '开', '关'].includes(args[0])) return '请使用 /管理自动审批 开启 或 关闭';
       const old = await getJoinPolicy(g);
       if (!current()) return '权限已变更';
-      await setJoinPolicy({ ...g, id: old.id, enabled: args[0].startsWith('开'), confirm: true });
+      await setJoinPolicy({ ...g, id: old.id, enabled: args[0].startsWith('开'), confirm: true }, actor, authorize);
     }
     if (['面板', '发言榜', '潜水榜', '自动审批'].includes(cmd)) {
       const view = cmd === '面板' || cmd === '群信息' ? 'panel' : cmd === '自动审批' ? 'policy' : cmd === '发言榜' ? 'ranking' : 'inactive';
@@ -342,16 +355,18 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
             reason: args.slice(1).join(' '),
             confirm: true
           },
-          actor
+          actor,
+          undefined,
+          authorize
         )
       ).state;
-    const clean = /^(?:查看|清理)(从未|\d+天未)发言的人$/.exec(cmd);
+    const clean = cleanupCommand.exec(cmd);
     if (clean) {
       const plan = await previewCleanup({ ...g, days: clean[1] === '从未' ? 0 : parseInt(clean[1]) || -1 }, actor);
       return [
         '符合条件 ' + plan.total + ' 人，本批 ' + plan.items.length + ' 人',
         ...plan.items.map((x) => x.name + ' ' + x.userId),
-        plan.items.length ? '/群管确认清理 ' + plan.id + '\n五分钟内有效，取消请发 /群管取消清理 ' + plan.id : ''
+        plan.items.length ? '/管理确认清理 ' + plan.id + '\n五分钟内有效，取消请发 /管理取消清理 ' + plan.id : ''
       ].join('\n');
     }
     if (cmd === '确认清理' || cmd === '取消清理') {
@@ -363,7 +378,7 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
       return result.cancelled ? '已取消清理' : result.items.map((x) => x.userId + ' ' + x.state).join('\n');
     }
     if (cmd === '全员禁言' || cmd === '解除全员禁言')
-      return (await platformAction({ ...g, action: cmd === '全员禁言' ? 'muteAll' : 'unmuteAll', requestId: key, confirm: true }, actor))
+      return (await platformAction({ ...g, action: cmd === '全员禁言' ? 'muteAll' : 'unmuteAll', requestId: key, confirm: true }, actor, authorize))
         .state;
     if (!['授权', '撤权', '拉黑', '解除拉黑', '平台拉黑', '平台解除拉黑', '禁言', '解禁', '踢人'].includes(cmd))
       return getGroupHelp(g).text;
@@ -371,21 +386,22 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
     if (target === u || target === g.botId || !current()) throw Error('无法操作此成员');
     if (cmd === '授权' || cmd === '撤权') {
       if (auth !== 'owner') return '仅群主或机器人主人可授权';
-      await setGroupAccess({ ...g, list: 'admins', userId: target, enabled: cmd === '授权', revision, confirm: true }, actor);
+      await setGroupAccess({ ...g, list: 'admins', userId: target, enabled: cmd === '授权', revision, confirm: true }, actor, authorize);
       return '本群管理员已更新';
     }
     if (cmd.startsWith('平台'))
       return (
-        await platformAction({ ...g, action: cmd === '平台拉黑' ? 'ban' : 'unban', userId: target, requestId: key, confirm: true }, actor)
+        await platformAction({ ...g, action: cmd === '平台拉黑' ? 'ban' : 'unban', userId: target, requestId: key, confirm: true }, actor, authorize)
       ).state;
     if (cmd === '解除拉黑') {
-      await setGroupAccess({ ...g, list: 'blacklist', userId: target, enabled: false, revision, confirm: true }, actor);
+      await setGroupAccess({ ...g, list: 'blacklist', userId: target, enabled: false, revision, confirm: true }, actor, authorize);
       return '已解除本群拉黑';
     }
     if (exempt(g, target)) return '受保护成员';
     if (cmd === '拉黑') {
-      if (!['member', 'normal', 'ordinary', '成员'].includes(await groupPlatform.role(g, target))) return '无法确认普通成员身份';
-      await setGroupAccess({ ...g, list: 'blacklist', userId: target, enabled: true, revision, confirm: true }, actor);
+      if (!ordinaryMember(await groupPlatform.role(g, target))) return '无法确认普通成员身份';
+      const updated = await setGroupAccess({ ...g, list: 'blacklist', userId: target, enabled: true, revision, confirm: true }, actor, authorize);
+      expectedRevision = updated.revision;
     }
     const action = cmd === '禁言' ? 'mute' : cmd === '解禁' ? 'unmute' : 'kick';
     const state = await apply(
@@ -396,9 +412,12 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
       action,
       action === 'mute' ? seconds(args[0]) : 0,
       key,
-      e,
-      () => (cmd === '拉黑' ? settings(g).rules.blacklist.includes(target) : current() && (!muteId || canUndo(g, target, muteId))),
-      actor
+      // The incoming message identifies the operator, not the member being moderated.
+      undefined,
+      () => current() && (cmd !== '拉黑' || settings(g).rules.blacklist.includes(target)) && (!muteId || canUndo(g, target, muteId)),
+      actor,
+      undefined,
+      async () => !!(await permission())
     );
     if ((state === 'confirmed' && cmd === '禁言') || cmd === '拉黑') {
       const undo = cmd === '禁言' ? '解禁' : '解除拉黑';

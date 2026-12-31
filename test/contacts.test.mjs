@@ -1,5 +1,6 @@
 import test from 'node:test';
-import { execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
+import { execFile } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { instance } from './instance.mjs';
 test('运营控制台', async (t) => {
@@ -52,7 +53,19 @@ test('运营控制台', async (t) => {
       if(page.items[0]?.name!=='柠檬')throw Error('unreadable');
       const {getConfig,shutdownLogger}=await import(${JSON.stringify(import.meta.resolve('alemonjs'))});
       getConfig().dispose();await shutdownLogger();`;
-    execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: app.dir, timeout: 10000 });
+    await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script], { cwd: app.dir, timeout: 10000 });
+  });
+  await t.test('控制台手动同步尊重 Hook 当前批次的部分结果，不删除缺席的好友', async () => {
+    fixture.batch = { rows: [{ id: '20', name: '部分结果', note: '' }], partial: true };
+    const [status, { data }] = await api('friends', 'POST');
+    assert.equal(status, 200);
+    assert.equal(data.partial, true);
+    assert.deepEqual(data.items.map((x) => x.id).sort(), ['19', '20']);
+    delete fixture.batch;
+    assert.deepEqual(
+      (await api('friends', 'POST'))[1].data.items.map((x) => x.id),
+      ['19']
+    );
   });
   await t.test('并发合并、失败保留及多账号保护', async () => {
     let calls = 0;
@@ -89,12 +102,48 @@ test('运营控制台', async (t) => {
     const page = await listRecent(a);
     assert.equal(page.items[0]?.id, '7');
     assert.ok(!JSON.stringify(page).includes('SECRET_TEXT'));
-    remember(a, 'user', '19', '柠檬');
-    remember(a, 'group', '19', '测试群');
-    remember(a, 'group', '19', '测试群');
+    remember(a, 'user', '19', '柠檬', '', '', { scope: 'user', id: '19' });
+    remember(a, 'group', '19', '测试群', '', '', { scope: 'group', id: '19' });
+    remember(a, 'group', '19', '测试群', '', '', { scope: 'group', id: '19' });
     await flush();
     const s = await list('recent', a);
     assert.equal(s.total, 3);
     assert.equal(s.items.find((i) => i.scope === 'group').count, 2);
+    const { sql } = await import('../lib/infrastructure/sql.js');
+    const { entries } = await sql();
+    entries.addHook('beforeBulkCreate', 'fail-recent', () => {
+      throw Error('simulated failure');
+    });
+    try {
+      remember(a, 'user', '19', '柠檬', '', '', { scope: 'user', id: '19' });
+      await flush();
+    } finally {
+      entries.removeHook('beforeBulkCreate', 'fail-recent');
+    }
+    remember(a, 'user', '19', '新名称', '', '', { scope: 'user', id: '19' });
+    await flush();
+    const recent = (await listRecent(a)).items.find((i) => i.scope === 'user' && i.id === '19');
+    assert.equal(recent.count, 3);
+    assert.equal(recent.name, '新名称');
+    const msg = { name: 'private.message.create', Platform: 'onebot', BotId: '42', UserId: '19', MessageId: 'private-receipt' };
+    const ingest = (extra = {}) => handler({ ...msg, ...extra }, async () => {});
+    await ingest();
+    await ingest();
+    await flush();
+    await ingest();
+    await ingest({ IsBot: true, MessageId: 'bot' });
+    await ingest({ name: 'message.create', ChannelId: '19' });
+    await flush();
+    const final = (await listRecent(a)).items.filter((i) => i.id === '19');
+    assert.equal(final.find((i) => i.scope === 'group').count, 3);
+    assert.equal(final.find((i) => i.scope === 'user').count, 4);
+    assert.equal(final.find((i) => i.scope === 'user').name, '新名称');
+    assert.ok(!JSON.stringify(final).includes('private-receipt'));
+    remember(a, 'user', '19', '缺少目标');
+    await flush();
+    const separate = (await listRecent(a)).items.filter(i => i.id === '19' && i.scope === 'user');
+    assert.equal(separate.length, 2);
+    assert.equal(separate.find(i => !i.destination).count, 1);
+    assert.equal(separate.find(i => i.destination).count, 4);
   });
 });

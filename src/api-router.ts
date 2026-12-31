@@ -1,14 +1,17 @@
+import { routable, type BotRoute } from './infrastructure/routing.js';
+import { requestAccounts } from './features/contacts/social-requests.js';
+import { socialCapabilities } from 'alemonjs';
 import { mergedDirectory } from './features/contacts/manual.js';
 import { cardSources } from './panel-access.js';
 import Router from 'koa-router';
 import { requirePanelSession, registerPanelRoutes } from 'alemonjs/panel';
 import { directoryAccess, registerOperations, panelEndpoints } from './operations.js';
 import { list, sync } from './features/contacts/index.js';
-import { platform as adapter, restricted } from './infrastructure/platform.js';
-import { read, validId, withActivity, savedAccounts, account, type Contact } from './infrastructure/storage.js';
+import { platform as adapter } from './infrastructure/platform.js';
+import { read, validId, withActivity, savedAccounts, account } from './infrastructure/storage.js';
 import { recentEnabled } from './app/lifecycle.js';
 
-type Bot = { Platform: string; BotId: string; key: string; features: string[]; state: string };
+type Bot = BotRoute & { key: string; features: string[] };
 export const koaRouter = new Router();
 
 const actionLabels: Record<string, string> = {
@@ -44,6 +47,7 @@ const actionLabels: Record<string, string> = {
 const multiplexed = new Set(['platformAction', 'communityAction']);
 const groupRoutes: Record<string, string> = {
   'POST /api/groups/knownGroups': 'view.moderation',
+  'POST /api/groups/previewReport': 'groups.getGroupReport',
   'POST /api/groups/previewCard': 'groups.getGroupCard'
 };
 for (const method of Object.keys(groupActions)) {
@@ -65,6 +69,8 @@ declare('页面与数据', {
   'view.friends': '好友列表',
   'view.groups': '群组与成员',
   'view.requests': '申请列表',
+  'view.runtime': '运行状态、账号、应用与今日汇总',
+  'view.statistics': '消息、活跃用户与指令统计',
   'view.moderation': '群管中心与群列表'
 });
 declare('自动化', { 'flow-history': '查看执行记录', 'flow-preview': '试运行工作流' });
@@ -76,7 +82,7 @@ declare('推送', {
 });
 declare('指令与素材', {
   rules: '编辑指令',
-  'rules-import': '导入指令（同时选择编辑指令，包含素材时还需上传素材）',
+  'rules-import': '导入指令（同时选择编辑指令，新增素材需上传权限）',
   'rules-export': '导出指令',
   permission: '设置指令权限',
   upload: '上传素材'
@@ -131,8 +137,22 @@ koaRouter.all('/api/contacts', async (ctx) => {
   ctx.set('Cache-Control', 'no-store');
   try {
     if (ctx.method === 'GET' && ctx.query.kind === 'accounts') {
+      if (ctx.query.requests === 'true') {
+        requirePanelSession(ctx, 'view.requests');
+        const data = await requestAccounts();
+        requirePanelSession(ctx, 'view.requests');
+        ctx.body = { data };
+        return;
+      }
       directoryAccess(ctx, true);
-      ctx.body = { data: await savedAccounts() };
+      const accounts = await savedAccounts();
+      directoryAccess(ctx, true);
+      ctx.body = {
+        data: accounts.map((a) => ({
+          ...a,
+          features: socialCapabilities(a.platform).features.filter((k) => ['friends', 'groups', 'members'].includes(k))
+        }))
+      };
       return;
     }
     const { kind, groupId = '', platform, botId, search = '', offset = '0', limit = '50' } = ctx.query;
@@ -154,28 +174,30 @@ koaRouter.all('/api/contacts', async (ctx) => {
       Number(limit) > 200
     )
       return ctx.throw(400);
-    requirePanelSession(ctx, kind === 'members' ? 'view.groups' : 'view.' + kind);
+    const authorize = () => {
+      requirePanelSession(ctx, kind === 'members' ? 'view.groups' : 'view.' + kind);
+      if (ctx.method === 'POST') requirePanelSession(ctx, 'contacts.sync');
+    };
+    authorize();
     const a = account({ platform, botId });
     if (ctx.method === 'POST') {
       if (kind === 'recent') return ctx.throw(405);
-      const authorize = () => requirePanelSession(ctx, 'contacts.sync');
-      authorize();
-      const bots = (await remote(adapter.social({ op: 'bots' }))) as Bot[];
+      const bots = (await remote(adapter.social({ op: 'bots', refresh: true }))) as Bot[];
       const bot = bots.find((b) => b.Platform === a.platform && String(b.BotId) === a.botId);
-      if (!bot || !bot.features.includes(kind) || ['offline', 'stopped'].includes(bot.state)) return ctx.throw(409);
-      if (['onebot', 'milky'].includes(platform) && bots.filter((b) => b.Platform === platform).length !== 1) return ctx.throw(409);
+      if (!bot?.features.includes(kind) || !routable(bots, a.platform, a.botId)) return ctx.throw(409);
       authorize();
-      const synced = await sync({ ...a, groupId }, kind, async () => {
-        const batch =
-          kind === 'members'
-            ? await remote(adapter.fetchList(a, kind, groupId, authorize))
-            : {
-                rows: (await remote(adapter.social({ op: kind, bot: bot.key }, authorize))) as Contact[],
-                partial: restricted(platform, kind)
-              };
-        authorize();
-        return batch;
-      });
+      const synced = await sync(
+        { ...a, groupId },
+        kind,
+        async () => {
+          // Manual refresh and background sync must retain the same per-response partial flag.
+          const batch = await remote(adapter.fetchList(a, kind, groupId, authorize));
+          authorize();
+          return batch;
+        },
+        authorize,
+        'panel'
+      );
       const snapshot = kind === 'members' ? synced : await mergedDirectory(a, kind);
       ctx.body = { data: kind === 'members' ? { ...snapshot, items: await withActivity(a, groupId, snapshot.items) } : snapshot };
     } else if (ctx.method === 'GET' && ctx.query.all === '1') {
@@ -189,6 +211,7 @@ koaRouter.all('/api/contacts', async (ctx) => {
         }
       };
     } else ctx.throw(405);
+    authorize();
   } catch (error) {
     const status = (error as { status?: number }).status || 503;
     ctx.status = status;
@@ -218,7 +241,7 @@ koaRouter.post('/api/groups/:method', async (ctx) => {
       ctx.body = { data: await knownGroups() };
       return;
     }
-    if (method !== 'previewCard' && !Object.hasOwn(operations, method)) return ctx.throw(404);
+    if (method !== 'previewCard' && method !== 'previewReport' && !Object.hasOwn(operations, method)) return ctx.throw(404);
     if (!ctx.is('application/json')) return ctx.throw(400);
     const body = (ctx.request as { body?: unknown }).body;
     let value = body;
@@ -247,11 +270,21 @@ koaRouter.post('/api/groups/:method', async (ctx) => {
       return requirePanelSession(ctx, 'groups.' + method + '.' + action);
     };
     const actor = authorize();
+    if(method==='previewReport'){
+      const {card}=await call('getGroupReport',value,'console',authorize) as {card:Card};
+      const image=await renderCard(card,'群聊互动');
+      authorize();
+      ctx.type='image/png';
+      ctx.body=image;
+      return;
+    }
     if (method === 'previewCard') {
-      const card = (await call('getGroupCard', value, 'console')) as Card;
+      const card = (await call('getGroupCard', value, 'console', authorize)) as Card;
       ctx.set('Cache-Control', 'no-store');
       ctx.type = 'image/png';
-      ctx.body = await renderCard(card);
+      const image = await renderCard(card);
+      authorize();
+      ctx.body = image;
       return;
     }
     ctx.body = { data: await call(method as keyof typeof operations, value, 'console:' + actor.id.slice(0, 24), authorize) };

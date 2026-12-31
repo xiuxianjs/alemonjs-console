@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
 export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope, db }) {
+  const { getConfigValue: hostConfig } = await import('alemonjs');
+  const fixtureOptions = hostConfig()['alemonjs-console'];
+  // The adapter fixtures run callbacks inside a separate framework scope. Mirror the live authorization list there.
+  function runAdapter(scope, fn) {
+    return runtimeScope.run(scope, () => {
+      hostConfig()['alemonjs-console'] = fixtureOptions;
+      return fn();
+    });
+  }
   const api = await import('alemonjs-console/client');
   const { groupPlatform } = await import('../lib/features/groups/platform.js');
   const { tick } = await import('../lib/features/groups/engine.js');
@@ -26,11 +35,11 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
   };
   for (const k of ['decide', 'info', 'role', 'punish']) {
     const fn = groupPlatform[k];
-    groupPlatform[k] = (...args) => runtimeScope.run(scope, () => fn(...args));
+    groupPlatform[k] = (...args) => runAdapter(scope, () => fn(...args));
   }
-  groupPlatform.say = async (g, text, event, quiz) => {
+  groupPlatform.say = async (g, text, event, quiz, welcomeUser) => {
     sent.push({ g, text });
-    return delivered && runtimeScope.run(scope, () => actualSay(g, text, event, quiz));
+    return delivered && runtimeScope.run(scope, () => actualSay(g, text, event, quiz, welcomeUser));
   };
   const event = async (name, user, extra = {}) => {
     let passed = 0;
@@ -48,12 +57,59 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
   const records = async () => (await admin('listVerifications')).items;
   const verify = async (id) => (await records()).find((r) => r.userId === id);
   const answer = () => sent.at(-1).text.match(/入群验证 ([A-Z0-9]+)/)[1];
+  await t.test('群管操作通过入口后撤销授权，执行前再次校验', async () => {
+    const { groupActions } = await import('../lib/features/groups/api.js');
+    const { config } = await import('../lib/app/config.js');
+    const moderators = config().moderators;
+    const actor = { callerApp: 'temporary-moderator' };
+    moderators.push(actor.callerApp);
+    const action = groupActions.updateGroupRules;
+    const input = { ...group, groupId: 'revoked', confirm: true, revision: 0, patch: { guard: true } };
+    assert.equal(action.authorize(input, actor), true);
+    const pending = action.handler(input, actor);
+    moderators.pop();
+    await assert.rejects(pending, /群管授权已失效/);
+    assert.equal((await reader('getGroupRules', { groupId: input.groupId })).revision, 0);
+  });
+  await t.test('分群授权写入事务中撤权时回滚，群管调用落库后撤权时不发动作', async t => {
+    const { groupActions } = await import('../lib/features/groups/api.js');
+    const { config } = await import('../lib/app/config.js');
+    const { rules, logs } = await db.sql();
+    const { moderators } = config();
+    const actor = { callerApp: 'mid-write' };
+    const revoke = () => {
+      if (moderators.includes(actor.callerApp)) moderators.splice(moderators.indexOf(actor.callerApp), 1);
+    };
+    const g = { ...group, groupId: '957' };
+    for (const model of [rules, logs]) {
+      const create = model.create;
+      t.mock.method(model, 'create', async function (...args) {
+        const row = await create.apply(this, args);
+        if (row.get('groupId') === g.groupId) revoke();
+        return row;
+      });
+    }
+    try {
+      moderators.push(actor.callerApp);
+      await assert.rejects(groupActions.setGroupAccess.handler({
+        ...g, list: 'admins', userId: '24', enabled: true, revision: 0, confirm: true
+      }, actor), /群管授权已失效/);
+      assert.equal(await rules.count({ where: g }), 0);
+      assert.equal((await reader('getGroupRules', g)).revision, 0);
+      moderators.push(actor.callerApp);
+      const input = { ...g, action: 'muteAll', requestId: 'blocked', confirm: true };
+      await assert.rejects(groupActions.platformAction.handler(input, actor), /群管授权已失效/);
+      assert.equal((await logs.findOne({ where: { ...g, actor: actor.callerApp } })).get('state'), 'skipped');
+    } finally {
+      revoke();
+    }
+  });
   await t.test('分群配置隔离、读写授权与并发版本保护', async () => {
     await assert.rejects(api.getGroupRules(group));
     assert.equal((await reader('getGroupRules')).revision, 0);
     await assert.rejects(reader('updateGroupRules', { patch: { guard: true }, revision: 0, confirm: true }));
     const change = {
-      patch: { notify: true, verify: true, attempts: 2, timeout: 120, reminder: 30, welcome: '欢迎 {user}', leave: '离开 {id}' },
+      patch: { welcomeMention:true, notify: true, verify: true, attempts: 2, timeout: 120, reminder: 30, welcome: '欢迎 {user}', leave: '离开 {id}' },
       revision: 0,
       confirm: true
     };
@@ -62,11 +118,14 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     assert.equal((await reader('getGroupRules', { groupId: '902' })).rules.verify, false);
     assert.equal((await reader('getGroupRules', { botId: '43' })).rules.verify, false);
     await assert.rejects(patch({ timeout: 4 }));
+    await assert.rejects(patch({requestTemplate:'{flag}'}));
+    await patch({requestTemplate:'申请 {openid8}\n理由：{verify}\n风险：{risk}'});
   });
   await t.test('申请去重、重启恢复、敏感标识隐藏、并发反向审批', async () => {
     const request = { value: { flag: 'sensitive-flag', group_id: '901', comment: '申请加入' } };
     await event('private.guild.add', '101', request);
     await event('private.guild.add', '101', request);
+    assert.equal(sent.filter(s=>s.text==='申请 101\n理由：申请加入').length,1);
     await join('102', 'join102');
     const code = answer();
     await plugin.onDispose();
@@ -80,6 +139,26 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     assert.equal(managed.items.find((x) => x.groupId === '901').pending, 1);
     const id = result.items[0].id;
     await assert.rejects(admin('decideJoinRequest', { groupId: 'other', id, approve: true, confirm: true }));
+    const { requests } = await db.sql();
+    const { config } = await import('../lib/app/config.js');
+    const { moderators } = config();
+    const { groupActions } = await import('../lib/features/groups/api.js');
+    const actor = { callerApp: 'claim-revoked' };
+    const update = requests.update;
+    moderators.push(actor.callerApp);
+    requests.update = async function (data, options) {
+      const result = await update.call(this, data, options);
+      if (data.actor === actor.callerApp && data.state === 'processing') moderators.splice(moderators.indexOf(actor.callerApp), 1);
+      return result;
+    };
+    try {
+      await assert.rejects(groupActions.decideJoinRequest.handler({ ...group, id, approve: true, confirm: true }, actor), /群管授权已失效/);
+      assert.equal((await requests.findByPk(id)).get('state'), 'pending');
+      assert.equal(calls.filter(r => r.action === 'request.guild').length, 0);
+    } finally {
+      requests.update = update;
+      if (moderators.includes(actor.callerApp)) moderators.splice(moderators.indexOf(actor.callerApp), 1);
+    }
     const res = await Promise.allSettled([true, false].map((approve) => admin('decideJoinRequest', { id, approve, confirm: true })));
     assert.equal(res.filter((x) => x.status === 'fulfilled').length, 1);
     assert.equal(calls.filter((r) => r.action === 'request.guild').length, 1);
@@ -87,6 +166,13 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     await event('message.create', '102', { MessageText: '入群验证 ' + code });
     assert.equal((await verify('102')).state, 'passed');
     assert.equal(sent.at(-1).text, '欢迎 成员102');
+    const welcome = calls.filter(c=>c.action==='message.send').at(-1).payload.params.format;
+    assert.ok(welcome.some(f=>f.type==='Mention'&&f.value==='102'));
+    await patch({welcomeMention:false});
+    for (const [id,extra] of [['9001',{Role:'admin'}],['9002',{Role:'owner'}],['9003',{IsMaster:true}]]){
+      await event('member.add',id,extra);
+      assert.equal(await verify(id),undefined);
+    }
   });
   await t.test('QQ 普通群申请指定群目标，过期与邀请排除', async () => {
     const a = { platform: 'qq-bot', botId: 'qq', groupId: 'open' };
@@ -214,7 +300,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     assert.equal((await reader('checkGroupPermission', { groupId: 'other', userId: '300' })).canManage, false);
     assert.deepEqual((await reader('getGroupAccess', { groupId: 'other' })).admins, []);
     await assert.rejects(admin('setGroupAccess', grant));
-    const chat = (u, cmd, extra = {}) => event('message.create', u, { MessageText: '/群管' + cmd, ...extra });
+    const chat = (u, cmd, extra = {}) => event('message.create', u, { MessageText: '/管理' + cmd, ...extra });
     const mutes = () => calls.filter((x) => x.action === 'member.mute').length;
     const before = mutes();
     await chat('301', '禁言 302 10m');
@@ -230,6 +316,23 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     assert.deepEqual((await reader('getGroupAccess')).admins, ['301']);
     await chat('301', '禁言 #3');
     assert.equal(mutes(), before + 1);
+    await chat('303', '禁言 302 10m', { IsMaster: true, Role: 'owner' });
+    assert.equal(mutes(), before + 2);
+    await chat('303', '禁言 301 10m', { IsMaster: true });
+    assert.equal(mutes(), before + 2);
+    const priorInfo = groupPlatform.info;
+    let checks = 0;
+    try {
+      groupPlatform.info = async (g, id) => {
+        if (id === '301' && ++checks > 1) throw Error('无法核实操作者身份');
+        return priorInfo(g, id);
+      };
+      await chat('301', '禁言 302 10m');
+      assert.equal(checks, 2);
+      assert.equal(mutes(), before + 2);
+    } finally {
+      groupPlatform.info = priorInfo;
+    }
     await event('private.guild.add', '9001', { value: { flag: 'approval-test', group_id: '901' } });
     await chat('301', '入群申请');
     await event('private.guild.add', '9002', { value: { flag: 'approval-second', group_id: '901' } });
@@ -257,7 +360,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     await assert.rejects(admin('platformAction', { ...command, platform: 'onebot' }));
     const { operations } = await import('../lib/features/groups/api.js');
     const saved = { platformAction: operations.platformAction, listPlatformBlacklist: operations.listPlatformBlacklist };
-    for (const [name, fn] of Object.entries(saved)) operations[name] = (...args) => runtimeScope.run(scope, () => fn(...args));
+    for (const [name, fn] of Object.entries(saved)) operations[name] = (...args) => runAdapter(scope, () => fn(...args));
     try {
       assert.equal((await reader('listPlatformBlacklist', a)).items[0].userId, 'bad');
       assert.equal((await admin('platformAction', command)).state, 'confirmed');
@@ -374,6 +477,12 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       ['701', '702', '703', '704'].map((u) => rows.find((r) => r.userId === u).state),
       ['approved', 'pending', 'rejected', 'pending']
     );
+    const {decide}=await import('../lib/features/groups/records.js');
+    const pending=rows.find(r=>r.userId==='704');
+    const stale={...group,id:pending.id,confirm:true};
+    await assert.rejects(decide({...stale,approve:false},'auto','blacklist'),/审批策略已变更/);
+    await assert.rejects(decide({...stale,approve:true},'allowlist','allowlist'),/审批策略已变更/);
+    assert.equal((await admin('listJoinRequests')).items.find(r=>r.id===pending.id).state,'pending');
     assert.equal(calls.filter((c) => c.action === 'request.guild').length, before + 2);
   });
   await t.test('QQ 审批策略遍历分页、创建、更新、共享保护及授权', async () => {
@@ -400,7 +509,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       }
     };
     try {
-      for (const [k, fn] of Object.entries(original)) operations[k] = (...args) => runtimeScope.run(mock, () => fn(...args));
+      for (const [k, fn] of Object.entries(original)) operations[k] = (...args) => runAdapter(mock, () => fn(...args));
       assert.equal((await reader('getJoinPolicy', a)).id, '');
       const data = { ...a, enabled: true, id: '', confirm: true };
       await assert.rejects(reader('setJoinPolicy', data));
@@ -440,7 +549,36 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       }
     };
     try {
-      transport.send = (...args) => runtimeScope.run(mock, () => original(...args));
+      transport.send = (...args) => runAdapter(mock, () => original(...args));
+      const room = { ...a, groupId: 'publicgroup' };
+      const daily = { ...(await reader('getGroupRules',room)).rules.daily, enabled: true };
+      await admin('updateGroupRules', { ...room, revision: 0, patch: { interaction: true, chat: false, daily, interactionMenu:true,activityRanking:true,memberProfile:true }, confirm: true });
+      const publicEvent = { ...ident, GuildId: room.groupId };
+      const messages = () => calls.filter(c => c.action === 'message.send');
+      const initial = messages().length;
+      await event('message.create', 'guest', { ...publicEvent, MessageText: '/群概况' });
+      assert.equal(messages().length, initial + 1);
+      const callback = JSON.stringify(messages().at(-1).payload.params.format).match(/aci:[a-f0-9-]+/);
+      assert.ok(callback);
+      for (const user of ['other', 'guest', 'guest'])
+        await event('interaction.create', user, { ...publicEvent, MessageText: callback[0], InteractionId: 'public' + ++count });
+      assert.equal(messages().length, initial + 2);
+      const delivery = await admin('sendGroupReport',{ ...room, kind:'daily', revision:1, confirm:true });
+      assert.equal(delivery.mode, 'buttons');
+      const reportButton = JSON.stringify(messages().at(-1).payload.params.format).match(/aci:[a-f0-9-]+/);
+      assert.ok(reportButton);
+      for(const user of ['guest','other'])
+        await event('interaction.create', user, { ...publicEvent, MessageText: reportButton[0], InteractionId:'report'+ ++count });
+      assert.equal(messages().length,initial+4);
+      assert.equal((await reader('getGroupInteraction',room)).messages, 1);
+      await event('message.create', 'guest', {...publicEvent, MessageText:'/群聊互动'});
+      const menuButtons=JSON.stringify(messages().at(-1).payload.params.format).match(/aci:[a-f0-9-]+/g);
+      assert.ok(menuButtons?.length>=6);
+      const menuStart=messages().length;
+      for(const key of menuButtons.slice(1,3))
+        await event('interaction.create','guest',{...publicEvent, MessageText:key, InteractionId:'menu'+ ++count});
+      assert.equal(messages().length,menuStart+2);
+
       await assert.rejects(reader('sendGroupCard', { ...a, view: 'panel', confirm: true }));
       const receipt = await admin('sendGroupCard', { ...a, view: 'requests', confirm: true });
       assert.equal(receipt.mode, 'buttons');
@@ -472,7 +610,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       await press('a1', key);
       assert.equal(before(), countAfter);
       const mute = async (seconds) => {
-        await event('message.create', 'a1', { ...ident, MessageText: '/群管禁言 888 ' + seconds });
+        await event('message.create', 'a1', { ...ident, MessageText: '/管理禁言 888 ' + seconds });
         const sent = calls.filter((x) => x.action === 'message.send').at(-1).payload;
         return JSON.stringify(sent.params.format).match(/acg:[a-f0-9-]+/)[0];
       };
@@ -520,28 +658,50 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     role = 'member';
     await patch({ chat: true, admins: ['301'], verify: true, ownerApproval: true, words: [], guard: false });
     const cmd = (msg) => event('message.create', '301', { MessageText: msg });
-    await cmd('/群管开关 开');
-    await cmd('/群管刷屏设置 12 7 90');
-    await cmd('/群管违禁词 添加 词一');
-    await cmd('/群管违禁词 清空');
+    const { transport } = await import('../lib/features/groups/cards.js');
+    const originalSend = transport.send;
+    const cards = [];
+    try {
+      transport.send = async (_, card) => cards.push(card);
+      await cmd('/群管帮助');
+      const beforeHash = sent.length;
+      for (const text of ['#管理帮助', '#管理帮助 文字', '#群信息', '#群成员', '#入群申请', '#进群验证']) await cmd(text);
+      assert.equal(sent.length, beforeHash);
+      assert.equal(cards.length, 0);
+      await cmd('/管理帮助');
+      await cmd('管理帮助');
+      assert.deepEqual(cards.map(card => card.title), ['管理帮助']);
+      assert.ok(cards[0].subtitle.includes('/管理帮助 文字'));
+    } finally {
+      transport.send = originalSend;
+    }
+    const beforeHelp = sent.length;
+    await cmd('管理员在吗');
+    assert.equal(sent.length, beforeHelp);
+    await cmd('/管理帮助 文字');
+    assert.match(sent.at(-1).text, /\/管理帮助/);
+    await cmd('/管理开关 开');
+    await cmd('/管理刷屏设置 12 7 90');
+    await cmd('/管理违禁词 添加 词一');
+    await cmd('/管理违禁词 清空');
     const code = sent.at(-1).text.split(' ').at(-1);
-    await cmd('/群管违禁词 确认清空 invalid');
+    await cmd('/管理违禁词 确认清空 invalid');
     const rules = (await reader('getGroupRules')).rules;
     assert.equal(rules.floodSeconds, 12);
     assert.deepEqual(rules.words, ['词一']);
-    await cmd('/群管违禁词 确认清空 ' + code);
+    await cmd('/管理违禁词 确认清空 ' + code);
     assert.deepEqual((await reader('getGroupRules')).rules.words, []);
     await cmd('/入群申请');
     assert.match(sent.at(-1).text, /仅群主/);
     await cmd('/进群验证 关');
     await assert.rejects(admin('restartVerification', { userId: '9011', confirm: true }));
-    await cmd('/群管开启验证');
-    await cmd('/群管重新验证 9011');
+    await cmd('/管理开启验证');
+    await cmd('/管理重新验证 9011');
     const first = await verify('9011');
     assert.equal(first.state, 'pending');
     await admin('restartVerification', { userId: '9011', confirm: true });
     assert.equal((await records()).find((x) => x.id === first.id).state, 'cancelled');
-    await cmd('/群管绕过验证 9011');
+    await cmd('/管理绕过验证 9011');
     assert.ok((await records()).some((x) => x.userId === '9011' && x.state === 'passed'));
     await assert.rejects(admin('bypassVerification', { userId: '9011', confirm: true }));
     assert.ok((await reader('groupStats')).verified >= 1);
@@ -565,7 +725,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       }
     };
     try {
-      for (const [name, fn] of Object.entries(saved)) operations[name] = (...args) => runtimeScope.run(mock, () => fn(...args));
+      for (const [name, fn] of Object.entries(saved)) operations[name] = (...args) => runAdapter(mock, () => fn(...args));
       assert.equal((await reader('getGroupInfo')).name, '群名');
       assert.deepEqual((await reader('getGroupBotInfo', { platform: 'qq-bot', botId: 'qq', groupId: 'open' })).permissions, ['mute']);
       assert.equal((await reader('getGroupMember', { userId: '111' })).role, 'member');
@@ -606,8 +766,41 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     };
     const started = sent.length;
     try {
-      operations.syncJoinRequests = (...args) => runtimeScope.run(mock, () => old(...args));
+      operations.syncJoinRequests = (...args) => runAdapter(mock, () => old(...args));
       await assert.rejects(reader('syncJoinRequests', a));
+      const { requests } = await db.sql();
+      const { groupActions } = await import('../lib/features/groups/api.js');
+      const { moderators } = (await import('../lib/app/config.js')).config();
+      const actor = { callerApp: 'sync-historical-requests' };
+      const revoke = () => {
+        if (moderators.includes(actor.callerApp)) moderators.splice(moderators.indexOf(actor.callerApp), 1);
+      };
+      const bulk = requests.bulkCreate;
+      const fetchPage = mock.action;
+      let pages = 0;
+      try {
+        moderators.push(actor.callerApp);
+        mock.action = async request => {
+          pages++;
+          revoke();
+          return fetchPage(request);
+        };
+        await assert.rejects(groupActions.syncJoinRequests.handler(a, actor), /群管授权已失效/);
+        assert.equal(pages, 1);
+        mock.action = fetchPage;
+        moderators.push(actor.callerApp);
+        requests.bulkCreate = async function (...args) {
+          const result = await bulk.apply(this, args);
+          revoke();
+          return result;
+        };
+        await assert.rejects(groupActions.syncJoinRequests.handler(a, actor), /群管授权已失效/);
+        assert.equal(await requests.count({ where: { ...a, userId: 'user-1' } }), 0);
+      } finally {
+        mock.action = fetchPage;
+        requests.bulkCreate = bulk;
+        revoke();
+      }
       assert.equal((await admin('syncJoinRequests', a)).inserted, 2);
       assert.equal((await admin('syncJoinRequests', a)).inserted, 0);
       assert.equal(sent.length, started);
@@ -711,7 +904,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       }
     };
     try {
-      for (const [k, fn] of Object.entries(saved)) operations[k] = (...args) => runtimeScope.run(adapter, () => fn(...args));
+      for (const [k, fn] of Object.entries(saved)) operations[k] = (...args) => runAdapter(adapter, () => fn(...args));
       groupPlatform.info = (...args) => runtimeScope.run(adapter, () => rawInfo(...args));
       for (const platform of ['onebot', 'icqq', 'milky']) {
         const g = { ...group, platform };
@@ -753,7 +946,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       await assert.rejects(reader('getGroupMuteState'));
       const qq = await reader('getGroupCapabilities', { platform: 'qq-bot', botId: 'offline' });
       assert.ok(qq.items.some((x) => x.key === 'policy' && x.status === 'offline'));
-      assert.ok(!qq.items.some((x) => x.key === 'admin'));
+      assert.ok(!qq.items.some((x) => x.key === 'admin' || x.key === 'welcomeMention'));
       assert.ok((await reader('getGroupCapabilities', { platform: 'discord' })).items.some((x) => x.key === 'timeout'));
       assert.ok(!sent.some((x) => x.action === 'member.ban'));
       const { support } = await import('../lib/features/groups/support.js');
@@ -824,7 +1017,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
         'checkGroupPermission'
       ]) {
         old[k] = operations[k];
-        operations[k] = (...args) => runtimeScope.run(mock, () => old[k](...args));
+        operations[k] = (...args) => runAdapter(mock, () => old[k](...args));
       }
       groupPlatform.info = (...args) => runtimeScope.run(mock, () => rawInfo(...args));
       let seq = 0;
@@ -842,8 +1035,12 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
         const save = (patch) => admin('updateGroupRules', { ...g, revision: 0, patch, confirm: true });
         await assert.rejects(save({ channelId: '502' }));
         await assert.rejects(save({ channelId: '777' }));
-        await save({ channelId: '501', admins: ['86'], welcome: '欢迎', chat: true, guard: true, words: ['bad'] });
+        await assert.rejects(save({ interaction: true }));
+        await save({ channelId: '501', interaction: true, admins: ['86'], welcome: '欢迎', chat: true, guard: true, words: ['bad'] });
         assert.equal(settings(g).rules.channelId, '501');
+        for (const ChannelId of ['501', '555'])
+          await event('message.create', '456', { Platform: platform, ChannelId, MessageText: 'hello' });
+        assert.equal((await reader('getGroupInteraction',g)).messages,1);
         assert.equal((await reader('checkGroupPermission', { ...g, userId: '86' })).canManage, true);
         assert.equal((await reader('checkGroupPermission', { ...g, userId: '99' })).canGrant, true);
         assert.equal(messageContext(g).ChannelId, '501');
@@ -1011,6 +1208,8 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       groupPlatform.resolveRequestGroup = resolve;
     }
   });
+  await (await import("./interaction.mjs")).interactionTest(t,{admin,reader,event,sent,group});
+  await (await import("./group-reports.mjs")).reportsTest(t,{admin,reader,event,sent,group});
   const { testImport } = await import('./legacy.mjs');
   await testImport(t, { reader, admin, group, withAppContext, api, plugin, observe, db });
 }

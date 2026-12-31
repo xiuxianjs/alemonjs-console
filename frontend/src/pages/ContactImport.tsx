@@ -12,13 +12,14 @@ const reasons: Record<string, string> = {
   directory: '本地同步名单',
   manual: '人工名单',
   conflict: '好友与群重号',
+  conversation: '会话 ID，需单独核实类型',
   unknown: '未识别',
   recent: '最近会话推测',
   format: '按平台规则推测',
   invalid: '不支持该目标'
 };
 type Kind = ContactChoice['kind'];
-type Draft = ContactPreview['rows'][number] & { selected?: Kind; alias?: string };
+type Draft = ContactPreview['rows'][number] & { selected?: Kind; alias?: string; note?: string };
 export function ContactImport({
   account,
   initial,
@@ -60,7 +61,7 @@ export function ContactImport({
       go(0);
     });
   }
-  const choices = rows.flatMap((r) => (r.selected ? [{ id: r.id, kind: r.selected, name: r.alias }] : []));
+  const choices = rows.flatMap((r) => (r.selected ? [{ id: r.id, kind: r.selected, name: r.alias, note: r.note || undefined }] : []));
   const friends = choices.filter((x) => x.kind === 'friends').length;
   const summary = '好友 ' + friends + ' · 群聊 ' + (choices.length - friends) + ' · 跳过 ' + (rows.length - choices.length);
   function save() {
@@ -110,7 +111,9 @@ export function ContactImport({
             {entries.slice(start, start + 30).map((x) => (
               <div className='row flex-wrap' key={x.kind + x.id}>
                 <span className='break-all flex-1'>
-                  {labels[x.kind]} · {x.name === x.id ? '' : x.name + ' · '}
+                  {labels[x.kind]} ·{' '}
+                  {x.origin === 'profile' ? '平台资料覆盖' : x.origin === 'import' || x.archived ? '文件导入' : '人工录入'} ·{' '}
+                  {x.name === x.id ? '' : x.name + ' · '}
                   {x.id} {x.note && x.note !== '手动导入' ? ' · ' + x.note : ''}
                 </span>
                 <Button
@@ -222,6 +225,15 @@ export function ContactImport({
                       placeholder='备注名（可选）'
                       value={r.alias || ''}
                       onInput={(e) => patch({ alias: e.currentTarget.value })}
+                    />
+                    <Input
+                      className='flex-1'
+                      disabled={!r.selected}
+                      aria-label={r.id + ' 本地备注'}
+                      placeholder='本地备注（可选）'
+                      maxLength={2048}
+                      value={r.note || ''}
+                      onInput={(e) => patch({ note: e.currentTarget.value })}
                     />
                   </div>
                 </div>

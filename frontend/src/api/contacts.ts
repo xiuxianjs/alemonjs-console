@@ -1,4 +1,4 @@
-export type Bot = { Platform: string; BotId: string; key: string; features: string[]; state: string };
+export type Bot = { requiresMemberRole?: boolean; routingBlocked?: boolean; Platform: string; BotId: string; key: string; features: string[]; state: string };
 export type Row = {
   server?: boolean;
   manual?: boolean;
@@ -6,6 +6,7 @@ export type Row = {
   name: string;
   note: string;
   scope?: 'group' | 'user';
+  destination?:import('alemonjs').SocialDestination;
   lastSeen?: number;
   count?: number;
 };
@@ -21,7 +22,8 @@ export async function contacts<T>(
   all = false
 ): Promise<T> {
   const query = new URLSearchParams({
-    kind,
+    kind: kind === 'requestAccounts' ? 'accounts' : kind,
+    ...(kind === 'requestAccounts' ? { requests: 'true' } : {}),
     groupId,
     all: all ? '1' : '0',
     platform: bot?.Platform ?? '',

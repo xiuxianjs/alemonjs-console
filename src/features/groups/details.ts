@@ -78,7 +78,7 @@ export function rememberReply(g: Group, receipts: readonly any[], channelId = g.
   if (last.size >= 2000) last.delete(last.keys().next().value!);
   last.set(key, { id, channelId, at: Date.now() });
 }
-export async function recallGroupReply(input: Group & { confirm: boolean }, actor: string) {
+export async function recallGroupReply(input: Group & { confirm: boolean }, actor: string, authorize: () => void = () => {}) {
   const g = online(input),
     key = directory(g),
     record = last.get(key);
@@ -89,10 +89,12 @@ export async function recallGroupReply(input: Group & { confirm: boolean }, acto
   await write(() =>
     logs.create({ ...base(g, id, g.botId, '群管机器人', '撤回最近一条群管回复'), actor, action: 'recall', seconds: 0, state: 'processing' })
   );
-  let state = 'unconfirmed';
+  let state = 'skipped';
   try {
+    authorize();
+    if (!available(g)) return { id, state };
+    state = 'unconfirmed';
     if (
-      available(g) &&
       (await useMessage({ ...context(g), ChannelId: record.channelId })[0].delete({ messageId: record.id })).code === ResultCode.Ok
     )
       state = 'confirmed';

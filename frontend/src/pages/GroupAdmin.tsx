@@ -1,3 +1,6 @@
+import {ReportDelivery} from "./ReportDelivery";
+import { GroupReports, ReportPreview, kinds, titles } from './GroupReports';
+import {InteractionStats} from './InteractionStats';
 import { Allowed } from './shared';
 import { DeliveryChannel } from './Community';
 import { useState, useEffect } from 'preact/hooks';
@@ -43,7 +46,8 @@ const tabs = [
   '平台审批',
   '管理卡片',
   '群概览',
-  '旧版迁移'
+  '旧版迁移',
+  '群聊互动'
 ];
 const icons = [
   SlidersHorizontal,
@@ -56,7 +60,8 @@ const icons = [
   ClipboardCheck,
   Image,
   LayoutDashboard,
-  Database
+  Database,
+  ChartColumn
 ];
 const methods = ['getGroupRules', 'listJoinRequests', 'listVerifications', 'listGuardLogs'];
 const states: Record<string, string> = {
@@ -105,6 +110,7 @@ export default function GroupAdmin() {
   const feature = (key: string) => caps?.items.find((x) => x.key === key);
   const can = (key: string) => feature(key)?.status === 'available';
   function supportsTab(data: Capabilities | undefined, i: number) {
+    if (i === 11 && !permitted('groups.getGroupRules')) return false;
     if (i < 4 && !permitted('groups.' + methods[i])) return false;
     if (i === 5 && !permitted('groups.listPlatformBlacklist')) return false;
     if (i === 6 && !permitted('groups.listSpeakers') && !permitted('groups.getNicknameHistory')) return false;
@@ -179,14 +185,15 @@ export default function GroupAdmin() {
     set(undefined);
     snapshot(undefined);
     reasonFor('');
-    if (tab >= 4 || !permitted('groups.' + methods[tab])) {
+    const sourceTab=tab===11?0:tab;
+    if (sourceTab >= 4 || !permitted('groups.' + methods[sourceTab])) {
       load(false);
       return;
     }
-    request<Snapshot & Page>(methods[tab], { ...target, ...(state ? { state } : {}), limit: 20, offset: page * 20 })
+    request<Snapshot & Page>(methods[sourceTab], { ...target, ...(state ? { state } : {}), limit: 20, offset: page * 20 })
       .then((data) => {
         if (!live) return;
-        if (!tab) {
+        if (!sourceTab) {
           snapshot(data);
           set(data.rules);
         } else list(data);
@@ -255,6 +262,8 @@ export default function GroupAdmin() {
           (draft.verify && draft.penalty === 'kick' ? '验证失败会尝试移出成员。' : '') +
           (draft.autoApprove ? '启用本地审批后，白名单内的新申请可能自动通过。' : '') +
           (draft.blacklist.some(Boolean) ? '黑名单将拒绝后续申请。' : '') +
+          (draft.interaction && !saved.rules.interaction ? '从现在开始汇总本群发言，群内成员可使用已开启的互动指令。' : '') +
+          (draft.interaction?kinds.filter(k=>draft[k].enabled&&draft[k].automatic).map(k=>titles[k]+'将在'+(k==='weekly'?'每周'+'一二三四五六日'[draft[k].day-1]:k==='monthly'?'每月'+draft[k].day+'日':'每天')+draft[k].time+'推送至本群。').join(''):'')+
           (draft.chat ? '已授权成员可以使用聊天管理指令。' : '') +
           (draft.guard ? '自动群管将按新规则执行。' : '') +
           (!draft.verify && saved.rules.verify ? '将取消本群未完成的验证。' : ''),
@@ -329,7 +338,7 @@ export default function GroupAdmin() {
     }
   }
   const toggle = (
-    key: 'muteDuring' | 'ownerApproval' | 'requestButtons' | 'cards' | 'autoApprove' | 'chat' | 'guard' | 'notify' | 'verify',
+    key: 'interaction'|'interactionMenu'|'activityRanking'|'memberProfile'|'publicRanking'|'personalStats'|'groupOverview'|'interactionCards'|'welcomeMention' | 'muteDuring' | 'ownerApproval' | 'requestButtons' | 'cards' | 'autoApprove' | 'chat' | 'guard' | 'notify' | 'verify',
     title: string
   ) => (
     <label className='flex items-center gap-2'>
@@ -432,7 +441,7 @@ export default function GroupAdmin() {
               {[
                 [9, 1, 2, 7],
                 [0, 5, 4, 3],
-                [6, 8, 10]
+                [11, 6, 8, 10]
               ].map((ids, n) => (
                 <div className='rounded-xl bg-muted p-2 min-w-0'>
                   <small className='block px-2 pb-2'>{['群聊与审核', '规则与处置', '数据与工具'][n]}</small>
@@ -484,8 +493,16 @@ export default function GroupAdmin() {
                     />
                   )}
                   {feature('approval') && toggle('notify', '收到申请时在群内通知')}
+                  {feature('approval') && draft.notify && (
+                    <label>
+                      申请通知模板
+                      <Textarea rows={4} maxLength={2000} value={draft.requestTemplate ?? ''} onInput={(e) => set({ ...draft, requestTemplate: e.currentTarget.value })} />
+                      <small>留空使用默认通知。群内所有成员可见，请谨慎使用验证消息和问答。支持 {'{name} {openid} {openid8} {verify} {qa} {source} {risk} {bot}'}。</small>
+                    </label>
+                  )}
                   {can('buttons') && toggle('requestButtons', '申请通知和列表显示审批按钮')}
                   {feature('approval') && toggle('ownerApproval', '聊天审批仅限群主或机器人主人')}
+                  {can('welcomeMention') && toggle('welcomeMention', '欢迎或验证成功时提及新成员')}
                   {(['welcome', 'leave'] as const).map((k, i) => (
                     <label key={k}>
                       {i ? '离群提示' : '欢迎语'}
@@ -603,7 +620,7 @@ export default function GroupAdmin() {
               )}
               {toggle('chat', '开启聊天管理指令')}
               <small>
-                发送 /群管帮助 查看指令。
+                发送 /管理帮助 查看指令。
                 {feature('legacy')
                   ? '群主、机器人主人、平台管理员和下方授权成员可执行管理操作。'
                   : '可核实的群主、机器人主人和本群授权成员可使用管理指令。'}
@@ -640,7 +657,44 @@ export default function GroupAdmin() {
           </div>
         </fieldset>
       )}
-      {target && caps && visible(tab) && tab >= 9 && (
+      {target && visible(11) && tab===11 && draft && saved && <>
+        <Card>
+          <h2>群聊互动</h2>
+          <p>仅对当前群生效。开启后从收到的群消息开始统计，无需开启管理指令。</p>
+          <fieldset disabled={busy || !permitted('groups.updateGroupRules')} className='grid gap-3 border-0 p-0 m-0 mt-3 min-w-0'>
+            {toggle('interaction','启用本群互动与发言统计')}
+            {draft.interaction && <>
+              {feature('channels') && <>
+                <small>只在选定的文字频道统计和回复。此选择与入群通知共用，换频道后独立统计。</small>
+                {permitted('groups.listGroupChannels') && <DeliveryChannel key={label(target)} group={target} request={request} value={draft.channelId} set={channelId=>set({...draft,channelId})}/>}
+              </>}
+              <div className='grid gap-3 sm:grid-cols-3'>
+                {toggle('interactionMenu','/群聊互动 · 本群菜单')}
+                {toggle('activityRanking','/群活跃榜 · 持续参与')}
+                {toggle('memberProfile','/我的群名片 · 个人足迹')}
+                {toggle('publicRanking','/发言榜 · 公开排名')}
+                {toggle('personalStats','/我的发言 · 本人查询')}
+                {toggle('groupOverview','/群概况 · 群聊汇总')}
+              </div>
+              {draft.activityRanking&&<small>活跃榜按活跃天数、发言覆盖的小时数、消息量依次排序。活跃榜与群名片默认展示近 7 天。</small>}
+              {draft.interactionMenu&&<small>菜单仅显示本群已启用的查询及报表。至少启用一项查询或报表。</small>}
+              {toggle('interactionCards','使用图形卡片和可用的快捷按钮')}
+              <div className='grid gap-3 sm:grid-cols-2'>
+                {number('interactionZone','时区偏移（UTC 小时）',-12,14)}
+                {number('rankingSize','每页排行人数',3,10)}
+              </div>
+              <GroupReports draft={draft} set={set}/>
+              <small>按当地自然日统计，周一为每周起点。消息含指令，排除已识别的机器人。保留 90 天计数，不保存聊天正文。</small>
+              <small>回复在群内可见。{(draft.publicRanking||draft.activityRanking)&&<>发送 /{draft.publicRanking?'发言榜':'群活跃榜'} 退出 可同时隐藏两个公开榜的排名，发送 /{draft.publicRanking?'发言榜':'群活跃榜'} 加入 恢复。退出不影响群汇总。</>}</small>
+            </>}
+            <Allowed action='groups.updateGroupRules'><Button variant='default' disabled={!dirty} onClick={save}>保存分群配置</Button></Allowed>
+          </fieldset>
+        </Card>
+        {saved.rules.interaction && !dirty && permitted('groups.getGroupReport') && <ReportPreview key={label(target)+'-'+saved.revision} group={target} rules={saved.rules}/>}
+        <ReportDelivery key={label(target)+"-"+saved.revision} group={target} rules={saved.rules} revision={saved.revision} request={request} dirty={dirty}/>
+        {saved.rules.interaction && permitted('groups.getGroupInteraction') && <InteractionStats key={label(target)+'-'+saved.revision} group={target} request={request} ranking={saved.rules.publicRanking}/>}
+      </>}
+      {target && caps && visible(tab) && (tab === 9 || tab === 10) && (
         <GroupExtras
           key={label(target) + tab + '-' + revision}
           group={target}
@@ -1180,8 +1234,8 @@ function GroupInsights({
               }}
             >
               {Object.entries({
-                panel: '群管面板',
-                help: '群管帮助',
+                panel: '管理面板',
+                help: '管理帮助',
                 ranking: '发言榜',
                 inactive: '潜水榜',
                 ...(approval ? { requests: '入群申请', policy: '审批策略' } : {})

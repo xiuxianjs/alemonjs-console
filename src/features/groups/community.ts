@@ -1,7 +1,7 @@
 import { useGuildDirectory, ResultCode, useRole, useChannel, useGuild, useMessage, useMember } from 'alemonjs';
 import { group, directory, settings, type Group } from './rules.js';
 import { context, groupPlatform } from './platform.js';
-import { getGroupInfo } from './details.js';
+import { verifyServerTarget } from './server-target.js';
 import { support } from './support.js';
 import { available, refreshGroup } from '../contacts/worker.js';
 import { validId, hash } from '../../infrastructure/storage.js';
@@ -69,7 +69,7 @@ export type CommunityCommand = Group & {
   value?: string;
   seconds?: number;
 };
-export async function communityAction(input: CommunityCommand, caller: string) {
+export async function communityAction(input: CommunityCommand, caller: string, authorize: () => void = () => {}) {
   const g = group(input),
     p = support(g.platform);
   const { action: a, userId = '', resourceId = '', requestId, seconds = 0 } = input;
@@ -139,16 +139,7 @@ export async function communityAction(input: CommunityCommand, caller: string) {
           throw Error('成员身份不符');
       } else if (!(await listCommunityMembers(g)).items.some((x) => x.id === userId)) throw Error('当前成员列表中无法核实此人');
     } else if (a !== 'unban') {
-      const info = await groupPlatform.info(g, userId);
-      const guild = await getGroupInfo(g);
-      if (
-        info.protected ||
-        guild.ownerId === userId ||
-        !guild.ownerId ||
-        settings(g).rules.exempt.includes(userId) ||
-        settings(g).rules.admins.includes(userId)
-      )
-        throw Error('成员受保护或无法核实服务器所有者');
+      await verifyServerTarget(g, userId, authorize);
     }
   }
   const id = hash(directory(g), caller, 'community', requestId),
@@ -156,6 +147,7 @@ export async function communityAction(input: CommunityCommand, caller: string) {
   const target = member ? userId : role || channel ? resourceId : g.groupId;
   await write(async () => {
     if (await logs.findByPk(id)) throw Error('操作已提交，请检查处置记录');
+    authorize();
     await logs.create({
       ...base(g, id, target, target, [a, resourceId, input.messageId, value].filter(Boolean).join(' ')),
       action: a,
@@ -222,10 +214,18 @@ export async function communityAction(input: CommunityCommand, caller: string) {
         return c.delete({ channelId: resourceId });
     }
   };
-  let state = 'unconfirmed';
+  let state = 'skipped';
   try {
-    if (!available(g)) state = 'skipped';
-    else {
+    authorize();
+    if (a === 'deleteChannel' && settings(g).rules.channelId === resourceId) return { id, state };
+    if (role && !(await listGroupRoles(g)).items.some(x => x.id === resourceId && !x.locked)) return { id, state };
+    if (channel && !(await listGroupChannels(g)).items.some(x => x.id === resourceId && x.text)) return { id, state };
+    if (p.guild && member && a !== 'unban') await verifyServerTarget(g, userId, authorize);
+    authorize();
+    const rules = settings(g).rules;
+    if (a === 'deleteChannel' && rules.channelId === resourceId) return { id, state };
+    if (available(g) && !(member && a !== 'unban' && (rules.admins.includes(userId) || rules.exempt.includes(userId)))) {
+      state = 'unconfirmed';
       const result = await perform();
       const data = result.data as any;
       if (

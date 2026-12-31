@@ -65,7 +65,7 @@ export default function ContactImportJobs({
               ' 条，跳过 ' +
               p.failed +
               ' 条。' +
-              (p.overwrite ? '使用文件的名称和备注。' : '保留已有名称和备注。'),
+              (p.overwrite ? '采用文件非空值，手动设置保留。' : '保留已有名称和备注。'),
             action: '确认重试'
           }))
         )
@@ -164,7 +164,9 @@ export default function ContactImportJobs({
                 修正失败行
               </Button>
             )}
-            {job.state === 'failed' && !job.retryable && <small>{job.failedRows ? '整批未写入。可单独修正失败行，其他行需重新导入。' : '请检查数据后重新选择文件。'}</small>}
+            {job.state === 'failed' && !job.retryable && (
+              <small>{job.failedRows ? '整批未写入。可单独修正失败行，其他行需重新导入。' : '请检查数据后重新选择文件。'}</small>
+            )}
             {(['running', 'queued', 'paused'].includes(job.state) || job.retryable) && (
               <Button disabled={busy} variant='outline' onClick={() => cancel(job)}>
                 {job.retryable ? '清除重试数据' : '取消导入'}

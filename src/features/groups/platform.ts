@@ -3,10 +3,16 @@ import { validId } from '../../infrastructure/storage.js';
 
 import { rememberReply } from './details.js';
 import { randomInt } from 'node:crypto';
-import { useGuild, MessageDirect, Format, useMedia, ResultCode, useMessage, useRequest, useMember } from 'alemonjs';
+import { getPushFormats, useGuild, MessageDirect, Format, useMedia, ResultCode, useMessage, useRequest, useMember } from 'alemonjs';
 import { available } from '../contacts/worker.js';
 import { pool as characters } from './quiz.js';
 import { settings, type Group } from './rules.js';
+export async function supportsWelcomeMention(g: Group) {
+  const scope = support(g.platform).guild ? 'channel' : 'group';
+  return getPushFormats(g.platform, g.botId, scope)
+    .then((f) => f.types.includes('mention'))
+    .catch(() => false);
+}
 export type Event = Record<string, any>;
 export type Approval = Group & { userId: string; flag: string; subtype: string; filtered: boolean; approve: boolean; reason: string };
 export const context = (g: Group) => ({
@@ -65,7 +71,7 @@ export const groupPlatform = {
       return false;
     }
   },
-  async say(g: Group, text: string, event?: Event, quiz?: { id: string; answer: string; userId: string }) {
+  async say(g: Group, text: string, event?: Event, quiz?: { id: string; answer: string; userId: string }, welcomeUser?: string, onReceipt?: (code:number)=>void) {
     if (!available(g) || !text) return false;
     let source;
     try {
@@ -94,7 +100,18 @@ export const groupPlatform = {
         });
       }
       format.addMarkdown(md).addButtonGroup(keys);
-    } else format.addText(text);
+    } else {
+      if (
+        welcomeUser &&
+        validId(welcomeUser) &&
+        !/^(?:all|everyone|here|0|-1)$/i.test(welcomeUser) &&
+        settings(g).rules.welcomeMention &&
+        (await supportsWelcomeMention(g))
+      ) {
+        format.addMention(welcomeUser, { belong: 'user' }).addText(' ');
+      }
+      format.addText(text);
+    }
     const receipts =
       support(g.platform).room || support(g.platform).guild || support(g.platform).v12
         ? await MessageDirect.create().sendToChannel({ SpaceId: source.ChannelId, BotId: g.botId, format })
@@ -103,6 +120,7 @@ export const groupPlatform = {
             ...(event?.name === 'interaction.create' ? { eventId: event.EventId || event.MessageId } : {}),
             ...(quiz ? { strategy: 'strict' as const } : {})
           });
+    if(receipts.length===1)onReceipt?.(receipts[0].code);
     rememberReply(g, receipts, source.ChannelId);
     return receipts.some((r) => r.code === ResultCode.Ok);
   },

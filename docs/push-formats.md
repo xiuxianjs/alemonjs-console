@@ -1,6 +1,6 @@
 # 主动推送格式与平台差异
 
-0.12.0 按 30 个内置适配器的主动发送路径整理。OneBot 11 和 12 共用一行。群包含房间、会话和订阅流。目录可见性、平台权限、客服窗口、配额及实际送达需另行确认。
+按 30 个内置适配器的主动发送路径整理。OneBot 11 和 12 共用一行。群包含房间、会话和订阅流。目录可见性、平台权限、客服窗口、配额及实际送达需另行确认。
 
 - 媒体表示适配器有媒体发送路径。图片可以使用 URL、上传素材或设计图。音频、视频和附件编辑器使用地址。
 - HTTPS 表示只展示公开 HTTPS 地址输入。钉钉通过 Markdown 图片地址展示。
@@ -66,4 +66,4 @@ const caps = await social.pushFormats('group')
 checkPushFormats(caps, [{ type: 'text', text: '通知' }])
 ```
 
-scope 取 user、group 或 channel。types 列出可用积木，image 取 native、https、link 或 none。buttons 取 both、command 或 none。inlineButtons 控制 Markdown 内的指令按钮。checkPushFormats 检查格式限制，完整内容与目标校验由 prepare、sendBlocks 或控制台 createPush 执行。控制台入队和执行时均会核对能力。旧任务如果包含当前已不支持的积木，需取消并调整内容后重新创建。
+scope 取 user、group、channel 或 QQ 频道私信专用的 direct。direct 不提供提及，使用独立的会话 ID，请按目标范围重新查询格式。types 列出可用积木，image 取 native、https、link 或 none。buttons 取 both、command 或 none。inlineButtons 控制 Markdown 内的指令按钮。checkPushFormats 检查格式限制，完整内容与目标校验由 prepare、sendBlocks 或控制台 createPush 执行。控制台入队和执行时均会核对能力。旧任务如果包含当前已不支持的积木，需取消并调整内容后重新创建。

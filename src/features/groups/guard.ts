@@ -19,6 +19,9 @@ export function sweepWindows(now: number) {
 export function clearWindows() {
   windows.clear();
 }
+export function ordinaryMember(role?: string) {
+  return ['member', 'normal', 'ordinary', '成员'].includes(role?.toLowerCase() ?? '');
+}
 export function exempt(g: Group, userId: string, e: Event = {}) {
   const role = guildEventDetails(e).role;
   return (
@@ -41,7 +44,8 @@ export async function apply(
   event?: Event,
   stillValid = () => true,
   actor = 'auto',
-  joinedAt?: number
+  joinedAt?: number,
+  authorized?: () => Promise<boolean>
 ) {
   const { logs } = await sql();
   const id = hash(directory(g), userId, identity);
@@ -62,7 +66,8 @@ export async function apply(
       const info = joinedAt ? await groupPlatform.info(g, userId) : undefined;
       if (info && (info.joinedAt !== joinedAt || info.protected)) return state;
       const role = info?.role ?? (await groupPlatform.role(g, userId));
-      if (!['member', 'normal', 'ordinary', '成员'].includes(role) || !stillValid() || !available(g) || exempt(g, userId, event))
+      if (authorized && !(await authorized())) return state;
+      if (!ordinaryMember(role) || !stillValid() || !available(g) || exempt(g, userId, event))
         return state;
       state = 'unconfirmed';
       markMute(g, userId, action === 'mute' ? identity : '', seconds);
@@ -91,7 +96,7 @@ export async function guard(g: Group, userId: string, name: string, e: Event) {
     w = { revision, until: 0, times: [], seen: new Map() };
     windows.set(key, w);
   }
-  if (now < w.until) return;
+  if (now < w.until) return true;
   const message = String(e.MessageId || '');
   if (message) {
     if (w.seen.has(message)) return;
@@ -116,4 +121,5 @@ export async function guard(g: Group, userId: string, name: string, e: Event) {
     e,
     () => settings(g).revision === revision
   );
+  return true;
 }

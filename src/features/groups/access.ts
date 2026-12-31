@@ -8,7 +8,7 @@ import { available, refreshGroup } from '../contacts/worker.js';
 import { base } from './records.js';
 import { context, groupPlatform } from './platform.js';
 import { settings, group, directory, update, type Group } from './rules.js';
-import { exempt } from './guard.js';
+import { exempt, ordinaryMember } from './guard.js';
 
 export async function checkGroupPermission(input: Group & { userId: string }) {
   const g = group(input),
@@ -50,7 +50,8 @@ export function getGroupAccess(input: Group) {
 }
 export async function setGroupAccess(
   input: Group & { list: 'admins' | 'blacklist'; userId: string; enabled: boolean; revision: number; confirm: boolean },
-  caller: string
+  caller: string,
+  authorize: () => void = () => {}
 ) {
   const g = group(input),
     { list, userId, enabled } = input;
@@ -58,7 +59,7 @@ export async function setGroupAccess(
   const ids = new Set(settings(g).rules[list]);
   if (enabled) ids.add(userId);
   else ids.delete(userId);
-  await update({ ...g, revision: input.revision, patch: { [list]: [...ids] }, confirm: input.confirm }, caller);
+  await update({ ...g, revision: input.revision, patch: { [list]: [...ids] }, confirm: input.confirm }, caller, authorize);
   return getGroupAccess(g);
 }
 function official(g: Group) {
@@ -80,7 +81,8 @@ export async function platformAction(
     requestId: string;
     confirm: boolean;
   },
-  caller: string
+  caller: string,
+  authorize: () => void = () => {}
 ) {
   const g = group(input),
     { action, requestId, confirm } = input;
@@ -117,7 +119,7 @@ export async function platformAction(
       if (userId === g.botId) throw Error('不可修改机器人自身');
       const role = await groupPlatform.role(g, userId);
       const admin = ['admin', '管理员'].includes(role);
-      const member = ['member', 'normal', 'ordinary', '成员'].includes(role);
+      const member = ordinaryMember(role);
       if (action === 'revokeAdmin' ? !admin : !member && !(admin && owner && ['card', 'title'].includes(action)))
         throw Error('目标成员身份不符');
     }
@@ -125,21 +127,24 @@ export async function platformAction(
   if (!all && !edit && g.platform !== 'qq-bot') throw Error('平台黑名单仅支持 QQ 官方普通群');
   if (
     action === 'ban' &&
-    (exempt(g, userId) || !['member', 'ordinary', 'normal', '成员'].includes(await groupPlatform.role(g, userId)) || exempt(g, userId))
+    (exempt(g, userId) || !ordinaryMember(await groupPlatform.role(g, userId)) || exempt(g, userId))
   )
     throw Error('仅可拉黑已核实的普通成员');
   const { logs } = await sql(),
     id = hash(directory(g), caller, 'platform', requestId);
   await write(async () => {
     if (await logs.findByPk(id)) throw Error('请求已提交，请核对处置记录');
+    authorize();
     await logs.create({ ...base(g, id, userId, userId, action), action, actor: caller, state: 'processing', seconds: 0 });
   });
-  let state = 'unconfirmed';
+  let state = 'skipped';
   try {
-    if (!available(g) || (action === 'ban' && exempt(g, userId))) state = 'skipped';
+    authorize();
+    if (!available(g) || ((action === 'ban' || (edit && action !== 'rename')) && exempt(g, userId))) state = 'skipped';
     else {
       const guildId = g.groupId;
       const [member] = useMember(context(g));
+      state = 'unconfirmed';
       const r =
         action === 'rename'
           ? await useGuild(context(g))[0].update({ guildId, name: value })

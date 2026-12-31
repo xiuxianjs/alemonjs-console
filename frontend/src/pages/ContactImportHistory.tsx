@@ -4,7 +4,13 @@ import type { ContactCorrection } from '../../../src/features/contacts/migration
 import type { ContactTransferPreview } from '../../../src/features/contacts/transfer';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/alert-dialog';
-import { writeContactFailures, contactIssueCode, type FailureExportMode, type ContactIssue } from '../../../src/features/contacts/sheets';
+import {
+  writeContactFailures,
+  contactIssueCode,
+  contactCorrectionDraft,
+  type FailureExportMode,
+  type ContactIssue
+} from '../../../src/features/contacts/sheets';
 import type { ContactImportRecord } from '../../../src/features/contacts/import-log';
 
 export async function downloadFailures(items: ContactIssue[], format: 'csv' | 'xlsx', mode: FailureExportMode = 'pending') {
@@ -144,7 +150,7 @@ function CorrectionEditor({ id, issues, call, run, saved, close }: Props & { id:
             ' 条，新增关联 ' +
             preview.links +
             ' 条。' +
-            (overwrite ? '使用修正后的名称和备注。' : '保留已有名称和备注。'),
+            (overwrite ? '采用修正后的非空值，手动设置保留。' : '保留已有名称和备注。'),
           action: '确认重新导入'
         }))
       )
@@ -159,13 +165,17 @@ function CorrectionEditor({ id, issues, call, run, saved, close }: Props & { id:
           返回记录
         </Button>
         {(['csv', 'xlsx'] as const).map((ext) => (
-          <Button variant='outline' disabled={!issues.some(x=>!x.resolvedBy)} onClick={() => run(() => downloadFailures(issues, ext))}>
+          <Button variant='outline' disabled={!issues.some((x) => !x.resolvedBy)} onClick={() => run(() => downloadFailures(issues, ext))}>
             导出失败明细 {ext.toUpperCase()}
           </Button>
         ))}
-        <Button variant='outline' onClick={() => run(() => downloadFailures(issues, 'xlsx','audit'))}>导出完整审计 XLSX</Button>
+        <Button variant='outline' onClick={() => run(() => downloadFailures(issues, 'xlsx', 'audit'))}>
+          导出完整审计 XLSX
+        </Button>
       </div>
-      <small>失败明细仅导出未解决的行，完整审计包含已修正记录。选择需要修正的行，修改后重新校验。分组和标签可用分号分隔。文件级错误请返回重新选择文件。</small>
+      <small>
+        失败明细仅导出未解决的行，完整审计包含已修正记录。选择需要修正的行，修改后重新校验。分组和标签可用分号分隔。文件级错误请返回重新选择文件。
+      </small>
       {issues.slice(start, start + 10).map((item, i) => {
         const index = start + i;
         const value = changes.get(index);
@@ -180,17 +190,25 @@ function CorrectionEditor({ id, issues, call, run, saved, close }: Props & { id:
           <div className='border-b pb-2' key={index}>
             <p className='break-all'>
               {item.line ? '第 ' + item.line + ' 行 · ' : ''}
-              {item.id} {item.reason} {code === 'unsafe_id' && !item.resolvedBy && '请从原始数据重新填写文本 ID'}
+              {item.id} {item.reason}{' '}
+              {item.source && (
+                <small>
+                  来源 {item.source.platform} · {item.source.botId}
+                </small>
+              )}{' '}
+              {code === 'unsafe_id' && !item.resolvedBy && '请从原始数据重新填写文本 ID'}
             </p>
             {item.resolvedBy ? (
               <small>已修正</small>
+            ) : code === 'source_mismatch' ? (
+              <small>来源不匹配，请从原始名单重新导入</small>
             ) : (
-              code === 'source_mismatch' ? <small>来源不匹配，请从原始名单重新导入</small> : item.line > 0 && (
+              item.line > 0 && (
                 <label>
                   <input
                     type='checkbox'
                     checked={!!value}
-                    onChange={(e) => update(e.currentTarget.checked ? { index, id: code === 'unsafe_id' ? '' : item.id, ...item.row } : undefined)}
+                    onChange={(e) => update(e.currentTarget.checked ? contactCorrectionDraft(issues, index) : undefined)}
                   />{' '}
                   修正第 {item.line} 行
                 </label>
@@ -244,7 +262,8 @@ function CorrectionEditor({ id, issues, call, run, saved, close }: Props & { id:
       {changes.size > 0 && (
         <>
           <label>
-            <input type='checkbox' checked={overwrite} onChange={(e) => replace(e.currentTarget.checked)} /> 优先使用修正后的名称和备注
+            <input type='checkbox' checked={overwrite} onChange={(e) => replace(e.currentTarget.checked)} />{' '}
+            优先使用修正后的非空值，保留手动设置
           </label>
           <Button onClick={apply}>校验并重新导入（{changes.size}）</Button>
         </>

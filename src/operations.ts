@@ -1,3 +1,7 @@
+import { robotStatus } from './features/runtime-status.js';
+import {workflowHistory} from './features/workflows/history.js';
+import {messageStats,statisticsAccounts} from './features/statistics/messages.js';
+import {config} from './app/config.js';
 import { cardSources } from './panel-access.js';
 import { pushCall } from './features/contacts/push.js';
 import { randomUUID } from 'node:crypto';
@@ -150,6 +154,8 @@ export const panelEndpoints: Record<string, string> = {
   'GET /api/contacts': 'read',
   'POST /api/contacts': 'contacts.sync',
   'POST /api/flow-preview': 'flow-preview',
+  'POST /api/runtime-status': 'view.runtime',
+  'POST /api/statistics': 'view.statistics',
   'POST /api/flow-history': 'flow-history',
   'POST /api/preview': 'view.assets',
   // Mixed endpoints authorize the parsed operation separately before dispatch.
@@ -285,7 +291,7 @@ export function registerOperations(router: Router) {
   for (const action of mutations) {
     router.post('/api/' + action, async (ctx) => ok(ctx, await change(ctx, action)));
   }
-  for (const action of ['push', 'social', 'flow-preview', 'flow-history', 'preview']) {
+  for (const action of ['runtime-status', 'statistics', 'push', 'social', 'flow-preview', 'flow-history', 'preview']) {
     router.post('/api/' + action, async (ctx) => {
       const raw = await body(
         ctx,
@@ -295,6 +301,13 @@ export function registerOperations(router: Router) {
       const transfer =
         action === 'push' &&
         [
+          'resolveContactConflicts',
+          'listContactSyncRecords',
+          'getContactSyncDetails',
+          'undoContactSync',
+          'listContactConflicts',
+          'getContactProfile',
+          'updateContactProfile',
           'listContactTemplates',
           'changeContactTemplate',
           'listContactImports',
@@ -335,9 +348,68 @@ export function registerOperations(router: Router) {
           ? featureScope(data.op)
           : panelEndpoints['POST /api/' + action];
       const authorize = () => {
+        const scheduledReport = [
+          'getContactSyncReportRetention',
+          'setContactSyncReportRetention',
+          'exportContactSyncReportArchive',
+          'cleanContactSyncReports',
+          'getContactSyncReportSchedule',
+          'setContactSyncReportSchedule',
+          'listContactSyncReports',
+          'getContactSyncReport',
+          'retryContactSyncReport'
+        ].includes(data.method);
+        const noticeHistory =
+          scheduledReport ||
+          [
+            'exportContactSyncNotificationReport',
+            'getContactSyncNotificationStats',
+            'exportContactSyncNotifications',
+            'retryContactSyncNotifications',
+            'getContactSyncNotificationRetention',
+            'setContactSyncNotificationRetention',
+            'listContactSyncNotifications',
+            'getContactSyncNotification',
+            'retryContactSyncNotification'
+          ].includes(data.method);
+        const notice =
+          noticeHistory ||
+          ['testContactSyncNotification', 'listContactSyncSenders', 'getContactSyncNotifications', 'setContactSyncNotifications'].includes(
+            data.method
+          );
+        if (
+          action === 'push' &&
+          (notice ||
+            [
+              'getContactSyncPolicy',
+              'setContactSyncPolicy',
+              'getContactSyncStatus',
+              'retryContactSync',
+              'acknowledgeContactSyncAlert',
+              'listContactSyncAlerts'
+            ].includes(data.method))
+        ) {
+          if (notice) requirePanelSession(ctx, 'push.createPush');
+          if (noticeHistory) requirePanelSession(ctx, 'push.history');
+          if (scheduledReport || data.method === 'exportContactSyncNotifications' || data.method === 'exportContactSyncNotificationReport')
+            requirePanelSession(ctx, 'contacts.export');
+          const all = data.method === 'listContactSyncAlerts';
+          if (!all) {
+            check(['friends', 'groups'].includes(data.input?.kind), '请选择通讯录类型');
+            requirePanelSession(ctx, 'view.' + data.input.kind);
+          }
+          if (all || (data.method === 'setContactSyncPolicy' && ['global', 'platform', 'bot'].includes(data.input.layer))) {
+            requirePanelSession(ctx, 'view.friends');
+            requirePanelSession(ctx, 'view.groups');
+          }
+          requirePanelSession(ctx, 'contacts.sync');
+          requirePanelSession(ctx, 'push.manageLists');
+          return requirePanelSession(ctx, 'contacts.import');
+        }
         if (transfer) {
           check(['friends', 'groups'].includes(data.input?.kind), '请选择通讯录类型');
           requirePanelSession(ctx, 'view.' + data.input.kind);
+          if (data.method === 'undoContactSync' && data.input.snapshot === true) requirePanelSession(ctx, 'contacts.sync');
           if (data.method === 'exportContactBundle') return requirePanelSession(ctx, 'contacts.export');
           requirePanelSession(ctx, 'push.manageLists');
           return requirePanelSession(ctx, 'contacts.import');
@@ -350,6 +422,9 @@ export function registerOperations(router: Router) {
           requirePanelSession(ctx, 'view.groups');
           if (data.input?.recent === true) requirePanelSession(ctx, 'view.recent');
           return requirePanelSession(ctx, 'contacts.import');
+        }
+        if (action === 'push' && (data.method === 'retryPush' || data.method === 'cancelPush')) {
+          requirePanelSession(ctx, 'push.history');
         }
         if (action === 'push' && data.method === 'getPushRate') {
           const viewer = requirePanelSession(ctx);
@@ -368,21 +443,30 @@ export function registerOperations(router: Router) {
         return action === 'social' && data.op === 'bots' ? directoryAccess(ctx) : requirePanelSession(ctx, scope);
       };
       const actor = authorize();
+      if (action === 'runtime-status') {
+        const result = await robotStatus();
+        authorize();
+        return ok(ctx, result);
+      }
+      if(action==='statistics'){
+        const result=data.accounts===true?{enabled:config().statistics===true,accounts:await statisticsAccounts()}:await messageStats(data);
+        authorize();
+        return ok(ctx,result);
+      }
       if (action === 'push') {
-        if (data.method === 'retryPush' || data.method === 'cancelPush') requirePanelSession(ctx, 'push.history');
         const result = await pushCall(data.method, data.input, undefined, authorize);
         authorize();
         return ok(ctx, result);
       }
       if (send) {
-        const bots = (await platform.social({ op: 'bots' })) as { key: string; Platform: string; BotId: string; features: string[] }[];
+        const bots = (await platform.social({ op: 'bots', refresh: true })) as { key: string; Platform: string; BotId: string; features: string[] }[];
         authorize();
         const bot = bots.find((b) => b.key === data.bot);
         check(bot && bot.features.includes(data.op), '账号不可用或平台不支持此推送');
         const user = data.op === 'sendUser';
         const dest = {
           id: user ? data.user : data.group,
-          scope: user ? 'user' : data.channel ? 'channel' : 'group',
+          scope: user ? (data.directSession===true?'direct':'user') : data.channel ? 'channel' : 'group',
           guildId: data.guildId,
           topic: data.topic
         };
@@ -419,7 +503,11 @@ export function registerOperations(router: Router) {
         return ok(ctx, result);
       }
       if (action === 'flow-preview') return ok(ctx, await previewFlow(data));
-      if (action === 'flow-history') return ok(ctx, recentFlows());
+      if (action === 'flow-history') {
+        const result = data.archive===true ? await workflowHistory(data) : recentFlows();
+        authorize();
+        return ok(ctx,result);
+      }
       const canvas = validateCanvas(data?.canvas);
       const samples = data.workflow === true ? Object.keys(data.values ?? {}).map((key) => ({ key, example: '' })) : variableList();
       const values = Object.fromEntries(

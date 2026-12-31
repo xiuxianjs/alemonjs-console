@@ -234,13 +234,18 @@ async function processNext() {
     });
   } catch (e) {
     if (!enabled) return;
-    const retryable = (e as {status?: number} | null)?.status !== 400;
+    const retryable = (e as { status?: number } | null)?.status !== 400;
     const failedRows = retryable ? 0 : issues.length;
     const error = e instanceof Error && !e.name.startsWith('Sequelize') ? e.message.slice(0, 512) : '导入事务失败';
     await write(() =>
       db.transaction(async (transaction) => {
         const [n] = await contactJobs.update(
-          { state: 'failed', ...(!retryable ? {payload:null} : {}), updatedAt: Date.now(), receipt: JSON.stringify({ fileName, error, retries, retryable }) },
+          {
+            state: 'failed',
+            ...(!retryable ? { payload: null } : {}),
+            updatedAt: Date.now(),
+            receipt: JSON.stringify({ fileName, error, retries, retryable })
+          },
           { where, transaction }
         );
         if (!n) return;

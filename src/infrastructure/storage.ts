@@ -11,10 +11,13 @@ export type Contact = {
   note: string;
   server?: boolean;
   manual?: boolean;
+  localName?: boolean;
+  localNote?: boolean;
   role?: string;
   joinedAt?: number;
   protected?: boolean;
   scope?: 'user' | 'group';
+  destination?: import('alemonjs').SocialDestination;
   lastSeen?: number;
   count?: number;
 };
@@ -35,12 +38,18 @@ export function key(a: Account, kind: Kind, groupId = '') {
   if (kind === 'members' && !validId(groupId)) throw Error('缺少群 ID');
   return hash(a.platform, a.botId, kind, kind === 'members' ? groupId : '');
 }
+export function recentKey(row: Pick<Contact, 'scope' | 'id' | 'destination'>) {
+  const d = row.destination;
+  return JSON.stringify([d?.scope ?? `readonly-${row.scope}`, row.id, d?.guildId, d?.topic]);
+}
 function contact(row: Record<string, unknown>): Contact {
   return {
     id: String(row.id),
     name: String(row.name),
     note: String(row.note),
+    ...(row.memberProtected != null ? { protected: !!row.memberProtected } : {}),
     ...(row.role ? { role: String(row.role) } : {}),
+    ...(row.destination ? { destination: JSON.parse(String(row.destination)) } : {}),
     ...(row.scope ? { scope: row.scope as Contact['scope'] } : {}),
     ...(row.lastSeen != null ? { lastSeen: Number(row.lastSeen) } : {}),
     ...(row.count != null ? { count: Number(row.count) } : {})
@@ -51,7 +60,7 @@ export async function read(a: Account, kind: Kind, groupId = '', transaction?: T
     id = key(a, kind, groupId);
   const meta = await sets.findByPk(id, { transaction });
   const items = meta
-    ? (await entries.findAll({ where: { directory: id }, order: [['position', 'ASC']], transaction })).map((m) => contact(m.get()))
+    ? (await entries.findAll({ where: { directory: id }, order: [['position', 'ASC']], transaction })).map(m => contact(m.get()))
     : [];
   return {
     ...account(a),
@@ -69,11 +78,11 @@ export async function withActivity(a: Account, groupId: string, items: Contact[]
   const map = new Map<string, number>();
   for (let i = 0; i < items.length; i += 400) {
     const rows = await activity.findAll({
-      where: { groupKey: key(a, 'members', groupId), userId: { [Op.in]: items.slice(i, i + 400).map((x) => x.id) } }
+      where: { groupKey: key(a, 'members', groupId), userId: { [Op.in]: items.slice(i, i + 400).map(x => x.id) } }
     });
     for (const row of rows) map.set(String(row.get('userId')), Number(row.get('lastSeen')));
   }
-  return items.map((r) => (map.has(r.id) ? { ...r, lastSeen: map.get(r.id) } : r));
+  return items.map(r => (map.has(r.id) ? { ...r, lastSeen: map.get(r.id) } : r));
 }
 export async function page(a: Account, kind: Kind, groupId: string, search: string, offset: number, limit: number) {
   const { sets, entries, db } = await sql(),
@@ -82,14 +91,14 @@ export async function page(a: Account, kind: Kind, groupId: string, search: stri
   // Avoid treating % and _ in a nickname as SQL wildcards.
   const matches = q
     ? {
-        [Op.or]: ['id', 'name', 'note'].map((field) =>
+        [Op.or]: ['id', 'name', 'note'].map(field =>
           where(fn(db.getDialect() === 'postgres' ? 'strpos' : 'instr', fn('lower', col(field)), q), Op.gt, 0)
         )
       }
     : {};
   const meta = await sets.findByPk(directory);
   const { rows, count } = await entries.findAndCountAll({ where: { directory, ...matches }, order: [['position', 'ASC']], offset, limit });
-  const items = rows.map((row) => contact(row.get()));
+  const items = rows.map(row => contact(row.get()));
   return {
     ...a,
     kind,
@@ -109,58 +118,77 @@ export async function getMember(a: Account, groupId: string, userId: string) {
   const row = await entries.findByPk(hash(directory, undefined, userId));
   return { updatedAt: Number(meta?.get('updatedAt') ?? 0), partial: !!meta?.get('partial'), target: row ? contact(row.get()) : undefined };
 }
-export async function save(data: Snapshot, onlyMissing = false) {
-  const { db, sets, entries, activity } = await sql();
+type SnapshotObserver = (previous: Snapshot, current: Snapshot, tx: Transaction) => Promise<void>;
+export async function save(data: Snapshot, onlyMissing = false, observer?: SnapshotObserver, check?: () => void) {
+  const { db } = await sql();
+  return write(() =>
+    db.transaction(async tx => {
+      check?.();
+      const snapshot = await storeSnapshot(data, tx, onlyMissing, observer);
+      check?.();
+      return snapshot;
+    })
+  );
+}
+export async function storeSnapshot(
+  data: Snapshot,
+  transaction: Transaction,
+  onlyMissing = false,
+  observer?: SnapshotObserver,
+  restoring = false
+) {
+  const { sets, entries, activity } = await sql();
   const a = account(data),
     { kind, groupId = '', updatedAt, partial = false } = data,
     id = key(a, kind, groupId);
-  return write(() =>
-    db.transaction(async (transaction) => {
-      const prior = await sets.findByPk(id, { transaction });
-      if (onlyMissing && prior) return data;
-      if (partial) {
-        const seen = new Set(data.items.map((x) => x.id));
-        const previous = await read(a, kind, groupId, transaction);
-        data = { ...data, items: [...data.items, ...previous.items.filter((x) => !seen.has(x.id))] };
-      }
-      const digest = hash(data.items);
-      await sets.upsert({ id, owner: owner(a), ...a, kind, groupId, updatedAt, partial, digest }, { transaction });
-      if (prior?.get('digest') !== digest) {
-        await entries.destroy({ where: { directory: id }, transaction });
-        const values = data.items.map((r, position) => ({
-          pk: hash(id, r.scope, r.id),
-          directory: id,
-          position,
-          id: r.id,
-          name: r.name,
-          note: r.note,
-          role: r.role,
-          scope: r.scope,
-          lastSeen: r.lastSeen,
-          count: r.count
-        }));
-        for (let i = 0; i < values.length; i += 250) await entries.bulkCreate(values.slice(i, i + 250), { transaction });
-      }
-      if (kind === 'groups' && !partial) {
-        const active = new Set(data.items.map((x) => x.id));
-        const stale = (await sets.findAll({ where: { owner: owner(a), kind: 'members' }, transaction }))
-          .filter((m) => !active.has(String(m.get('groupId'))))
-          .map((m) => m.get('id') as string);
-        for (let i = 0; i < stale.length; i += 200) {
-          const ids = stale.slice(i, i + 200);
-          await entries.destroy({ where: { directory: { [Op.in]: ids } }, transaction });
-          await sets.destroy({ where: { id: { [Op.in]: ids } }, transaction });
-          await activity.destroy({ where: { groupKey: { [Op.in]: ids } }, transaction });
-        }
-      }
-      return data;
-    })
-  );
+  const prior = await sets.findByPk(id, { transaction });
+  if (onlyMissing && prior) return data;
+  const unchanged = observer && !partial && prior?.get('digest') === hash(data.items);
+  const previous = unchanged ? data : observer || (partial && !restoring) ? await read(a, kind, groupId, transaction) : undefined;
+  if (partial && !restoring && previous) {
+    const seen = new Set(data.items.map(x => x.id));
+
+    data = { ...data, items: [...data.items, ...previous.items.filter(x => !seen.has(x.id))] };
+  }
+  const digest = hash(data.items);
+  await sets.upsert({ id, owner: owner(a), ...a, kind, groupId, updatedAt, partial, digest }, { transaction });
+  if (prior?.get('digest') !== digest) {
+    await entries.destroy({ where: { directory: id }, transaction });
+    const values = data.items.map((r, position) => ({
+      pk: kind === 'recent' ? hash(id, recentKey(r)) : hash(id, r.scope, r.id),
+      destination: kind === 'recent' && r.destination ? JSON.stringify(r.destination) : null,
+      directory: id,
+      position,
+      id: r.id,
+      name: r.name,
+      note: r.note,
+      role: r.role,
+      memberProtected: kind === 'members' ? r.protected ?? null : null,
+      scope: r.scope,
+      lastSeen: r.lastSeen,
+      count: r.count
+    }));
+    for (let i = 0; i < values.length; i += 250) await entries.bulkCreate(values.slice(i, i + 250), { transaction });
+  }
+  if (kind === 'groups' && !partial && !restoring) {
+    const active = new Set(data.items.map(x => x.id));
+    const stale = (await sets.findAll({ where: { owner: owner(a), kind: 'members' }, transaction }))
+      .filter(m => !active.has(String(m.get('groupId'))))
+      .map(m => m.get('id') as string);
+    for (let i = 0; i < stale.length; i += 200) {
+      const ids = stale.slice(i, i + 200);
+      await entries.destroy({ where: { directory: { [Op.in]: ids } }, transaction });
+      await sets.destroy({ where: { id: { [Op.in]: ids } }, transaction });
+      await activity.destroy({ where: { groupKey: { [Op.in]: ids } }, transaction });
+    }
+  }
+  if (observer && previous) await observer(previous, data, transaction);
+  return data;
 }
 export async function savedAccounts() {
   const { sets } = await sql();
   const rows = await sets.findAll({ attributes: ['platform', 'botId'], group: ['platform', 'botId'] });
-  return rows.map((row) => account(row.get()));
+  return rows.map(row => account(row.get()));
 }
 export async function migrateLegacy() {
   const store = createFileStore('alemonjs-console');

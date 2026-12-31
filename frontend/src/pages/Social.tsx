@@ -1,3 +1,4 @@
+import SyncPolicyButton from './ContactSyncPolicy';
 import { pushNotice } from './PushHistory';
 import { lazy, Suspense } from 'preact/compat';
 import type { ReplyBlock } from '@/api/console';
@@ -18,13 +19,27 @@ import { Button } from '@/components/ui/button';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { contacts, type Snapshot } from '@/api/contacts';
 import { admin } from '../api/console';
+import ContactProfileEditor, { ContactDifferences } from './ContactProfileEditor';
+import type { ContactProfileQuery } from '../../../src/features/contacts/profile';
 import ContactTransfer from './ContactTransfer';
 import { ContactImport } from './ContactImport';
 import { AudienceDialog } from './PushAudience';
 import { useConsole, Dialog } from './shared';
 const DirectMessage = lazy(() => import('./DirectMessage'));
-type Bot = { Platform: string; BotId: string; key: string; features: string[]; state: string; seen: number };
-type Item = { server?: boolean; manual?: boolean; lastSeen?: number; role?: string; id: string; name: string; note: string };
+type Bot = { requiresMemberRole?: boolean; routingBlocked?: boolean; Platform: string; BotId: string; key: string; features: string[]; state: string; seen: number };
+type Item = {
+  state?: string;
+  localName?: boolean;
+  localNote?: boolean;
+  server?: boolean;
+  manual?: boolean;
+  lastSeen?: number;
+  role?: string;
+  protected?: boolean;
+  id: string;
+  name: string;
+  note: string;
+};
 const names: Record<string, string> = {
   friends: '好友',
   groups: '群聊',
@@ -53,6 +68,9 @@ export default function Social({
   group?: Item;
 }) {
   const { sessionId, can } = useConsole();
+  const [history, showHistory] = useState(false);
+  const [profile, openProfile] = useState<ContactProfileQuery>();
+  const [differences, compare] = useState(false);
   const [importing, toggleImport] = useState(false);
   const [managing, manage] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -85,15 +103,18 @@ export default function Social({
   async function accounts(refresh = false) {
     await run(async () => {
       const result = await call<Bot[]>('bots', { refresh });
-      if (mode !== 'requests') {
-        const saved = await contacts<{ platform: string; botId: string }[]>(sessionId, 'accounts');
+      {
+        const saved = await contacts<{ platform: string; botId: string; features?: string[] }[]>(
+          sessionId,
+          mode === 'requests' ? 'requestAccounts' : 'accounts'
+        );
         for (const a of saved)
           if (!result.some((b) => b.Platform === a.platform && String(b.BotId) === a.botId)) {
             result.push({
               Platform: a.platform,
               BotId: a.botId,
               key: JSON.stringify([a.platform, a.botId]),
-              features: ['friends', 'groups', 'members'],
+              features: mode === 'requests' ? ['requests'] : a.features ?? [],
               seen: 0,
               state: 'offline'
             });
@@ -109,23 +130,31 @@ export default function Social({
     });
   }
   useEffect(() => {
-    if (!account) void accounts();
+    if (!account) void accounts(true);
   }, []);
   function load(restorePage = 0, refresh = false) {
     if (bot && (bot.features.includes(kind) || kind === 'friends' || kind === 'groups'))
       void run(async () => {
         if (kind === 'requests') {
-          set((await call<Item[]>(kind)).filter((x) => x.name !== '入群申请'));
+          const all = new Map<string, Item>();
+          for (let offset = 0; ; offset += 200) {
+            const page = await call<Item[]>(kind, { history, offset });
+            const size = all.size;
+            for (const x of page) if (x.name !== '入群申请') all.set(x.id, x);
+            if (page.length < 200 || all.size === size) break;
+          }
+          set([...all.values()]);
           notify('');
         } else {
           const get = (force: boolean) => contacts<Snapshot>(sessionId, kind, bot, force, '', 0, group?.id, true);
           let snapshot = await get(refresh);
           if (
+            kind === 'members' &&
             bot.features.includes(kind) &&
             can('contacts.sync') &&
             !refresh &&
             !snapshot.updatedAt &&
-            !['offline', 'stopped'].includes(bot.state)
+            !['offline', 'stopped', 'connecting', 'reconnecting', 'idle', 'failed'].includes(bot.state)
           )
             snapshot = await get(true);
           set(snapshot.items);
@@ -140,14 +169,16 @@ export default function Social({
   }
   useEffect(() => {
     set([]);
+    openProfile(undefined);
+    compare(false);
     if (!key) return;
     const restore = previous.current?.bot === key ? previous.current : undefined;
     previous.current = undefined;
     search(restore?.query ?? '');
     go(0);
     load(restore?.page);
-  }, [key, kind]);
-  const disabled = busy || bot?.state === 'offline' || bot?.state === 'stopped';
+  }, [key, kind, history]);
+  const disabled = busy || !bot || !!bot.routingBlocked || !['ready', 'observed'].includes(bot.state);
   function operation(x: Item, op: string, title = names[op], value?: boolean | number): MenuAction {
     return {
       label: title,
@@ -178,6 +209,29 @@ export default function Social({
     const actions = choices.filter(([op]) => allowedAction(op) && bot?.features.includes(op)).map((args) => operation(x, ...args));
     return actions.length ? <DropdownMenu label={x.name + ' 更多操作'} disabled={disabled} items={actions} /> : null;
   }
+  function memberActions(x: Item) {
+    if (!bot) return null;
+    if (x.id === String(bot.BotId)) return <small>当前机器人</small>;
+    if (x.protected) return <small>受保护成员</small>;
+    const role = x.role?.toLowerCase();
+    if (role === 'owner' || role === '群主') return <small>群主</small>;
+    const managesRoles = bot.requiresMemberRole ?? bot.features.includes('admin');
+    if (managesRoles && ['admin', 'administrator', '管理员'].includes(role ?? ''))
+      return action(x, 'admin', '取消管理员', false) ?? <small>管理员</small>;
+    if (managesRoles && !['member', 'normal', 'ordinary', '成员'].includes(role ?? ''))
+      return <small>身份未确认，请刷新成员列表</small>;
+    return (
+      <>
+        {action(x, 'card')}
+        {more(x, [
+          ['mute'],
+          ['mute', '解除禁言', 0],
+          ['admin', '设为管理员', true],
+          ['kick']
+        ])}
+      </>
+    );
+  }
   const input = edit && edit.value === undefined && ['rename', 'card', 'mute'].includes(edit.op);
   const guard = useDraft(!!input && text !== (edit?.op === 'mute' ? '600' : ''));
   async function submit(blocks?: ReplyBlock[], route?: Record<string, unknown>) {
@@ -190,6 +244,12 @@ export default function Social({
         user: kind === 'friends' || group ? target.id : undefined,
         id: target.id,
         ...(blocks ? { blocks, ...route } : { value: value ?? (op === 'mute' ? Number(text) : text) })
+      }).catch((error) => {
+        if (op === 'decide') {
+          open(undefined);
+          set(items.map((x) => (x.id === target.id ? { ...x, state: 'unknown', note: x.note + ' · 请刷新列表并核对结果' } : x)));
+        }
+        throw error;
       });
       open(undefined);
       notify(blocks ? pushNotice(result) : target.name + (op === 'decide' ? ' · ' + target.note : '') + ' · ' + edit.title + '成功');
@@ -200,10 +260,24 @@ export default function Social({
           (buttons?.[index] ?? buttons?.[index - 1] ?? heading.current)?.focus();
         });
       }
-      if (['kick', 'leave', 'deleteFriend', 'decide'].includes(op)) set(items.filter((x) => x.id !== target.id));
-      if (['rename', 'card'].includes(op)) set(items.map((x) => (x.id === target.id ? { ...x, name: text } : x)));
+      if (op === 'decide' && history) {
+        set(
+          items.map((x) =>
+            x.id === target.id ? { ...x, state: result.state ?? 'completed', note: x.note + (value ? ' · 已同意' : ' · 已拒绝') } : x
+          )
+        );
+      } else if (['kick', 'leave', 'deleteFriend', 'decide'].includes(op)) set(items.filter((x) => x.id !== target.id));
+      if (op === 'admin') {
+        const role = value ? 'admin' : 'member';
+        set(items.map(x => x.id === target.id ? { ...x, role, note: value ? '管理员' : '普通成员' } : x));
+      }
+      if (['rename', 'card'].includes(op)) set(items.map((x) => (x.id === target.id && !x.localName ? { ...x, name: text } : x)));
     });
   }
+  const scope =
+    bot && (kind === 'friends' || kind === 'groups') && can('view.' + kind) && can('contacts.import') && can('push.manageLists')
+      ? { platform: bot.Platform, botId: String(bot.BotId), kind: kind as ContactProfileQuery['kind'] }
+      : undefined;
   const rows = items.filter((x) => (x.name + x.id + x.note).toLowerCase().includes(q.trim().toLowerCase()));
   const pageCount = Math.ceil(rows.length / 30);
   const current = Math.min(page, Math.max(0, pageCount - 1));
@@ -222,6 +296,27 @@ export default function Social({
             : names[kind]}{' '}
           · {rows.length}
         </h2>
+        {scope && <SyncPolicyButton key={key + kind} scope={scope} />}
+        {scope && (
+          <>
+            <Button variant='outline' disabled={busy} onClick={() => compare(true)}>
+              同步差异
+            </Button>
+            {differences && !profile && (
+              <ContactDifferences saved={() => load(current)} scope={scope} close={() => compare(false)} open={openProfile} />
+            )}
+            {profile && (
+              <ContactProfileEditor
+                query={profile}
+                close={() => openProfile(undefined)}
+                saved={() => {
+                  openProfile(undefined);
+                  load(current);
+                }}
+              />
+            )}
+          </>
+        )}
         {bot && (kind === 'friends' || kind === 'groups') && (
           <ContactTransfer
             key={bot.key + kind}
@@ -299,10 +394,10 @@ export default function Social({
       {bot && (
         <>
           <div className='actions mt-2'>
-            <Badge variant={bot.state === 'ready' ? 'success' : 'secondary'}>
-              {bot.state === 'ready' ? '在线' : bot.state === 'observed' ? '已收到事件，连接状态未知' : bot.state}
+            <Badge variant={!bot.routingBlocked && bot.state === 'ready' ? 'success' : 'secondary'}>
+              {bot.routingBlocked ? '账号无法唯一定位，仅可读取本地记录' : bot.state === 'ready' ? '在线' : bot.state === 'observed' ? '已收到事件，连接状态未知' : bot.state}
             </Badge>
-            {(kind === 'friends' || kind === 'groups') && <small>{bot.features.includes(kind) ? '后台自动同步' : '无远程列表'}</small>}
+            {(kind === 'friends' || kind === 'groups') && <small>{bot.features.includes(kind) ? '支持平台同步' : '无远程列表'}</small>}
             {bot.seen > 0 ? <small>最近记录 · {new Date(bot.seen).toLocaleString()}</small> : <small>离线快照 · 只读</small>}
           </div>
           {!bot.features.includes(kind) && kind !== 'friends' && kind !== 'groups' ? (
@@ -313,7 +408,15 @@ export default function Social({
             </Empty>
           ) : (
             <>
-              {kind === 'requests' && <p>好友申请和群邀请仅保留最近 24 小时。入群申请请前往「群管中心」。</p>}
+              {kind === 'requests' && (
+                <>
+                  <p>好友申请和群邀请保留 24 小时。入群申请请前往「群管中心」。结果未确认的申请请在平台核对。</p>
+                  <label>
+                    <input type='checkbox' disabled={busy} checked={history} onChange={(e) => showHistory(e.currentTarget.checked)} />{' '}
+                    显示已处理申请
+                  </label>
+                </>
+              )}
               <div className='row toolbar mt-4'>
                 <SearchInput
                   placeholder='搜索名称或 ID'
@@ -324,7 +427,7 @@ export default function Social({
                   }}
                 />
                 {(kind === 'requests' || (bot.features.includes(kind) && can('contacts.sync'))) && (
-                  <Button disabled={disabled} onClick={() => load(current, true)}>
+                  <Button disabled={kind === 'requests' ? busy : disabled} onClick={() => load(current, true)}>
                     刷新列表
                   </Button>
                 )}
@@ -343,12 +446,19 @@ export default function Social({
                           {kind === 'requests'
                             ? x.note
                             : x.id +
-                              (x.note ? ' · ' + (kind === 'groups' && !x.manual && /^\d+$/.test(x.note) ? x.note + ' 人' : x.note) : '')}
+                              (x.note
+                                ? ' · ' + (kind === 'groups' && !x.manual && !x.localNote && /^\d+$/.test(x.note) ? x.note + ' 人' : x.note)
+                                : '')}
                         </p>
                         {kind === 'members' && x.lastSeen && <small>最近发言 · {new Date(x.lastSeen).toLocaleString()}</small>}
                       </div>
                     </ItemContent>
                     <ItemActions data-request={kind === 'requests' ? true : undefined}>
+                      {scope && (
+                        <Button variant='outline' disabled={busy} onClick={() => openProfile({ ...scope, id: x.id })}>
+                          本地资料
+                        </Button>
+                      )}
                       {x.manual && action(x, kind === 'friends' ? 'sendUser' : 'sendGroup')}
                       {kind === 'friends' && !x.manual && (
                         <>
@@ -367,19 +477,8 @@ export default function Social({
                           {more(x, [['rename'], ['leave']])}
                         </>
                       )}
-                      {kind === 'members' && (
-                        <>
-                          {action(x, 'card')}
-                          {more(x, [
-                            ['mute'],
-                            ['mute', '解除禁言', 0],
-                            ['admin', '设为管理员', true],
-                            ['admin', '取消管理员', false],
-                            ['kick']
-                          ])}
-                        </>
-                      )}
-                      {kind === 'requests' && (
+                      {kind === 'members' && memberActions(x)}
+                      {kind === 'requests' && (!x.state || x.state === 'pending') && (
                         <>
                           {action(x, 'decide', '同意', true)}
                           {action(x, 'decide', '拒绝', false)}

@@ -3,47 +3,179 @@ import * as client from 'alemonjs-console/client';
 import { delivery, tickPushes, startPushes, stopPushes } from '../lib/features/contacts/push.js';
 
 export async function pushTests(t, { a, db, withAppContext }) {
-  await t.test('修正、撤销、失败导出与跨插件隔离', async () => {
-    const scope = {platform:'onebot', botId:'901772', kind:'friends'};
-    const call = (method,input={},app='segment-manager')=>withAppContext(app,()=>client[method]({...scope,...input}));
-    const issue = {line:2,id:'9876543210123457000',reason:'ID 数值精度不可靠',source:scope,kind:scope.kind};
-    const {id} = await call('reportContactFailures',{issues:[issue,{line:3,id:'101',reason:'资料冲突'}]});
-    const changes = [{index:0,id:'9876543210123456789'}];
-    await assert.rejects(call('previewContactCorrections',{id,changes:[{index:0,id:issue.id}]}));
-    const {digest} = await call('previewContactCorrections',{id,changes});
-    const commit = {id,changes,digest,confirm:true};
-    assert.equal((await call('listContactImports',{},'second-manager')).total,0);
-    for (const method of ['getContactFailures','previewContactCorrections','importContactCorrections'])
-      await assert.rejects(call(method,commit,'second-manager'));
-    const {importId} = await call('importContactCorrections',commit);
-    const rows = async mode => (await client.readContactTable(await withAppContext('segment-manager',()=>client.exportContactFailures({...scope,id},'csv',mode)),{format:'csv'})).rows;
-    assert.deepEqual((await rows()).map(x=>x[1]),['101']);
-    assert.equal((await rows('audit')).length,2);
-    const undo = {id:importId,confirm:true};
-    await assert.rejects(call('undoContactImport',undo,'second-manager'));
-    await call('undoContactImport',undo);
-    assert.equal((await rows()).length,2);
+  await t.test('逐平台核对社交功能、私聊、群和频道的推送能力绑定', async () => {
+    const { socialPlatforms, socialCapabilities, getPushFormats } = await import('alemonjs');
+    for (const platform of socialPlatforms) {
+      const botId = 'mock-only';
+      const social = await client.getSocialCapabilities({ platform, botId });
+      const expected = socialCapabilities(platform);
+      assert.deepEqual(social.features, expected.features, platform);
+      for (const scope of ['user', 'group', 'channel']) {
+        const actual = await withAppContext('example-pusher', () => client.getPushCapabilities({ platform, botId, scope }));
+        const formats = await getPushFormats(platform, botId, scope);
+        assert.deepEqual(actual, JSON.parse(JSON.stringify(formats)), platform + '/' + scope);
+        assert.equal(actual.types.includes('text'), actual.supported);
+        assert.equal(actual.types.includes('buttons'), actual.buttons !== 'none');
+        assert.equal(actual.types.includes('image'), ['native', 'https'].includes(actual.image));
+        if (scope === 'user') assert.equal(actual.supported, expected.sendUser);
+        if (scope === 'group' && ['discord', 'kook'].includes(platform)) assert.equal(actual.supported, false);
+      }
+    }
   });
-  await t.test('跨平台服务器不能通过修正、表格回导或任务重试写入',async()=>{
-    const scope = {platform:'qq-bot',botId:'900773',kind:'groups'};
-    const call = (method,input={})=>withAppContext('segment-manager',()=>client[method]({...scope,...input}));
-    const bundle = {...await call('exportContactBundle'),source:{platform:'discord',botId:'other'},contacts:[{id:'999',name:'频道',note:'',server:true}]};
-    const {issues} = await call('inspectContactImport',{bundle});
-    assert.equal(issues[0].code,'source_mismatch');
-    const {id} = await call('reportContactFailures',{issues});
-    await assert.rejects(call('previewContactCorrections',{id,changes:[{index:0,id:'999'}]}));
-    const out = await client.readContactTable(await client.writeContactFailures(issues),{format:'csv'});
+  await (await import('./sync-history.mjs')).syncHistoryTests(t, withAppContext);
+  for (const kind of ['friends', 'groups'])
+    await t.test(kind + ' 平台同步、人工资料、导入冲突与关联恢复', async () => {
+      const { sync } = await import('../lib/features/contacts/index.js');
+      const { read } = await import('../lib/infrastructure/storage.js');
+      const a = { platform: 'onebot', botId: '978122' };
+      const scope = { ...a, kind };
+      const id = '0501';
+      const call = (method, input = {}, app = 'segment-manager') => withAppContext(app, () => client[method]({ ...scope, ...input }));
+      const get = () => call('getContactProfile', { id });
+      const update = (p, changes) => call('updateContactProfile', { id, digest: p.digest, confirm: true, ...changes });
+      const platform = (name, note, partial = false) => sync(a, kind, async () => ({ rows: name ? [{ id, name, note }] : [], partial }));
+      await platform('初始', '平台备注');
+      const group = await call('changeContactList', {
+        action: 'save',
+        name: '客户',
+        type: 'group',
+        revision: 0,
+        confirm: true,
+        members: []
+      });
+      const tags = await call('changeContactList', { action: 'save', name: '重要', type: 'tag', revision: 1, confirm: true, members: [] });
+      const groupIds = [group.lists[0].id],
+        tagIds = [tags.lists[1].id];
+      const before = await get();
+      await assert.rejects(call('getContactProfile', { id }, 'example-pusher'));
+      await assert.rejects(call('updateContactProfile', { id, digest: before.digest, confirm: true, note: '禁止' }, 'example-pusher'));
+      await assert.rejects(update(before, { note: '禁止', tagIds: groupIds }));
+      const custom = await update(before, { note: '手动备注', groupIds, tagIds });
+      assert.deepEqual(custom.fields, { note: 'manual' });
+      assert.ok(custom.lists.every((x) => x.selected));
+      await assert.rejects(update(before, { note: '过期覆盖' }));
+      await platform('改名', '平台新备注');
+      const renamed = await get();
+      assert.deepEqual([renamed.name, renamed.note, renamed.synced.note], ['改名', '手动备注', '平台新备注']);
+      assert.deepEqual(renamed.conflicts, ['note']);
+      assert.equal((await read(a, kind)).items[0].note, '平台新备注');
+      const diff = await call('listContactConflicts', { limit: 1 });
+      assert.equal(diff.total, 1);
+      assert.deepEqual(diff.items[0].conflicts, ['note']);
+      assert.equal((await call('listContactConflicts', { offset: 1 })).items.length, 0);
+      await assert.rejects(call('listContactConflicts', {}, 'example-pusher'));
+      assert.equal((await call('previewDirectoryPush', { groupIds, tagIds })).count, 1);
+      await platform('改名', '再次更新');
+      await assert.rejects(update(renamed, { name: '旧编辑' }));
+      const input = {
+        overwrite: true,
+        bundle: {
+          ...(await call('exportContactBundle')),
+          contacts: [{ id, name: '导入名', note: '外部备注' }],
+          lists: [{ type: 'tag', name: '外部', members: [id] }]
+        }
+      };
+      const preview = await call('previewContactImport', input);
+      assert.equal(preview.protectedFields, 1);
+      assert.deepEqual(
+        preview.conflictSamples.map((x) => x.decision),
+        ['file', 'manual']
+      );
+      const result = await call('importContactBundle', { ...input, digest: preview.digest, confirm: true });
+      await platform('新群名', '新备注');
+      const imported = await get();
+      assert.deepEqual([imported.name, imported.note, imported.lists.filter((x) => x.selected).length], ['导入名', '手动备注', 3]);
+      await call('undoContactImport', { id: result.importId, confirm: true });
+      const undone = await get();
+      assert.deepEqual([undone.name, undone.note, undone.lists.length], ['新群名', '手动备注', 2]);
+      await platform('', '', true);
+      assert.equal((await get()).note, '手动备注');
+      await platform('', '');
+      assert.equal((await call('exportContactBundle')).contacts.length, 0);
+      await assert.rejects(call('previewDirectoryPush', { tagIds }));
+      await platform('重新出现', '同步备注');
+      const back = await get();
+      assert.equal(back.note, '手动备注');
+      assert.ok(back.lists.every((x) => x.selected));
+      const cleared = await update(back, { note: '', tagIds: [] });
+      await platform('再改名', '非空值');
+      const blank = await get();
+      assert.equal(blank.note, '');
+      assert.deepEqual(
+        blank.lists.map((x) => x.selected),
+        [true, false]
+      );
+      await assert.rejects(update(cleared, { note: null }));
+      assert.equal((await update(blank, { note: null })).note, '非空值');
+      const manual = await call('previewContactIds', { ids: [id] });
+      await call('importContactIds', {
+        ids: [id],
+        choices: [{ id, kind, name: '手动别名', note: '常用' }],
+        digest: manual.digest,
+        confirm: true
+      });
+      await platform('平台别名', '覆盖测试');
+      const known = await get();
+      assert.deepEqual([known.name, known.note], ['手动别名', '常用']);
+      assert.equal((await call('previewContactIds', { ids: [id] })).rows[0].name, kind === 'groups' ? undefined : '手动别名');
+      await platform('', '');
+      assert.equal((await get()).note, '常用');
+      assert.equal((await call('previewDirectoryPush', { groupIds })).count, 1);
+    });
+  await t.test('修正、撤销、失败导出与跨插件隔离', async () => {
+    const scope = { platform: 'onebot', botId: '901772', kind: 'friends' };
+    const call = (method, input = {}, app = 'segment-manager') => withAppContext(app, () => client[method]({ ...scope, ...input }));
+    const issue = { line: 2, id: '9876543210123457000', reason: 'ID 数值精度不可靠', source: scope, kind: scope.kind };
+    const { id } = await call('reportContactFailures', { issues: [issue, { line: 3, id: '101', reason: '资料冲突' }] });
+    const changes = [{ index: 0, id: '9876543210123456789' }];
+    await assert.rejects(call('previewContactCorrections', { id, changes: [{ index: 0, id: issue.id }] }));
+    const { digest } = await call('previewContactCorrections', { id, changes });
+    const commit = { id, changes, digest, confirm: true };
+    assert.equal((await call('listContactImports', {}, 'second-manager')).total, 0);
+    for (const method of ['getContactFailures', 'previewContactCorrections', 'importContactCorrections'])
+      await assert.rejects(call(method, commit, 'second-manager'));
+    const { importId } = await call('importContactCorrections', commit);
+    const rows = async (mode) =>
+      (
+        await client.readContactTable(
+          await withAppContext('segment-manager', () => client.exportContactFailures({ ...scope, id }, 'csv', mode)),
+          { format: 'csv' }
+        )
+      ).rows;
+    assert.deepEqual(
+      (await rows()).map((x) => x[1]),
+      ['101']
+    );
+    assert.equal((await rows('audit')).length, 2);
+    const undo = { id: importId, confirm: true };
+    await assert.rejects(call('undoContactImport', undo, 'second-manager'));
+    await call('undoContactImport', undo);
+    assert.equal((await rows()).length, 2);
+  });
+  await t.test('跨平台服务器不能通过修正、表格回导或任务重试写入', async () => {
+    const scope = { platform: 'qq-bot', botId: '900773', kind: 'groups' };
+    const call = (method, input = {}) => withAppContext('segment-manager', () => client[method]({ ...scope, ...input }));
+    const bundle = {
+      ...(await call('exportContactBundle')),
+      source: { platform: 'discord', botId: 'other' },
+      contacts: [{ id: '999', name: '频道', note: '', server: true }]
+    };
+    const { issues } = await call('inspectContactImport', { bundle });
+    assert.equal(issues[0].code, 'source_mismatch');
+    const { id } = await call('reportContactFailures', { issues });
+    await assert.rejects(call('previewContactCorrections', { id, changes: [{ index: 0, id: '999' }] }));
+    const out = await client.readContactTable(await client.writeContactFailures(issues), { format: 'csv' });
     out.rows[0][1] = '999';
-    assert.equal(client.inspectContactTable(out,{kind:'groups',source:scope}).bundle,undefined);
-    const job = await call('createContactImportJob',{bundle,confirm:true,requestId:'invalid-server',digest:'stale'});
+    assert.equal(client.inspectContactTable(out, { kind: 'groups', source: scope }).bundle, undefined);
+    const job = await call('createContactImportJob', { bundle, confirm: true, requestId: 'invalid-server', digest: 'stale' });
     await (await import('../lib/features/contacts/import-jobs.js')).tickContactImports();
-    const result = await call('getContactImportJob',{id:job.id});
-    assert.equal(result.state,'failed');
-    assert.equal(result.retryable,false);
-    assert.equal(result.failedRows,1);
-    await assert.rejects(call('previewContactJobRetry',{id:job.id}));
-    assert.deepEqual((await call('exportContactBundle')).contacts,[]);
-    await call('cancelContactImportJob',{id:job.id,confirm:true});
+    const result = await call('getContactImportJob', { id: job.id });
+    assert.equal(result.state, 'failed');
+    assert.equal(result.retryable, false);
+    assert.equal(result.failedRows, 1);
+    await assert.rejects(call('previewContactJobRetry', { id: job.id }));
+    assert.deepEqual((await call('exportContactBundle')).contacts, []);
+    await call('cancelContactImportJob', { id: job.id, confirm: true });
   });
   await t.test('校验断点、暂停重启、失败重试与在线修正回滚', async () => {
     const scope = { platform: 'telegram', botId: '98713', kind: 'groups' };
@@ -383,6 +515,13 @@ export async function pushTests(t, { a, db, withAppContext }) {
     assert.equal(history.rows[0].source, 'recent');
     assert.equal(history.rows[0].kind, 'groups');
     assert.equal((await call('previewContactIds', { ids: 'session' })).rows[0].source, 'unknown');
+    const server={platform:'discord',botId:'9791'};
+    await save({...server,kind:'recent',updatedAt:Date.now(),items:[
+      {scope:'group',id:'987',name:'频道',note:'',destination:{scope:'channel',id:'987',guildId:'123'}},
+      {scope:'group',id:'988',name:'旧频道',note:''}
+    ]});
+    const special=await call('previewContactIds',{...server,ids:'987 988',recent:true});
+    assert.ok(special.rows.every(r=>!r.kind&&r.source==='conversation'));
     const ids = '001，2 3;Abc、001';
     const p = await call('previewContactIds', { ids });
     assert.deepEqual(
@@ -571,6 +710,25 @@ export async function pushTests(t, { a, db, withAppContext }) {
       assert.equal(new Set(ids).size, 205);
     }
     await assert.rejects(call('previewDirectoryPush', { platform: 'discord', kind: 'groups' }));
+  });
+  await t.test('插件推送排队和读取记录期间撤权均阻止返回', async (t) => {
+    const { config } = await import('../lib/app/config.js');
+    const { pushCall } = await import('../lib/features/contacts/push.js');
+    const caller = 'temporary-pusher';
+    const apps = config().pushers;
+    apps.push(caller);
+    const pending = pushCall('listPushes', {}, caller);
+    apps.pop();
+    await assert.rejects(pending, /推送授权已失效/);
+    const { campaigns } = await db.sql();
+    const read = campaigns.findAndCountAll.bind(campaigns);
+    t.mock.method(campaigns, 'findAndCountAll', async options => {
+      const result = await read(options);
+      apps.pop();
+      return result;
+    });
+    apps.push(caller);
+    await assert.rejects(pushCall('listPushes', {}, caller), /推送授权已失效/);
   });
   await t.test('推送批次、断点续发、权限隔离、自动重试和中断恢复', async (t) => {
     // A timer tick already in flight may have queried the old deadline.

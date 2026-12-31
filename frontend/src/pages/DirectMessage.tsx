@@ -12,7 +12,7 @@ import type { Samples } from './CanvasPreview';
 
 type Props = {
   bot: { Platform: string; BotId: string };
-  target: { id: string; name: string };
+  target: { id: string; name: string; destination?: import('alemonjs').SocialDestination };
   privateChat: boolean;
   members?: import('./Markdown').MemberSource;
   busy: boolean;
@@ -31,7 +31,7 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
     { key: 'bot.id', title: '机器人 ID', example: bot.BotId },
     { key: 'target.id', title: '目标 ID', example: target.id }
   ];
-  const [values, sample] = useState<Samples>(() => Object.fromEntries(variables.map((v) => [v.key, v.example])));
+  const [values, sample] = useState<Samples>(() => Object.fromEntries(variables.map(v => [v.key, v.example])));
   const guard = useChanged(blocks);
 
   const server = !privateChat && ['discord', 'kook', 'qq-bot'].includes(bot.Platform) && !direct;
@@ -40,7 +40,8 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
   const [channels, setChannels] = useState<{ id: string; name: string }[]>([]);
   const [channel, choose] = useState('');
   const [status, report] = useState('正在读取文字频道…');
-  const [extra, change] = useState('');
+  const saved = target.destination;
+  const [extra, change] = useState((room ? saved?.guildId : stream ? saved?.topic : undefined) ?? '');
   useEffect(() => {
     if (!server) return;
     let live = true;
@@ -49,7 +50,7 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
       bot: JSON.stringify([bot.Platform, bot.BotId]),
       group: target.id
     })
-      .then((rows) => {
+      .then(rows => {
         if (!live) return;
         setChannels(rows);
         report(rows.length ? '请选择文字频道' : '未找到可发送的文字频道');
@@ -61,16 +62,21 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
       live = false;
     };
   }, [server, bot.Platform, bot.BotId, target.id, context.sessionId]);
-  const route = server
-    ? { channel: true, group: channel, guildId: target.id }
-    : room
-    ? { channel: true, group: direct ? target.id : extra.trim(), guildId: direct ? extra.trim() : target.id }
-    : stream && extra.trim()
-    ? { topic: extra.trim() }
-    : direct && !privateChat && ['kook', 'discord'].includes(bot.Platform)
-    ? { channel: true }
-    : undefined;
-  const scope = privateChat ? 'user' : route?.channel ? 'channel' : 'group';
+  const route =
+    saved?.scope === 'direct'
+      ? { directSession: true }
+      : saved?.scope === 'channel' && !room
+      ? { channel: true, guildId: saved.guildId }
+      : server
+      ? { channel: true, group: channel, guildId: target.id }
+      : room
+      ? { channel: true, group: direct ? target.id : extra.trim(), guildId: direct ? extra.trim() : target.id }
+      : stream && extra.trim()
+      ? { topic: extra.trim() }
+      : direct && !privateChat && ['kook', 'discord'].includes(bot.Platform)
+      ? { channel: true }
+      : undefined;
+  const scope = saved?.scope === 'direct' ? 'direct' : privateChat ? 'user' : route?.channel ? 'channel' : 'group';
   const [formats, setFormats] = useState<import('alemonjs').PushFormats>();
   const [fault, setFault] = useState('');
   const [attempt, retry] = useState(0);
@@ -82,13 +88,13 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
       method: 'getPushCapabilities',
       input: { platform: bot.Platform, botId: bot.BotId, scope }
     })
-      .then((f) => {
+      .then(f => {
         if (live) {
           if (f?.supported) setFormats(f);
           else setFault('该账号不支持此推送目标');
         }
       })
-      .catch((e) => {
+      .catch(e => {
         if (live) setFault(String(e));
       });
     return () => {
@@ -104,7 +110,7 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
   const invalidTime = !!when && (!Number.isFinite(scheduleAt) || scheduleAt <= Date.now());
   const targets = audience
     ? undefined
-    : batch?.map((row) => ({
+    : batch?.map(row => ({
         scope: privateChat ? 'user' : route?.channel ? 'channel' : 'group',
         id: row.id,
         topic: route?.topic,
@@ -115,15 +121,16 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
     <ConsoleContext.Provider value={{ ...context, state: { ...context.state, variables } }}>
       <Dialog title={title} close={guard(() => !locked && close())}>
         <p>
-          {bot.Platform} · {bot.BotId} → {batch ? '共 ' + batch.length + ' 个目标' : target.name + ' · ' + target.id}
+          {bot.Platform} · {bot.BotId} → {saved?.scope === 'direct' ? '频道私信 · ' : saved?.scope === 'channel' ? '文字频道 · ' : ''}{' '}
+          {batch ? '共 ' + batch.length + ' 个目标' : target.name + ' · ' + target.id}
         </p>
         <fieldset className='saving-fields contents' disabled={locked}>
           {server && (
             <label>
               文字频道
-              <NativeSelect aria-label='文字频道' value={channel} onChange={(e) => choose(e.currentTarget.value)}>
+              <NativeSelect aria-label='文字频道' value={channel} onChange={e => choose(e.currentTarget.value)}>
                 <option value=''>{status}</option>
-                {channels.map((c) => (
+                {channels.map(c => (
                   <option key={c.id} value={c.id}>
                     {c.name} · {c.id}
                   </option>
@@ -134,7 +141,7 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
           {(room || stream) && (
             <label>
               {stream ? '话题（留空使用适配器默认值）' : direct ? '所属房间 ID' : '文字频道 ID'}
-              <Input value={extra} maxLength={256} onInput={(e) => change(e.currentTarget.value)} />
+              <Input value={extra} maxLength={256} onInput={e => change(e.currentTarget.value)} />
             </label>
           )}
           {audience && batch && (
@@ -151,7 +158,7 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
             <details>
               <summary>核对推送对象（{batch.length}）</summary>
               <div className='max-h-44 overflow-auto break-all'>
-                {batch.map((x) => (
+                {batch.map(x => (
                   <p key={x.id}>
                     {x.name} · {x.id}
                   </p>
@@ -164,7 +171,7 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
               {!formats ? (
                 <p role='status'>
                   {fault || '正在查询推送能力…'}
-                  {fault && <Button onClick={() => retry((x) => x + 1)}>重新查询</Button>}
+                  {fault && <Button onClick={() => retry(x => x + 1)}>重新查询</Button>}
                 </p>
               ) : (
                 <>
@@ -202,7 +209,7 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
           <div className='actions flex-wrap my-3'>
             <label>
               发送时间（本地）
-              <Input type='datetime-local' value={when} onInput={(e) => setWhen(e.currentTarget.value)} />
+              <Input type='datetime-local' value={when} onInput={e => setWhen(e.currentTarget.value)} />
             </label>
             {when && (
               <Button variant='outline' onClick={() => setWhen('')}>
@@ -211,8 +218,8 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
             )}
             <label>
               发送前失败重试
-              <NativeSelect aria-label='发送前失败重试' value={retries} onChange={(e) => setRetries(Number(e.currentTarget.value))}>
-                {[0, 1, 2, 3, 4, 5].map((n) => (
+              <NativeSelect aria-label='发送前失败重试' value={retries} onChange={e => setRetries(Number(e.currentTarget.value))}>
+                {[0, 1, 2, 3, 4, 5].map(n => (
                   <option value={n}>{n ? n + ' 次' : '不自动重试'}</option>
                 ))}
               </NativeSelect>
