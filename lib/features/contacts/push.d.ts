@@ -101,7 +101,7 @@ export declare function pushPage(input: PushList, app?: string): Promise<{
     items: PushRecord[];
 }>;
 export declare function getPush(input: PushQuery, app?: string): Promise<PushRecord>;
-export declare function pushCall(method: Method, input: any, app?: string, verifySession?: () => void): Promise<import("./audience.js").ContactLists | import("./audience.js").PushRate | import("./manual.js").ManualBook | import("./import-log.js").ContactImportRecord | import("./sheets.js").ContactIssue[] | import("./transfer.js").ContactBundle | {
+export declare function pushCall(method: Method, input: any, app?: string, verifySession?: () => void): Promise<import("./import-log.js").ContactImportRecord | import("./sheets.js").ContactIssue[] | import("./manual.js").ManualBook | import("./transfer.js").ContactBundle | import("./audience.js").ContactLists | {
     digest: string;
     skippedIndexes: number[];
     failed: number;
@@ -130,7 +130,7 @@ export declare function pushCall(method: Method, input: any, app?: string, verif
     }[];
     duplicates: number;
     digest: string;
-} | {
+} | import("./audience.js").PushRate | {
     revision: number;
     defaults: import("./policy.js").SyncPolicy;
     overrides: {
@@ -550,7 +550,7 @@ export declare function stopPushes(): Promise<void>;
 export declare const pushActions: {
     [k: string]: {
         description: string;
-        effect: "write" | "read";
+        effect: "read" | "write";
         inputSchema: {
             type: "object";
             properties: {

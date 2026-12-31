@@ -12,7 +12,7 @@ type Row = {
 };
 type Button = ReturnType<typeof action> | ReturnType<typeof callback>;
 export type Card = {
-    layout?: 'list' | 'result' | 'words' | 'cleanup';
+    layout?: 'navigation' | 'list' | 'result' | 'words' | 'cleanup';
     offset?: number;
     title: string;
     subtitle: string;

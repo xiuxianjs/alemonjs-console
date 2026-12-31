@@ -52,11 +52,11 @@ type ButtonRow = [title: string, data: string, type: 'command' | 'call'][];
 export declare function buttonGroup(rows: ButtonRow[], actor: string): import("alemonjs").FormatButtonGroup;
 export declare function deliverCard(options: Options): Promise<{
     readonly state: "confirmed";
-    readonly mode: "text" | "image" | "buttons";
+    readonly mode: "image" | "text" | "buttons";
     readonly code?: undefined;
 } | {
     readonly state: "unconfirmed";
-    readonly mode: "text" | "image" | "buttons";
+    readonly mode: "image" | "text" | "buttons";
     readonly code: number | undefined;
 } | undefined>;
 export {};

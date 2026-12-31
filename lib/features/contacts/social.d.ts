@@ -389,7 +389,7 @@ export declare const socialActions: {
             };
             required: string[];
         };
-        effect: "write" | "read";
+        effect: "read" | "write";
         authorize: (_: unknown, { callerApp }: {
             callerApp?: string;
         }) => boolean;

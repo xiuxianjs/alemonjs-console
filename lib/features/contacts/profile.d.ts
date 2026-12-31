@@ -63,6 +63,7 @@ declare function loadProfile(q: ContactProfileQuery): Promise<{
     book: import("./manual.js").ManualBook;
     lists: import("./audience.js").ContactLists;
     local: SavedContact | undefined;
+    qqSyncedName: string | undefined;
 }>;
 export type ContactProfile = Awaited<ReturnType<typeof loadProfile>>['profile'];
 export declare const getContactProfile: (q: ContactProfileQuery) => Promise<{

@@ -295,7 +295,7 @@ export declare const groupActions: {
                     type: "string";
                 };
                 state: {
-                    enum: ("pending" | "unconfirmed" | "failed" | "confirmed")[];
+                    enum: ("failed" | "pending" | "confirmed" | "unconfirmed")[];
                     type: "string";
                 };
                 from: {
@@ -550,7 +550,7 @@ export declare const groupActions: {
             type: "object";
             properties: {
                 action: {
-                    enum: ("card" | "kick" | "rename" | "ban" | "muteAll" | "unmuteAll" | "promote" | "demote" | "adminTitle" | "unban" | "timeout" | "clearTimeout" | "voiceMute" | "voiceUnmute" | "createRole" | "renameRole" | "deleteRole" | "assignRole" | "removeRole" | "createChannel" | "renameChannel" | "deleteChannel" | "pin" | "unpin" | "deleteMessage")[];
+                    enum: ("card" | "kick" | "rename" | "muteAll" | "unmuteAll" | "promote" | "demote" | "adminTitle" | "ban" | "unban" | "timeout" | "clearTimeout" | "voiceMute" | "voiceUnmute" | "createRole" | "renameRole" | "deleteRole" | "assignRole" | "removeRole" | "createChannel" | "renameChannel" | "deleteChannel" | "pin" | "unpin" | "deleteMessage")[];
                     type: "string";
                 };
                 userId: {
@@ -2345,7 +2345,7 @@ export declare const groupActions: {
                     type: "string";
                 };
                 state: {
-                    enum: ("pending" | "unconfirmed" | "failed" | "confirmed")[];
+                    enum: ("failed" | "pending" | "confirmed" | "unconfirmed")[];
                     type: "string";
                 };
                 source: {
@@ -2584,7 +2584,7 @@ export declare const groupActions: {
                                 type: "string";
                             };
                             state: {
-                                enum: ("pending" | "unconfirmed" | "failed" | "confirmed")[];
+                                enum: ("failed" | "pending" | "confirmed" | "unconfirmed")[];
                                 type: "string";
                             };
                             source: {
@@ -3423,7 +3423,7 @@ export declare const groupActions: {
             required: string[];
             additionalProperties: false;
         };
-        effect: "write" | "read";
+        effect: "read" | "write";
         authorize: (_: unknown, { callerApp }: {
             callerApp?: string;
         }) => boolean;

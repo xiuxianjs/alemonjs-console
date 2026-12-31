@@ -4,6 +4,7 @@ type Kind = 'friends' | 'groups';
 export type ContactField = 'name' | 'note';
 export type FieldOwners = Partial<Record<ContactField, 'manual' | 'import'>>;
 export type SavedContact = Contact & {
+    qqSyncedName?: string;
     archived?: boolean;
     origin?: 'manual' | 'import' | 'profile';
     fields?: FieldOwners;

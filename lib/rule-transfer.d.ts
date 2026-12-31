@@ -18,7 +18,7 @@ export declare function planImport(current: Rule[], bundle: {
         trigger: string;
         aliases: string[];
         enabled: boolean;
-        scope: "channel" | "all" | "private";
+        scope: "channel" | "private" | "all";
         status: string;
         reason: string;
     }[];
@@ -52,7 +52,7 @@ export declare function planEvents(current: EventRule[], bundle: EventBundle): {
         blocks: ReplyBlock[];
     }[];
     entries: {
-        event: "message.create" | "private.message.create" | "interaction.create" | "private.interaction.create" | "message.update" | "message.delete" | "message.reaction.add" | "message.reaction.remove" | "message.pin" | "channel.create" | "channel.delete" | "channel.update" | "guild.join" | "guild.exit" | "guild.update" | "member.add" | "member.remove" | "member.ban" | "member.unban" | "member.update" | "notice.create" | "private.message.update" | "private.message.delete" | "private.friend.add" | "private.friend.remove" | "private.guild.add" | "private.notice.create";
+        event: "message.create" | "private.message.create" | "member.add" | "member.remove" | "interaction.create" | "private.interaction.create" | "message.update" | "message.delete" | "message.reaction.add" | "message.reaction.remove" | "message.pin" | "channel.create" | "channel.delete" | "channel.update" | "guild.join" | "guild.exit" | "guild.update" | "member.ban" | "member.unban" | "member.update" | "notice.create" | "private.message.update" | "private.message.delete" | "private.friend.add" | "private.friend.remove" | "private.guild.add" | "private.notice.create";
         enabled: boolean;
         forward: boolean;
         bubbles: number;

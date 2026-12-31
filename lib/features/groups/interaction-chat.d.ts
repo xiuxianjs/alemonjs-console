@@ -60,7 +60,7 @@ export declare function matchInteraction(raw: string, rules: InteractionRules): 
     period?: undefined;
     page?: undefined;
 } | {
-    view: "activity" | "profile" | "ranking" | "overview" | "personal";
+    view: "ranking" | "profile" | "overview" | "activity" | "personal";
     period: Period;
     page: number;
     annual?: undefined;
