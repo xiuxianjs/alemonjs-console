@@ -41,12 +41,6 @@ export type GroupReplies = {
     verifiedWelcome?: number;
 };
 export declare function groupReplies(groups: Iterable<GroupRules>): GroupReplies;
-export declare const cleanupCommand: RegExp;
-export declare function groupCommand(text: string): {
-    raw: string;
-    match: RegExpExecArray;
-} | undefined;
-export declare const statusCommand: RegExp;
 export declare function replyConflicts(events: readonly Response[], commands: readonly Command[], groups?: GroupReplies, commandsOnly?: boolean): string[];
 type DiagnosisTarget = {
     platform: string;

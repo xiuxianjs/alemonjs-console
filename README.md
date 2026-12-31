@@ -1,6 +1,6 @@
 # alemonjs-console 1.0.0
 
-运营插件负责自定义指令、事件气泡、定时任务和 Webhook，也提供群管理、联系人与消息统计。需要 Node.js 22.15+ 和 alemonjs ^2.2.0。
+运营插件负责自定义指令、事件气泡、定时任务和 Webhook，也提供群管理、联系人与消息统计。需要 Node.js 22.15+。此开发版的 Webhook 需配套使用已支持独立 Koa Webhook 路由的 ALemonJS 构建，已发布的 2.2.0、2.2.1 不含该路由。
 
 **从框架 2.1.x 升级时，请先备份并停止旧实例。** 已有工作流会随插件启动，历史气泡需要管理员手动迁移。不要同时运行新旧实例。
 
@@ -45,7 +45,7 @@
 
 ## 从框架旧版控制台迁移气泡
 
-新版需与 alemonjs 2.2.0 配套升级。先备份配置、同名 `.console` 目录和运营数据库。新框架已移除内置回复引擎，未迁移的气泡暂不执行。请安排维护窗口，停掉旧实例再启用新版。
+框架与插件需配套升级。先备份配置、同名 `.console` 目录和运营数据库。新框架已移除内置回复引擎，未迁移的气泡暂不执行。请安排维护窗口，停掉旧实例再启用新版。
 
 1. 管理员在「自定义指令」和「事件响应」分别点击「识别并迁移」。打开页面只检查旧文件是否存在。校验通过后，规则与记录分别写入 `operations/commands/` 和 `operations/events/`。解析失败、触发词重复、素材缺失或目标已存在时不会覆盖旧文件。
 2. 插件只执行新目录中的规则。原 `rules.json` 和 `event-replies.json` 保留在原处，不再同步编辑。可从「迁移记录」二次确认删除对应旧文件。内容发生变化时拒绝删除。共用图片保留在 `assets/`。
@@ -86,7 +86,7 @@ ALemonJS 运营控制台插件。机器人启动后自动同步好友、群聊�
 
 ## 安装
 
-使用 Node.js 22.15+。本版需要 alemonjs ^2.2.0，发布前使用本地配套构建。见[接入边界和安装说明](docs/boundary.md)。将 tgz 安装到机器人项目，保留原有配置并把 `alemonjs-console` 追加到 apps 列表，启动机器人。
+使用 Node.js 22.15+。发布前使用本地配套构建。见[接入边界和安装说明](docs/boundary.md)。将 tgz 安装到机器人项目，保留原有配置并把 `alemonjs-console` 追加到 apps 列表，启动机器人。
 
 ```yaml
 apps:
@@ -131,7 +131,7 @@ alemonjs-console:
 
 ## 数据库
 
-插件通过 Sequelize 读写 SQL。默认 SQLite 使用独立连接，优先使用 sqlite3 原生驱动，应用市场禁用安装脚本导致驱动不可用时，使用 Node 内置 SQLite。使用共享数据库时，配置 `@alemonjs/db` 的具名实例。数据库应预先创建，首次启动需要建表和索引权限。具名连接由宿主管理。配置错误直接报错，避免误写其他库。
+插件通过 Sequelize 读写 SQL。默认 SQLite 使用独立连接，直接使用 Node.js 内置的 `node:sqlite`，无需安装 sqlite3。使用共享数据库时，配置 `@alemonjs/db` 的具名实例。数据库应预先创建，首次启动需要建表和索引权限。具名连接由宿主管理。配置错误直接报错，避免误写其他库。
 
 ```yaml
 alemonjs-console:
@@ -148,7 +148,7 @@ db:
         database: console
 ```
 
-PostgreSQL 将实例替换为以下配置。具名 SQLite 使用 `dialect: sqlite` 和 `sqlite: {storage: "data/console.sqlite"}`，需可用的 sqlite3 驱动。外置 @alemonjs/db 或使用不同依赖布局时，请确保宿主可解析 mysql2、pg 或 sqlite3 对应驱动。
+PostgreSQL 将实例替换为以下配置。具名 SQLite 使用 `dialect: sqlite` 和 `sqlite: {storage: "data/console.sqlite"}`，需由宿主安装 sqlite3 驱动。外置 @alemonjs/db 或使用不同依赖布局时，请确保宿主可解析 mysql2、pg 或 sqlite3 对应驱动。
 
 ```yaml
 db:

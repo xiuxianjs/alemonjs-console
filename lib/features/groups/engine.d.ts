@@ -22,6 +22,7 @@ export declare function review(input: Group & {
     id: string;
     state: string;
 }>;
+export declare function dispatchGroupCommand(e: Event): Promise<boolean>;
 export declare function processEvent(e: Event): Promise<void>;
 export declare function tick(): Promise<void> | undefined;
 export declare function startEngine(): Promise<void>;
