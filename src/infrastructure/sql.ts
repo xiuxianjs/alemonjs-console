@@ -110,6 +110,9 @@ async function open() {
       { id: { ...primary }, owner: D.STRING(64), groupKey: D.STRING(64), userId: { ...required }, name: D.TEXT, lastSeen: D.BIGINT },
       [['groupKey', 'lastSeen']]
     );
+    const interactionDays=model('ac_interaction_days',{
+      id:{...primary},directory:D.STRING(64),actor:D.STRING(64),bucket:D.BIGINT,bins:D.TEXT
+    },[['directory','bucket'],['actor','bucket'],['bucket']]);
     const interactionHours = model('ac_interaction_hours', {
       id: { ...primary }, directory: D.STRING(64), actor: D.STRING(64), bucket: D.BIGINT, messages: D.BIGINT
     }, [['directory', 'bucket'], ['bucket']]);
@@ -339,7 +342,7 @@ async function open() {
       pushes,
       events,
       activity,
-      interactionHours,
+      interactionDays,interactionHours,
       interactionUsers,
       groupReportRuns,interactionSeen,
       speakers,
@@ -392,7 +395,7 @@ async function open() {
       pushes,
       events,
       activity,
-      interactionHours,
+      interactionDays,interactionHours,
       interactionUsers,
       groupReportRuns,interactionSeen,
       speakers,

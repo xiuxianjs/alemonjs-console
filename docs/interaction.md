@@ -4,6 +4,8 @@
 
 | 群成员指令 | 群内公开回复 |
 | --- | --- |
+| /群聊年度报告 去年 | 去年全群发言、去重活跃人数和每月趋势 |
+| /我的年度报告 | 今年本人的发言、连续活跃天数和峰值 |
 | /群聊互动 | 本群开放的互动查询与报表入口 |
 | /群活跃榜 | 近 7 天持续参与排行，可加周期和页码 |
 | /我的群名片 | 本人的发言次数、活跃天数、最长连续发言天数、活跃时段与趋势 |
@@ -48,6 +50,37 @@ const png = await renderInteractionCard({ ...g, view: 'profile', userId: '701' }
 ```
 
 卡片 view 新增 menu、activity、profile。getGroupActivityRanking 返回 items、page、size 和 total，公开条目包含 rank、name、activeDays、activeHours、messages，不含用户 ID。getGroupMemberProfile 返回本人的逐日和逐小时计数、longestStreak、peakHour 等，未发言时 peakHour 为 -1。授权插件可以指定 userId，向群成员开放时须绑定事件发送者。查询类型为 GroupActivityQuery 和 GroupMemberProfileQuery。
+
+## 年度报告与长期统计
+
+在「群管中心 → 群聊互动」按群开启「群聊年度报告」或「我的年度报告」，默认都关闭。两项分别控制可用的查询，开启任一项即启用该群的长期汇总。保存后，拥有年度查询权限的面板用户可以切换年份查看全群趋势，前提是本群已开放全群报告。个人报告仅允许发言人查询自己，回复在群内可见。
+
+- `/群聊年度报告` 和 `/我的年度报告` 默认按本群时区查询今年。支持空格加「今年」「去年」「前年」或范围内的四位年份。例如 `/我的年度报告 去年`。本年数据随消息更新。年度报告为按需查询，不会自动向群里推送。
+- 卡片包含每月消息量、活跃天数、最长连续活跃天数、单日峰值、发言高峰时段和最活跃月份。全群报告的活跃成员按发言者去重，不列出成员姓名或排名。按钮按本群开关提供切换年份、全群和个人报告、返回互动菜单与刷新。
+- 机器人后台定期把已结束 UTC 日的小时计数按成员归档，保留成员散列标识和有发言的小时计数，不归档昵称、平台账号明文或聊天正文。按群、机器人、平台及适用的文字频道隔离。切换时区会重新划分自然日。已归档与尚未归档的统计按时间分界合并，不会重复累加。
+- 本年和前两个自然年可查，清理时保留时区边界所需的少量缓冲。开启后会回填仍在库的小时数据，通常最多 90 天。已清理的数据、停机或未获平台下发的消息无法恢复。卡片日期为首末有发言记录的日期，不保证中间所有日期都采集完整。关闭两项后停止新增长期归档，旧汇总按保留期清理。普通统计与历史报表补发仍沿用原有 90 天范围。
+
+### 年度插件 API
+
+```ts
+import {
+  getGroupRules, updateGroupRules, getGroupAnnualReport,
+  getGroupAnnualCard, renderGroupAnnualCard, type GroupAnnualQuery
+} from 'alemonjs-console/client'
+
+const group = { platform: 'onebot', botId: '42', groupId: '901' }
+const { revision } = await getGroupRules(group)
+await updateGroupRules({
+  ...group, revision, confirm: true,
+  patch: { interaction: true, annualGroup: true, annualPersonal: true }
+})
+const annual = await getGroupAnnualReport(group)
+const q: GroupAnnualQuery = { ...group, year: annual.currentYear - 1, userId: '701' }
+const card = await getGroupAnnualCard(q)
+const png = await renderGroupAnnualCard(q)
+```
+
+省略 userId 获取全群报告，指定 userId 读取对应成员数据。插件需要群管读取授权，面向普通成员时请绑定当前事件发送者。year 省略时为本群当前年份。monthly 是 1 至 12 月的计数，hourly 是当地 0 至 23 时跨日汇总。没有数据时 peakHour 为 -1，firstDate、lastDate 和 peakDate 为空字符串。修改开关需要管理权限和当前配置版本。
 
 ## 数据口径
 

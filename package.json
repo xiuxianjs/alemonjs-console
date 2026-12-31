@@ -1,6 +1,6 @@
 {
   "name": "alemonjs-console",
-  "version": "0.33.0",
+  "version": "1.0.0",
   "description": "ALemonJS 机器人运营控制台",
   "license": "MIT",
   "type": "module",
@@ -22,8 +22,9 @@
     }
   },
   "scripts": {
-    "release": "npx --yes --package=alemonjs@2.1.154 alemonc publish --no-tag",
+    "release": "npx --yes --package=alemonjs@2.2.0 alemonc publish --no-tag",
     "dev": "lvy app.ts",
+    "view": "lvy app.ts --jsxp",
     "build": "lvy build",
     "dev-fe": "vite frontend",
     "build-fe": "tsc -p frontend/tsconfig.app.json --noEmit && vite build frontend",
@@ -40,11 +41,14 @@
   },
   "packageManager": "yarn@1.22.22",
   "devDependencies": {
+    "@alemonjs/qq-bot": "2.1.64",
     "@playwright/cli": "^0.1.27",
     "@types/koa": "^3.0.6",
     "@types/koa-router": "^7.4.10",
     "@types/node": "^22",
-    "alemonjs": "2.1.153",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "alemonjs": "2.2.0",
     "autoprefixer": "^10.4.19",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
@@ -70,16 +74,20 @@
   "dependencies": {
     "@alemonjs/db": "0.0.28",
     "csv-parse": "6.1.0",
+    "image-size": "2.4.0",
+    "jsxp": "1.5.1",
     "koa-router": "^14.0.0",
     "mysql2": "^3.27.0",
     "pg": "^8.23.1",
     "pg-hstore": "^2.3.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "sequelize": "^6.37.8",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "yaml": "2.9.1"
   },
   "peerDependencies": {
-    "alemonjs": "^2.1.152"
+    "alemonjs": "^2.2.0"
   },
   "optionalDependencies": {
     "@napi-rs/canvas": "0.1.80",

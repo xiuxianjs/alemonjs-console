@@ -125,23 +125,24 @@ export async function communityAction(input: CommunityCommand, caller: string, a
     if (!(await listGroupChannels(g)).items.some((x) => x.id === resourceId && x.text)) throw Error('仅允许修改本服务器的文字频道');
     if (a === 'deleteChannel' && settings(g).rules.channelId === resourceId) throw Error('请先更换通知频道');
   }
-  if (member) {
+  const verifyMember = async () => {
+    if (!member) return;
     if (!validId(userId) || userId === g.botId) throw Error('成员 ID 无效或目标是机器人自身');
-    if (p.room && a !== 'unban') {
-      const r = settings(g).rules;
-      if (r.exempt.includes(userId) || r.admins.includes(userId)) throw Error('受保护的成员');
-      if (p.telegram) {
-        const target = await groupPlatform.info(g, userId);
-        if (
-          target.protected ||
-          (['adminTitle', 'demote'].includes(a) ? target.role !== 'admin' : !['member', 'restricted'].includes(target.role))
-        )
-          throw Error('成员身份不符');
-      } else if (!(await listCommunityMembers(g)).items.some((x) => x.id === userId)) throw Error('当前成员列表中无法核实此人');
-    } else if (a !== 'unban') {
-      await verifyServerTarget(g, userId, authorize);
-    }
-  }
+    if (a === 'unban') return;
+    authorize();
+    if (!p.room) return verifyServerTarget(g, userId, authorize);
+    const r = settings(g).rules;
+    if (r.exempt.includes(userId) || r.admins.includes(userId)) throw Error('受保护的成员');
+    if (p.telegram) {
+      const target = await groupPlatform.info(g, userId);
+      if (
+        target.protected ||
+        (['adminTitle', 'demote'].includes(a) ? target.role !== 'admin' : !['member', 'restricted'].includes(target.role))
+      )
+        throw Error('成员身份不符');
+    } else if (!(await listCommunityMembers(g)).items.some((x) => x.id === userId)) throw Error('当前成员列表中无法核实此人');
+  };
+  await verifyMember();
   const id = hash(directory(g), caller, 'community', requestId),
     { logs } = await sql();
   const target = member ? userId : role || channel ? resourceId : g.groupId;
@@ -220,7 +221,8 @@ export async function communityAction(input: CommunityCommand, caller: string, a
     if (a === 'deleteChannel' && settings(g).rules.channelId === resourceId) return { id, state };
     if (role && !(await listGroupRoles(g)).items.some(x => x.id === resourceId && !x.locked)) return { id, state };
     if (channel && !(await listGroupChannels(g)).items.some(x => x.id === resourceId && x.text)) return { id, state };
-    if (p.guild && member && a !== 'unban') await verifyServerTarget(g, userId, authorize);
+    // SQL 认领期间，目标可能已离群、升为管理员或被列入保护名单。
+    await verifyMember();
     authorize();
     const rules = settings(g).rules;
     if (a === 'deleteChannel' && rules.channelId === resourceId) return { id, state };

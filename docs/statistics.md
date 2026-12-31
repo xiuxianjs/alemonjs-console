@@ -31,7 +31,7 @@ const stats = await getMessageStatistics({
 
 ## 指令统计
 
-需要支持 `onCommandFinished` 的框架（使用 alemonjs ^2.1.152）。旧框架没有此回调时，消息统计仍可用，指令页无新增数据。授予 view.statistics 或 moderators 前请确认允许查看应用名和指令定义。
+需要支持 `onCommandFinished` 的框架（使用 alemonjs ^2.2.0）。旧框架没有此回调时，消息统计仍可用，指令页无新增数据。授予 view.statistics 或 moderators 前请确认允许查看应用名和指令定义。
 
 同一查询返回 commands，按应用 app、类型 kind 和声明的指令 command 汇总。completed 表示处理完成，不能证明消息送达。failed、denied、invalid 分别记录执行失败、权限拒绝和参数错误。一次消息可触发多条指令，指令记录不增加消息量或活跃人数。不保存实参。类型包含自定义回复 custom、DSL 路由 dsl，以及 regular、prefix、exact。统计范围以框架发出的回调为准，无法识别在普通处理函数内部自行解析的命令。
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, symlinkSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import Koa from 'koa';
 import { runtime, consoleSession } from './session.mjs';
 
-test('operation routes follow plugin lifetime while historical data and execution survive', async (t) => {
+test('manual takeover sends once, stops on unload and resumes on remount', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'panel-runtime-'));
   const cwd = process.cwd();
   process.chdir(dir);
@@ -17,12 +17,10 @@ test('operation routes follow plugin lifetime while historical data and executio
   const core = await import('alemonjs');
   const { default: router } = await import(new URL('http/routers/router.js', runtime));
   const { appsSession, appsCookie, authenticate } = await import(new URL('console/auth.js', runtime));
-  const { matchReply } = await import(new URL('console/replies.js', runtime));
-  const { matchEventReply } = await import(new URL('console/event-replies.js', runtime));
-  const { tickFlows } = await import(new URL('console/workflow.js', runtime));
   const { setDirectSend } = await import(new URL('cbp/processor/transport.js', runtime));
   const { actionRequestResolves, actionRequestTimeouts } = await import(new URL('cbp/processor/request-registry.js', runtime));
-  const { policies, home, hash, hookFile } = await import('alemonjs/panel');
+  const { policies, home, hash } = await import('alemonjs/panel');
+  const {hookFile} = await import('../lib/engine/workflow-store.js');
   const { atomic } = await import(new URL('console/storage.js', runtime));
   const name = 'alemonjs-console';
   const server = new Koa().use(router.routes()).listen(0, '127.0.0.1');
@@ -81,14 +79,15 @@ test('operation routes follow plugin lifetime while historical data and executio
       readFileSync(f.endsWith('.json') ? join(home(), f) : f, 'utf8')
     );
   const before = snapshot();
-  const mount = async () => {
+  const mount = async (migrated = false) => {
     await core.loadChildren(fileURLToPath(new URL('../lib/index.js', import.meta.url)), name);
     assert.equal(core.getRuntimeApp(name).capabilities.panelTitle, '运营控制台');
     assert.equal((await state({})).status, 401);
     assert.equal((await state({ cookie, 'X-Panel-Session': 'other' })).status, 401);
     const res = await state();
     assert.equal(res.status, 200);
-    assert.match(await res.text(), /原有回复/);
+    if (migrated) assert.match(await res.text(), /原有回复/);
+    else assert.doesNotMatch(await res.text(), /原有回复|旧欢迎/);
   };
   assert.equal((await state()).status, 404);
   await mount();
@@ -104,6 +103,73 @@ test('operation routes follow plugin lifetime while historical data and executio
     assert.equal(response.headers.has('set-cookie'), false);
     return 'Bearer ' + (await response.json()).data.token;
   };
+  const sent = [];
+  setDirectSend((envelope) => {
+    sent.push(envelope.payload.input);
+    queueMicrotask(() => {
+      clearTimeout(actionRequestTimeouts.get(envelope.id));
+      actionRequestTimeouts.delete(envelope.id);
+      actionRequestResolves.get(envelope.id)?.([{ code: 2000, data: {} }]);
+      actionRequestResolves.delete(envelope.id);
+    });
+    return true;
+  });
+
+  let sequence = 0;
+  async function verifySingleReplies(command = '原有回复', welcome = '旧欢迎') {
+    for (const [name, reply] of [['message.create', command], ['member.add', welcome]]) {
+      const start = sent.length;
+      core.onProcessor(name, {
+        Platform: 'qq-bot', BotId: 'b', GuildId: 'room', ChannelId: 'room', SpaceId: 'GROUP:room',
+        UserId: 'tester-' + ++sequence, MessageText: '/历史', MessageId: 'migration-' + sequence,
+        Target: { scope: 'group', targetId: 'room' }
+      });
+      await new Promise(resolve => setTimeout(resolve, 120));
+      const replies = sent.slice(start).filter(row => row?.params?.format);
+      if (reply === null) { assert.equal(replies.length, 0); continue; }
+      assert.ok(JSON.stringify(replies).includes(reply), 'unexpected reply: ' + name);
+      assert.equal(replies.length, 1, name + ' must reply once');
+    }
+  }
+  await verifySingleReplies(null,null);
+  const initial = (await (await state()).json()).data;
+  assert.deepEqual(initial.legacyPending, {commands:true, events:true});
+  assert.deepEqual(initial.rules, []);
+  assert.deepEqual(initial.responses, []);
+  const restricted = await grant(['rules','event-reply']);
+  assert.equal((await post('reply-migrate', restricted, {kind:'commands'}, initial.revision)).status,403);
+  assert.equal((await post('rules', auth, [], initial.revision)).status,409);
+  const eventsReader=await grant(['view.events']);
+  const targetGroup={platform:'onebot',botId:'101',groupId:'201'};
+  assert.equal((await post('reply-diagnose',auth,targetGroup)).status,200);
+  assert.equal((await post('timer-ledger',auth,{})).status,200);
+  for(const route of ['timer-recover','timer-ledger','reply-diagnose'])
+    assert.equal((await post(route,eventsReader,targetGroup)).status,403);
+  const historian=await grant(['view.workflows','flow-history']);
+  assert.equal((await post('timer-recover',historian,{})).status,403);
+  assert.equal((await (await state({authorization:eventsReader})).json()).data.groupReplies,undefined);
+  assert.deepEqual(initial.groupReplies,{welcome:0,leave:0,verify:0});
+  const sourceRules = join(home(), 'rules.json');
+  writeFileSync(sourceRules, '{');
+  assert.equal((await post('reply-migrate', auth, {kind:'commands'}, initial.revision)).status, 409);
+  assert.equal(readFileSync(sourceRules, 'utf8'), '{');
+  assert.throws(() => readFileSync(join(home(),'operations','commands','rules.json')), {code:'ENOENT'});
+  writeFileSync(sourceRules, before[0]);
+  mkdirSync(join(home(),'operations','commands'),{recursive:true});
+  const first = await post('reply-migrate', auth, {kind:'commands'}, initial.revision);
+  assert.equal(first.status,200);
+  const partial = (await first.json()).data;
+  assert.equal(partial.rules[0].text,'原有回复');
+  assert.deepEqual(partial.responses,[]);
+  assert.equal((await post('reply-migrate', auth, {kind:'commands'}, partial.revision)).status,409);
+  assert.equal((await post('reply-migrate', auth, {kind:'events'}, initial.revision)).status,409);
+  const second = await post('reply-migrate', auth, {kind:'events'}, partial.revision);
+  assert.equal(second.status,200);
+  const migrated = (await second.json()).data;
+  assert.equal(migrated.responses[0].blocks[0].text,'旧欢迎');
+  assert.equal(migrated.migration.events.record.count,1);
+  assert.deepEqual(snapshot(),before);
+  await verifySingleReplies();
   const manifest = await authenticate('auth-roles', auth, {});
   const entries = manifest.apps.find((a) => a.name === name).permissions;
   for (const id of ['rules', 'contacts.sync', 'social.decide', 'push.createPush', 'groups.updateGroupRules']) {
@@ -176,6 +242,20 @@ test('operation routes follow plugin lifetime while historical data and executio
     assert.equal((await post('groups/' + method, limitedModerator, { view: 'requests' })).status, 403);
   for (const path of ['events-import', 'events-export', 'events-preview', 'rules-import', 'rules-export', 'event-reply'])
     assert.equal((await post(path, reader, {}, revision)).status, 403, path);
+  // API-only grants can read runs without exposing workflow definitions.
+  // Event migration still requires both the view and operation grants.
+  const eventWriter = await grant(['events-export', 'events-import', 'event-reply']);
+  for (const action of ['events-export', 'events-preview', 'events-import'])
+    assert.equal((await post(action, eventWriter, {}, revision)).status, 403, action);
+  const historyOnly = await grant(['flow-history']);
+  assert.deepEqual((await (await state({authorization:historyOnly})).json()).data.workflows,[]);
+  const flowOnly = await grant(['view.workflows']);
+  const historyViewer = await grant(['view.workflows', 'flow-history']);
+  for (const query of [{}, {archive:true, flowId:'daily'}]) {
+    assert.equal((await post('flow-history',historyOnly,query)).status,200,'delegated history API');
+    assert.equal((await post('flow-history',flowOnly,query)).status,403,'workflow without history access');
+    assert.equal((await post('flow-history',historyViewer,query)).status,200);
+  }
   const commandReader = await grant(['view.commands']);
   assert.deepEqual((await sessionOf(commandReader)).actions, ['view.commands']);
   const limited = (await (await state({ authorization: commandReader })).json()).data;
@@ -247,28 +327,15 @@ test('operation routes follow plugin lifetime while historical data and executio
   assert.equal((await state()).status, 410);
   friendEvent('while-unloaded');
   await new Promise((resolve) => setTimeout(resolve, 30));
-  assert.equal(matchReply({ MessageText: '/历史' }, 'message.create').text, '原有回复');
-  assert.ok(matchEventReply('member.add'));
   assert.equal(policies(true)[key].master, true);
-  const sent = [];
-  setDirectSend((envelope) => {
-    sent.push(envelope.payload.input);
-    queueMicrotask(() => {
-      clearTimeout(actionRequestTimeouts.get(envelope.id));
-      actionRequestTimeouts.delete(envelope.id);
-      actionRequestResolves.get(envelope.id)?.([{ code: 2000, data: {} }]);
-      actionRequestResolves.delete(envelope.id);
-    });
-    return true;
-  });
-
-  await tickFlows(new Date('2026-01-05T09:15'));
-  assert.match(JSON.stringify(sent), /历史定时任务/);
+  await verifySingleReplies(null,null);
   const hook = (authorization) => fetch(new URL('/api/console/hooks/notify', url), { method: 'POST', headers: { authorization }, body: '{}' });
+  assert.equal((await hook(auth)).status, 403);
+  assert.equal((await hook(hookAuth)).status, 403);
+  await mount(true);
   assert.equal((await hook(auth)).status, 401);
   assert.equal((await hook(hookAuth)).status, 202);
-  assert.match(JSON.stringify(sent), /历史回调/);
-  await mount();
+  await verifySingleReplies();
   assert.deepEqual(snapshot(), before);
   assert.deepEqual(await requests(auth), applications);
   assert.equal((await state({ authorization: reader })).status, 401);
@@ -280,7 +347,37 @@ test('operation routes follow plugin lifetime while historical data and executio
   assert.equal(written.status, 200);
   const afterWrite = (await written.json()).data;
   for (const key of ['rules', 'responses', 'workflows', 'assets']) assert.deepEqual(afterWrite[key], [], key);
-  assert.equal(matchReply({ MessageText: '/历史' }, 'message.create').text, '原有回复');
+  const cleanup = {kind:'commands',id:migrated.migration.commands.record.id,confirm:true};
+  const oldFile = sourceRules;
+  assert.equal((await post('reply-remove-legacy', editor, cleanup, revision)).status,403);
+  assert.equal((await post('reply-remove-legacy', auth, {...cleanup,confirm:false}, revision)).status,400);
+  writeFileSync(oldFile,before[0]+' ');
+  assert.equal((await post('reply-remove-legacy', auth, cleanup, revision)).status,409);
+  assert.equal(readFileSync(oldFile,'utf8'),before[0]+' ');
+  writeFileSync(oldFile,before[0]);
+  const commandFile = join(home(), 'operations', 'commands', 'rules.json');
+  const savedTarget = readFileSync(commandFile);
+  rmSync(commandFile);
+  assert.equal((await post('rules', auth, [], revision)).status,409);
+  assert.equal((await post('reply-remove-legacy', auth, cleanup, revision)).status,409);
+  assert.equal(readFileSync(oldFile,'utf8'),before[0]);
+  writeFileSync(commandFile,savedTarget);
+  const deleted = await post('reply-remove-legacy', auth, cleanup, revision);
+  assert.equal(deleted.status,200);
+  const removed = (await deleted.json()).data;
+  assert.equal(removed.migration.commands.record.removed,true);
+  assert.throws(()=>readFileSync(oldFile),{code:'ENOENT'});
+  assert.deepEqual(JSON.parse(before[0]),JSON.parse(readFileSync(join(home(),'operations','commands','rules.json'))));
+  await verifySingleReplies();
+  assert.equal(readFileSync(join(home(),'event-replies.json'),'utf8'),before[1]);
+  const edited = await post('rules', auth, [{ ...oldRules[0], text: '新回复' }], removed.revision);
+  assert.equal(edited.status, 200);
+  const editedEvent = await post('event-reply', auth, {
+    ...migrated.responses[0], blocks: [{ type:'text', text:'新欢迎' }]
+  }, (await edited.json()).data.revision);
+  assert.equal(editedEvent.status, 200);
+  await verifySingleReplies('新回复', '新欢迎');
+  assert.equal(readFileSync(join(home(), 'event-replies.json'), 'utf8'), before[1]);
   const listManager = await grant(['contacts.sync', 'contacts.import', 'push.manageLists', 'view.friends']);
   for (const method of ['listContactSyncSenders', 'getContactSyncNotifications', 'setContactSyncNotifications','listContactSyncNotifications','getContactSyncNotification','testContactSyncNotification','retryContactSyncNotification']) {
     assert.equal((await post('push', listManager, { method, input: { platform: 'icqq', botId: '42', kind: 'friends' } })).status, 403);
@@ -318,7 +415,16 @@ test('operation routes follow plugin lifetime while historical data and executio
     await resume;
     return [{ key: 'fixture', Platform: 'onebot', BotId: '42', features: ['sendGroup'] }];
   });
-  const { sets } = await (await import('../lib/infrastructure/sql.js')).sql();
+  const { sets, flowRuns } = await (await import('../lib/infrastructure/sql.js')).sql();
+  const readingRuns = Promise.withResolvers();
+  const readRuns = flowRuns.findAll.bind(flowRuns);
+  const archiveFind = t.mock.method(flowRuns, 'findAll', async options => {
+    const rows = await readRuns(options);
+    readingRuns.resolve();
+    await resume;
+    return rows;
+  });
+  const archive = post('flow-history', await grant(['flow-history']), {archive:true,flowId:'daily'});
   const reading = Promise.withResolvers();
   const originalFind = sets.findAll.bind(sets);
   const find = t.mock.method(sets, 'findAll', async options => {
@@ -332,6 +438,7 @@ test('operation routes follow plugin lifetime while historical data and executio
   const accounts = fetch(new URL('contacts?kind=accounts', url), { headers: { authorization: single } });
   const pending = post('social', sender, { op: 'sendGroup', bot: 'fixture', group: '9', value: '不能发出', confirm: true });
   try {
+    await Promise.race([readingRuns.promise, archive.then(r => assert.fail('归档查询提前返回 ' + r.status))]);
     await Promise.race([entered, pending.then((r) => assert.fail('提前返回 ' + r.status))]);
     await Promise.race([reading.promise, accounts.then(r => assert.fail('账号查询提前返回 ' + r.status))]);
     await authenticate('auth-logout', auth, {});
@@ -339,10 +446,47 @@ test('operation routes follow plugin lifetime while historical data and executio
     release();
     mocked.mock.restore();
     find.mock.restore();
+    archiveFind.mock.restore();
   }
+  assert.equal((await archive).status, 401);
   assert.equal((await accounts).status, 401);
   assert.equal((await pending).status, 401);
   assert.equal((await state({ authorization: sender })).status, 401);
   assert.doesNotMatch(JSON.stringify(sent), /不能发出/);
   assert.equal((await state()).status, 401);
+
+  // Exercise the real ESM generation switch, not just a second load of a cached module.
+  const packages = join(home(), 'packages');
+  mkdirSync(packages, {recursive:true});
+  symlinkSync(fileURLToPath(new URL('../', import.meta.url)), join(packages, 'release-test'), 'dir');
+  atomic(join(packages,'installed.json'), JSON.stringify([{name,active:{dir:'release-test'}}]));
+  const redelivery = async (BotId, expected) => {
+    const offset = sent.length;
+    core.onProcessor('message.create', {
+      Platform:'qq-bot', BotId, GuildId:'room', ChannelId:'room', SpaceId:'GROUP:room',
+      UserId:'platform-retry', MessageText:'/历史', MessageId:'same-delivery',
+      Target:{scope:'group',targetId:'room'}
+    });
+    await new Promise(resolve=>setTimeout(resolve,120));
+    const replies = sent.slice(offset).filter(row => row?.params?.format);
+    assert.equal(replies.length,expected,'duplicate delivery limit is scoped by account');
+    if (expected) assert.match(JSON.stringify(replies),/新回复/);
+  };
+  await redelivery('b', 1);
+  for (let i=0; i<2; i++) {
+    const loaded = await core.reloadAppPackage(name);
+    assert.equal(loaded.status, 'ready');
+    await redelivery('b', 0);
+    await verifySingleReplies('新回复', '新欢迎');
+  }
+  await redelivery('another-bot', 1);
+  const baseline = sent.length;
+  for (const sender of [{UserId:'b'}, {UserId:'other-bot',IsBot:true}]) {
+    core.onProcessor('message.create', {
+      Platform:'qq-bot', BotId:'b', GuildId:'room', ChannelId:'room', SpaceId:'GROUP:room',
+      ...sender, MessageText:'/历史', MessageId:'echo-'+ ++sequence, Target:{scope:'group',targetId:'room'}
+    });
+  }
+  await new Promise(resolve=>setTimeout(resolve,150));
+  assert.equal(sent.slice(baseline).filter(row=>row?.params?.format).length,0, 'robot echoes must not invoke custom commands');
 });

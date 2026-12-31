@@ -1,4 +1,6 @@
-# alemonjs-console 0.33.0 本地验收清单
+# alemonjs-console 0.33.0 历史验收清单
+
+本页保留旧版测试证据。本版范围见[1.0.0 发布检查](release-1.0.0.md)。
 
 跨版本任务与原始十三项需求见[长期功能路线图](roadmap.md)。
 

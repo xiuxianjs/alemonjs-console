@@ -4,9 +4,9 @@
 
 ## 本地安装
 
-安装 alemonjs ^2.1.152，使用框架公开的 useRuntimeStatus、socialConversation、alemonjs/panel 等接口。
+安装 alemonjs ^2.2.0，使用框架公开的 useRuntimeStatus、socialConversation、alemonjs/panel 等接口。
 
-在插件目录运行 `yarn install` 和 `npm pack`（自动执行 `yarn bundle`），将生成的插件包与配套核心、实际使用的适配器一起安装到宿主。保留原配置并在 apps 中启用 alemonjs-console。登录框架后访问插件页面。旧发布包未包含本次迁移。
+本地候选包请按[配套安装和回退](independent-takeover.md)操作。框架正式发布后，源码构建可运行 `yarn install` 和 `npm pack`，打包会执行 `yarn bundle`。上线前请完成[发布检查](release-1.0.0.md)。
 
 ## 管理接口与最小授权
 
@@ -69,7 +69,7 @@ ALEMONJS_CORE=../../alemon-workspace/alemonjs/packages/alemonjs CONSOLE_TEST_WOR
 
 ## 查询运营目录
 
-已获得 moderators 授权的插件可通过 listConsoleCatalog 找到自定义命令、事件响应、工作流 ID。查询只使用框架公开的 alemonjs/panel 接口，不触发指令或试运行，也不返回回复内容、权限名单、工作流目标、动作参数和 Webhook 密钥。不要将目录或统计结果直接作为普通用户帮助列表，目录包含未启用和受权限限制的条目。
+已获得 moderators 授权的插件可通过 listConsoleCatalog 找到自定义命令、事件响应、工作流 ID。查询只读取运营插件本地规则，不触发指令或试运行，也不返回回复内容、权限名单、工作流目标、动作参数和 Webhook 密钥。不要将目录或统计结果直接作为普通用户帮助列表，目录包含未启用和受权限限制的条目。
 
 ```ts
 import { listConsoleCatalog, getWorkflowHistory } from 'alemonjs-console/client'

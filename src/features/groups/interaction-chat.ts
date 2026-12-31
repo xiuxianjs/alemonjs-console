@@ -1,3 +1,4 @@
+import { getGroupAnnualCard } from './annual.js';
 import { getGroupActivityRanking, getGroupMemberProfile } from './activity.js';
 import { getGroupReport } from './reports.js';
 import { kinds, titles } from './report-settings.js';
@@ -45,6 +46,8 @@ export function getGroupInteractionMenu(g: Group): Card {
     overview: '今日群聊数据'
   };
   for (const key of Object.keys(descriptions) as (keyof typeof descriptions)[]) if (allowed(g, key)) add(views[key], descriptions[key]);
+  if (r.annualGroup) add('群聊年度报告', '本年群聊回顾');
+  if (r.annualPersonal) add('我的年度报告', '本年个人回顾');
   for (const k of kinds) if (r[k].enabled) add(titles[k], { daily: '昨日回顾', weekly: '上周回顾', monthly: '上月回顾' }[k]);
   return { title: views.menu, subtitle: '本群已开放 ' + rows.length + ' 项互动 · 查询结果群内可见', rows, buttons };
 }
@@ -163,6 +166,23 @@ export async function getInteractionCard(q: InteractionCardQuery): Promise<Card>
   };
 }
 
+export function matchInteraction(raw: string, rules: ReturnType<typeof settings>['rules']) {
+  if (!rules.interaction) return;
+  const annual = /^\/(群聊年度报告|我的年度报告)(?:\s+(今年|去年|前年|\d{4}))?$/.exec(raw);
+  if (annual) return (annual[1] === '我的年度报告' ? rules.annualPersonal : rules.annualGroup) ? { annual } : undefined;
+  const kind = kinds.find(k => raw === '/' + titles[k]);
+  if (kind) return rules[kind].enabled ? { kind } : undefined;
+  if (raw === '/群聊互动' && rules.interactionMenu) return { menu: true };
+  const visibility = /^\/(发言榜|群活跃榜) (退出|加入)$/.exec(raw);
+  if (visibility) return (visibility[1] === '发言榜' ? rules.publicRanking : rules.activityRanking) ? { visibility } : undefined;
+  const match = /^\/(发言榜|我的发言|群概况|群活跃榜|我的群名片)(?:\s+(今日|昨日|本周|本月|近7天|近30天|7|30))?(?:\s+([1-9]\d{0,4}))?$/.exec(
+    raw
+  );
+  if (!match) return;
+  const view = (Object.keys(views) as View[]).find(k => views[k] === match[1]);
+  if (!view || !rules[switches[view]] || (match[3] && view !== 'ranking' && view !== 'activity')) return;
+  return { view, match };
+}
 export async function handleInteraction(g: Group, u: string, e: Event) {
   if (!inScope(g, e.ChannelId)) return;
   const { revision, rules } = settings(g);
@@ -176,24 +196,41 @@ export async function handleInteraction(g: Group, u: string, e: Event) {
   const authorize = () => {
     if (settings(g).revision !== revision || !inScope(g, e.ChannelId)) throw Error('本群配置已变更');
   };
-  const kind = kinds.find(k => raw === '/' + titles[k]);
+  const parsed = matchInteraction(raw, rules);
+  if (!parsed) return;
+  const { annual } = parsed;
+  if (annual) {
+    const personal = annual[1] === '我的年度报告';
+
+    const current = new Date(Date.now() + rules.interactionZone * 3600000).getUTCFullYear();
+    const token = annual[2] || '今年';
+    const year = token === '今年' ? current : token === '去年' ? current - 1 : token === '前年' ? current - 2 : Number(token);
+    if (year < current - 2 || year > current) {
+      await groupPlatform.say(g, '可查询 ' + (current - 2) + ' 至 ' + current + ' 年的年度报告。', e);
+      return;
+    }
+    const card = await getGroupAnnualCard({ ...g, year, ...(personal ? { userId: u } : {}) });
+    authorize();
+    await transport.send(g, card, e, u, authorize, true);
+    return;
+  }
+  const { kind } = parsed;
   if (kind) {
-    if (!rules[kind].enabled) return;
     const { card } = await getGroupReport({ ...g, kind });
     authorize();
     await transport.send(g, card, e, u, authorize, true);
     return;
   }
-  if (raw === '/群聊互动' && rules.interactionMenu) {
+  if (parsed.menu) {
     const card = getGroupInteractionMenu(g);
     authorize();
     await transport.send(g, card, e, u, authorize, true);
     return;
   }
-  const visibility = /^\/(发言榜|群活跃榜) (退出|加入)$/.exec(raw);
+  const { visibility } = parsed;
   if (visibility) {
     const title = visibility[1];
-    if (!(title === '发言榜' ? rules.publicRanking : rules.activityRanking)) return;
+
     const hidden = visibility[2] === '退出';
     await setVisibility(g, u, hidden, revision);
     authorize();
@@ -204,11 +241,8 @@ export async function handleInteraction(g: Group, u: string, e: Event) {
     );
     return;
   }
-  const match =
-    /^\/(发言榜|我的发言|群概况|群活跃榜|我的群名片)(?:\s+(今日|昨日|本周|本月|近7天|近30天|7|30))?(?:\s+([1-9]\d{0,4}))?$/.exec(raw);
-  if (!match) return;
-  const view = (Object.keys(views) as View[]).find(k => views[k] === match[1]);
-  if (!view || !allowed(g, view) || (match[3] && view !== 'ranking' && view !== 'activity')) return;
+  const { view, match } = parsed;
+  if (!view || !match) return;
   const period =
     (Object.keys(periods) as Period[]).find(k => periods[k] === match[2] || k === match[2] + 'd') ??
     (view === 'profile' || view === 'activity' ? '7d' : 'today');

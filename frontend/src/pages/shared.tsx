@@ -9,6 +9,7 @@ import { operationsUrl } from '@/api/console';
 import type { State } from '@/api/console';
 
 export const ConsoleContext = createContext<{
+  administrator?: boolean;
   can: (action: string) => boolean;
   cardViews: string[];
   feedback: ComponentChildren;

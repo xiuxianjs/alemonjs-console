@@ -304,7 +304,7 @@ function ConsoleApp() {
     </Alert>
   );
   return (
-    <ConsoleContext.Provider value={{ can, cardViews: session.cardViews, state, sessionId, busy, save, feedback }}>
+    <ConsoleContext.Provider value={{ can, administrator:session.administrator, cardViews: session.cardViews, state, sessionId, busy, save, feedback }}>
       <DraftContext.Provider value={drafts}>
         <div className='shell'>
           <Sidebar

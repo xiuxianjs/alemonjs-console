@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+export async function annualTest(t, { admin, reader, event, sent, group }) {
+  await t.test('年度报告按群与成员隔离，跨年归档、时区重算和按钮', async () => {
+    const { countInteraction, scope } = await import('../lib/features/groups/interaction.js');
+    const { archiveAnnual } = await import('../lib/features/groups/annual.js');
+    const { loadRules } = await import('../lib/features/groups/rules.js');
+    const { sql } = await import('../lib/infrastructure/sql.js');
+    const g = { ...group, groupId: '93750088' };
+    const update = async patch =>
+      admin('updateGroupRules', { ...g, patch, revision: (await reader('getGroupRules', g)).revision, confirm: true });
+    const now = Date.now(),
+      current = new Date(now + 8 * 3600000).getUTCFullYear(),
+      year = current - 1;
+    const read = (extra = {}) => reader('getGroupAnnualReport', { ...g, year, ...extra });
+    await update({ interaction: true, interactionMenu: true, interactionCards: false, interactionZone: 8 });
+    await assert.rejects(read());
+    const start = Date.UTC(year, 0, 1) - 8 * 3600000;
+    const add = (u, i, at) => countInteraction(g, u, '名字' + u, 'year' + i, g.groupId, at);
+    await add('101', 0, start - 3600000);
+    await add('101', 1, start);
+    await add('101', 1, start);
+    await add('101', 2, start);
+    await add('102', 3, start + 3600000);
+    await add('101', 4, start + 86400000);
+    await add('101', 5, Date.UTC(year, 11, 1));
+    await update({ annualGroup: true });
+    await assert.rejects(read({ userId: '101' }));
+    await update({ annualPersonal: true });
+    await assert.rejects(read({ year: current + 1 }));
+    await assert.rejects(read({ year: current - 3 }));
+    const before = await read();
+    assert.deepEqual([before.messages, before.activeDays, before.activeMembers, before.monthly[0], before.monthly[11]], [5, 3, 2, 4, 1]);
+    assert.equal(before.firstDate, year + '-01-01');
+    assert.equal(before.longestStreak, 2);
+    assert.equal(before.peakHour, 0);
+    assert.equal((await read({ userId: '101' })).messages, 4);
+    assert.equal((await read({ userId: '999' })).messages, 0);
+    await archiveAnnual(now);
+    await loadRules();
+    await archiveAnnual(now);
+    assert.deepEqual(await read(), before);
+    const { interactionDays, interactionHours } = await sql();
+    const where = { directory: scope(g) };
+    assert.ok((await interactionDays.count({ where })) >= 4);
+    await interactionHours.destroy({ where });
+    assert.deepEqual(await read(), before);
+    await update({ interactionZone: 0 });
+    assert.equal((await read()).messages, 2);
+    await update({ interactionZone: 8 });
+    const menu = await reader('getGroupInteractionMenu', g);
+    assert.ok(menu.buttons.some(b => b.command === '/我的年度报告'));
+    const card = await reader('getGroupAnnualCard', { ...g, year });
+    assert.equal(card.trend.counts.length, 12);
+    assert.ok(card.buttons.some(b => b.command === '/我的年度报告 ' + year));
+    const png = await reader('renderGroupAnnualCard', { ...g, year, userId: '101' });
+    assert.equal(png.readUInt32BE(16), 820);
+    const send = MessageText => event('message.create', '101', { GuildId: g.groupId, MessageText });
+    const initial = sent.length;
+    await send('/我的年度报告 @102');
+    await send('#群聊年度报告');
+    assert.equal(sent.length, initial);
+    await send('/群聊年度报告 去年');
+    assert.match(sent.at(-1).text, /全群消息\s+5 条/);
+    await send('/我的年度报告 ' + year);
+    assert.match(sent.at(-1).text, /我的发言\s+4 条/);
+    await update({ annualGroup: false });
+    await assert.rejects(read());
+    assert.equal((await read({ userId: '101' })).messages, 4);
+    await update({ interaction: false });
+    await assert.rejects(read({ userId: '101' }));
+  });
+}

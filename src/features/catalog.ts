@@ -1,4 +1,8 @@
-import { check, content, eventReplies, flows } from 'alemonjs/panel';
+import { migrationState } from '../reply-migration.js';
+import {content} from '../engine/storage.js';
+import {eventReplies} from '../engine/event-replies.js';
+import {flows} from '../engine/workflow-store.js';
+import { check } from 'alemonjs/panel';
 export type CatalogQuery = {
   kind: 'commands' | 'events' | 'workflows';
   enabled?: boolean;
@@ -17,9 +21,9 @@ export function consoleCatalog({ kind, enabled, search = '', offset = 0, limit =
   check(Number.isSafeInteger(offset) && offset >= 0 && Number.isInteger(limit) && limit > 0 && limit <= 200, '分页范围无效');
   const entries: CatalogItem[] =
     kind === 'commands'
-      ? content(true).rules.map(({ trigger, aliases, enabled }) => ({ kind, trigger, aliases: [...aliases], enabled }))
+      ? (migrationState('commands').pending ? [] : content(true).rules).map(({ trigger, aliases, enabled }) => ({ kind, trigger, aliases: [...aliases], enabled }))
       : kind === 'events'
-      ? [...eventReplies(true).values()].map(({ event, enabled, forward }) => ({ kind, event, enabled, forward }))
+      ? (migrationState('events').pending ? [] : [...eventReplies(true).values()]).map(({ event, enabled, forward }) => ({ kind, event, enabled, forward }))
       : flows(true).map(({ id, name, enabled, trigger, steps }) => ({
           kind,
           id,

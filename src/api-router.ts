@@ -272,7 +272,7 @@ koaRouter.post('/api/groups/:method', async (ctx) => {
     const actor = authorize();
     if(method==='previewReport'){
       const {card}=await call('getGroupReport',value,'console',authorize) as {card:Card};
-      const image=await renderCard(card,'群聊互动');
+      const image=await renderCard(card, '群聊互动', 'png', (value as { platform: string }).platform);
       authorize();
       ctx.type='image/png';
       ctx.body=image;
@@ -282,7 +282,7 @@ koaRouter.post('/api/groups/:method', async (ctx) => {
       const card = (await call('getGroupCard', value, 'console', authorize)) as Card;
       ctx.set('Cache-Control', 'no-store');
       ctx.type = 'image/png';
-      const image = await renderCard(card);
+      const image = await renderCard(card, '群聊管理', 'png', (value as { platform: string }).platform);
       authorize();
       ctx.body = image;
       return;

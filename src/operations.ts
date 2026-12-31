@@ -1,3 +1,12 @@
+import {panelWriter} from './engine/writer.js';
+import {recentFlows, previewFlow,timerPanel} from './engine/workflow.js';
+import {capabilities, flows, hookFile} from './engine/workflow-store.js';
+import {eventNames, eventReplies} from './engine/event-replies.js';
+import {content} from './engine/storage.js';
+import { diagnoseSavedGroup } from './features/groups/diagnosis.js';
+import { group, activeGroupReplies } from './features/groups/rules.js';
+import { variableList } from './engine/replies.js';
+import { migrateReplies, migrationState, removeLegacy } from './reply-migration.js';
 import { robotStatus } from './features/runtime-status.js';
 import {workflowHistory} from './features/workflows/history.js';
 import {messageStats,statisticsAccounts} from './features/statistics/messages.js';
@@ -12,24 +21,14 @@ import { appendFileSync, createReadStream, existsSync, mkdirSync, readdirSync } 
 import { join } from 'node:path';
 import {
   requirePanelSession,
-  panelWriter,
   check,
   ConsoleError,
   hash,
   home,
   assetFile,
   assetPattern,
-  content,
   catalog,
   policies,
-  capabilities,
-  eventNames,
-  eventReplies,
-  flows,
-  hookFile,
-  recentFlows,
-  previewFlow,
-  variableList,
   validateCanvas,
   renderPreview
 } from 'alemonjs/panel';
@@ -50,8 +49,9 @@ async function body(ctx: Context, limit: number) {
   return Buffer.concat(chunks);
 }
 function state() {
-  const { rules } = content(true);
-  const responses = [...eventReplies(true).values()];
+  const migration = { commands: migrationState('commands'), events: migrationState('events') };
+  const rules = migration.commands.pending ? [] : content(true).rules;
+  const responses = migration.events.pending ? [] : [...eventReplies(true).values()];
   const dir = join(home(), 'assets');
   const permissions = policies(true);
   let workflowError = '';
@@ -66,7 +66,8 @@ function state() {
   })();
 
   return {
-    revision: hash(JSON.stringify([rules, permissions, workflows, workflowError, responses])),
+    migration,
+    revision: hash(JSON.stringify([rules, permissions, workflows, workflowError, responses, migration])),
     rules,
     permissions,
     workflows,
@@ -102,6 +103,12 @@ function visibleState(actor: Actor) {
   const flow = view('workflows');
   return {
     revision: all.revision,
+    groupReplies: view('events') && view('moderation') && can(actor, 'groups.getGroupRules') ? activeGroupReplies() : undefined,
+    migration: actor.administrator ? all.migration : undefined,
+    legacyPending: {
+      commands: view('commands') && all.migration.commands.pending,
+      events: view('events') && all.migration.events.pending
+    },
     rules: view('commands') ? all.rules : [],
     commands: view('app-commands') ? all.commands : [],
     permissions: view('app-commands') ? all.permissions : {},
@@ -135,6 +142,8 @@ function featureScope(op: string) {
 }
 
 const mutations = [
+  'reply-migrate',
+  'reply-remove-legacy',
   'rules',
   'rules-export',
   'rules-preview',
@@ -156,6 +165,9 @@ export const panelEndpoints: Record<string, string> = {
   'POST /api/flow-preview': 'flow-preview',
   'POST /api/runtime-status': 'view.runtime',
   'POST /api/statistics': 'view.statistics',
+  'POST /api/reply-diagnose': 'groups.getGroupRules',
+  'POST /api/timer-ledger': 'flow-history',
+  'POST /api/timer-recover': 'workflows',
   'POST /api/flow-history': 'flow-history',
   'POST /api/preview': 'view.assets',
   // Mixed endpoints authorize the parsed operation separately before dispatch.
@@ -164,7 +176,7 @@ export const panelEndpoints: Record<string, string> = {
   ...Object.fromEntries(
     mutations.map((action) => [
       'POST /api/' + action,
-      action === 'events-preview' ? 'events-import' : action === 'rules-preview' ? 'rules-import' : action
+      action === 'reply-migrate' || action === 'reply-remove-legacy' ? 'read' : action === 'events-preview' ? 'events-import' : action === 'rules-preview' ? 'rules-import' : action
     ])
   )
 };
@@ -176,10 +188,13 @@ async function change(ctx: Context, action: string) {
   if (action === 'rules-preview' || action === 'rules-import') requirePanelSession(ctx, 'rules');
   if (importingEvents) requirePanelSession(ctx, 'event-reply');
   if (importingEvents || action === 'events-export') requirePanelSession(ctx, 'view.events');
+  if (action === 'reply-migrate' || action === 'reply-remove-legacy') check(actor.administrator, '仅管理员可以迁移或删除旧文件', 403);
   const writer = panelWriter(ctx);
   // Revision check and commit run synchronously after the last await.
   const view = state();
   check(ctx.get('X-Console-Revision') === view.revision, '数据已更新，请刷新后重试', 409);
+  if (action === 'rules' || action.startsWith('rules-')) check(!view.migration.commands.pending, '请先由管理员识别并迁移历史指令', 409);
+  if (action === 'event-reply' || action.startsWith('events-')) check(!view.migration.events.pending, '请先由管理员识别并迁移历史事件', 409);
   const data = action === 'upload' ? {} : parse(input);
   if (action === 'events-preview') return planEvents(view.responses, data.bundle).entries;
   if (action === 'rules-preview') return planImport(view.rules, data.bundle).entries;
@@ -206,7 +221,12 @@ async function change(ctx: Context, action: string) {
 
       return { secret };
     }
-    if (action === 'upload') {
+    if (action === 'reply-migrate') {
+      migrateReplies(data.kind);
+    } else if (action === 'reply-remove-legacy') {
+      check(data.confirm === true, '请确认删除旧文件');
+      removeLegacy(data.kind, data.id);
+    } else if (action === 'upload') {
       uploaded = writer.upload(input);
     } else if (action === 'workflows') {
       check(!view.workflowError, view.workflowError, 409);
@@ -278,6 +298,33 @@ export function registerOperations(router: Router) {
         ? Object.keys(cardSources).filter((view) => cardSources[view].every((key) => can(actor, 'groups.' + key)))
         : [];
     ok(ctx, { ...actor, cardViews });
+  });
+  for(const action of ['timer-ledger','timer-recover']){
+    router.post('/api/'+action,async ctx=>{
+      const write=action==='timer-recover';
+      const authorize=()=>{
+        const actor=requirePanelSession(ctx,'view.workflows');
+        requirePanelSession(ctx,'flow-history');
+        if(write)check(actor.administrator,'仅管理员可处理异常任务',403);
+        return actor.id;
+      };
+      authorize();
+      const data=parse(await body(ctx,16384));
+      const result=await timerPanel(data,write,authorize);
+      authorize();
+      return ok(ctx,result);
+    });
+  }
+  router.post('/api/reply-diagnose', async ctx => {
+    const data=parse(await body(ctx,16384));
+    for(const action of ['view.commands','view.events','view.moderation','groups.getGroupRules'])requirePanelSession(ctx,action);
+    check(data && typeof data==='object','请选择群');
+    for(const key of ['userId','channelId'])check(data[key]===undefined || (typeof data[key]==='string' && data[key].length<=256),'无效 ID');
+    for(const key of ['master','mention'])check(data[key]===undefined||typeof data[key]==='boolean','无效条件');
+    const g=group(data);
+    const view=state();
+    return ok(ctx,{...diagnoseSavedGroup({...g,channelId:data.channelId,userId:data.userId,master:data.master,mention:data.mention},
+      view.responses,view.rules),pending:view.migration.events.pending||view.migration.commands.pending});
   });
   router.get('/api/state', (ctx) => ok(ctx, visibleState(requirePanelSession(ctx))));
   router.get('/api/assets/:id', (ctx) => {
@@ -470,24 +517,23 @@ export function registerOperations(router: Router) {
           guildId: data.guildId,
           topic: data.topic
         };
-        return ok(
-          ctx,
-          await pushCall(
-            'createPush',
-            {
-              platform: bot.Platform,
-              botId: String(bot.BotId),
-              requestId: data.requestId ?? randomUUID(),
-              targets: data.targets ?? [dest],
-              scheduleAt: data.scheduleAt,
-              maxRetries: data.maxRetries,
-              confirm: data.confirm,
-              blocks: data.blocks ?? [{ type: 'text', text: data.value }]
-            },
-            undefined,
-            authorize
-          )
+        const result = await pushCall(
+          'createPush',
+          {
+            platform: bot.Platform,
+            botId: String(bot.BotId),
+            requestId: data.requestId ?? randomUUID(),
+            targets: data.targets ?? [dest],
+            scheduleAt: data.scheduleAt,
+            maxRetries: data.maxRetries,
+            confirm: data.confirm,
+            blocks: data.blocks ?? [{ type: 'text', text: data.value }]
+          },
+          undefined,
+          authorize
         );
+        authorize();
+        return ok(ctx, result);
       }
       if (action === 'social') {
         const result = await platform.social(data, authorize, actor.id.slice(0, 24));
@@ -502,7 +548,11 @@ export function registerOperations(router: Router) {
           );
         return ok(ctx, result);
       }
-      if (action === 'flow-preview') return ok(ctx, await previewFlow(data));
+      if (action === 'flow-preview') {
+        const result = await previewFlow(data);
+        authorize();
+        return ok(ctx, result);
+      }
       if (action === 'flow-history') {
         const result = data.archive===true ? await workflowHistory(data) : recentFlows();
         authorize();
@@ -520,6 +570,7 @@ export function registerOperations(router: Router) {
         })
       );
       const { png, clipped } = await renderPreview(canvas, values);
+      authorize();
       ctx.set('X-Console-Clipped', String(clipped));
       ctx.type = 'image/png';
       ctx.body = png;

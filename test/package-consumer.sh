@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run after yarn bundle. This smoke test does not execute plugin or install scripts.
+# Run after yarn bundle. Test the installed renderer without running install scripts or starting the bot.
 set -eu
 root=$(pwd)
 core=${ALEMONJS_CORE:-$(node -p 'require("./package.json").devDependencies.alemonjs.replace(/^file:/, "")')}
@@ -25,18 +25,20 @@ node -p '"Testing installed alemonjs " + require("./node_modules/alemonjs/packag
 "$root/node_modules/.bin/tsc" --noEmit --strict --module NodeNext --target ES2022 --skipLibCheck package-consumer.mts
 node --input-type=module <<'JS'
 import { socialConversation } from 'alemonjs';
-import { onWorkflowFinished } from 'alemonjs/panel';
+import { registerPanelRuntime } from 'alemonjs/panel';
 import * as client from 'alemonjs-console/client';
-for (const fn of [socialConversation, onWorkflowFinished, client.getWorkflowHistory, client.listConsoleCatalog,
+for (const fn of [socialConversation, registerPanelRuntime, client.getWorkflowHistory, client.listConsoleCatalog,
   client.getRobotStatus, client.getMessageStatistics, client.listStatisticsAccounts, client.listRecent, client.previewLegacyGroup, client.getPushCapabilities]) {
   if (typeof fn !== 'function') throw Error('Missing installed export');
 }
 console.log('passed installed client types, runtime exports and frontend entry');
 process.exit(0);
 JS
+cd node_modules/alemonjs-console
+mkdir test
+cp "$root/test/card-render.test.mjs" test/
+node --test test/card-render.test.mjs
 if test "${CONSOLE_TEST_WORKER:-0}" = 1; then
-  cd node_modules/alemonjs-console
-  mkdir test
   cp "$root"/test/*.mjs test/
   node --import ./test/no-addon.mjs --test test/worker.test.mjs
 fi

@@ -356,7 +356,6 @@ async function sweep() {
   sweepWindows(now);
   expirePlans(now);
   expireButtons(now);
-  await pruneInteraction(now).catch(() => console.warn('[alemonjs-console] 群聊互动过期统计清理失败'));
   expireMutes(now);
   await write(() => requests.update({ state: 'expired', updatedAt: now }, { where: { state: 'pending', expiresAt: { [Op.lte]: now } } }));
   await releaseFinished();
@@ -408,10 +407,21 @@ async function sweep() {
     });
   }
 }
+let maintenance: Promise<void> | undefined;
+let nextMaintenance = 0;
 let reporting:Promise<void>|undefined;
 let reportMinute=-1,prunedAt=0;
 export function tick() {
   const now=Date.now(),minute=Math.floor(now/60000);
+  if (!stopped && !maintenance && now >= nextMaintenance) {
+    nextMaintenance = now + 3600000;
+    maintenance = pruneInteraction(now, () => stopped)
+      .catch(() => {
+        nextMaintenance = Date.now() + 60000;
+        console.warn('[alemonjs-console] 群聊互动归档或清理失败，稍后重试');
+      })
+      .finally(() => { maintenance = undefined; });
+  }
   if(!stopped&&!reporting&&minute!==reportMinute){
     reportMinute=minute;
     reporting=runReports(now,()=>stopped).then(async()=>{
@@ -434,6 +444,7 @@ export async function startEngine() {
     { where: { [Op.or]: [{ state: ['sending', 'processing'] }, { state: 'pending', expiresAt: { [Op.lte]: Date.now() } }] } }
   );
   stopped = false;
+  nextMaintenance = 0;
   reportMinute=-1;
   await tick();
   timer = setInterval(() => void tick()?.catch(() => console.warn('[alemonjs-console] 群管任务扫描失败')), 5000).unref();
@@ -441,7 +452,7 @@ export async function startEngine() {
 export async function stopEngine() {
   stopped = true;
   clearInterval(timer);
-  await Promise.allSettled([reporting,working, ...lanes.values()]);
+  await Promise.allSettled([maintenance,reporting,working, ...lanes.values()]);
   clearWindows();
   clearCleanup();
   clearButtons();

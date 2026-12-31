@@ -1,3 +1,4 @@
+import {getGroupAnnualReport,getGroupAnnualCard} from './annual.js';
 import {getGroupActivityRanking,getGroupMemberProfile} from './activity.js';
 import {listGroupReportRuns,states} from './report-history.js';
 import {getGroupReport,sendGroupReport,testGroupReport,retryGroupReport,resendGroupReport} from './reports.js';
@@ -36,7 +37,7 @@ import { getGroupInfo, getGroupBotInfo, getGroupMember, refreshGroupMembers, rec
 import { groupStats, listLegacyGroups, previewLegacyGroup, importLegacyGroup } from './legacy.js';
 import { restartVerification, bypassVerification } from './engine.js';
 export const operations = {
-  getGroupInteractionMenu,getGroupMemberProfile,getGroupActivityRanking,getGroupInteraction, getInteractionCard,getGroupReport,sendGroupReport,testGroupReport,retryGroupReport,resendGroupReport,listGroupReportRuns,
+  getGroupAnnualReport,getGroupAnnualCard,getGroupInteractionMenu,getGroupMemberProfile,getGroupActivityRanking,getGroupInteraction, getInteractionCard,getGroupReport,sendGroupReport,testGroupReport,retryGroupReport,resendGroupReport,listGroupReportRuns,
   listCommunityMembers,
   communityAction,
   listGroupRoles,
@@ -205,7 +206,7 @@ const rules = {
   autoApprove: bool,
   allow: { type: 'array' as const, items: id, maxItems: 200 },
   chat: bool,
-  interaction: bool, interactionMenu:bool,activityRanking:bool,memberProfile:bool,publicRanking: bool, personalStats: bool, groupOverview: bool, interactionCards: bool, interactionZone: number, rankingSize: number,
+  interaction: bool,annualGroup:bool,annualPersonal:bool, interactionMenu:bool,activityRanking:bool,memberProfile:bool,publicRanking: bool, personalStats: bool, groupOverview: bool, interactionCards: bool, interactionZone: number, rankingSize: number,
   admins: { type: 'array' as const, items: id, maxItems: 200 },
   blacklist: { type: 'array' as const, items: id, maxItems: 200 },
   notify: bool,
@@ -270,7 +271,10 @@ const runFields={kind:reportQuery.kind,id:text,state:{...text,enum:[...states]},
 const runResult=obj(runFields);
 const reportSend={...reportQuery,revision:number,confirm:bool};
 const activityWindow={period:interactionPeriod,from:number,until:number,zone:number};
+const annualQuery=obj({...scope,year:number,userId:id},Object.keys(scope));
 const specs = {
+  getGroupAnnualReport:['查询群聊或个人年度汇总',annualQuery,obj({year:number,currentYear:number,zone:number,personal:bool,messages:number,activeMembers:number,activeDays:number,longestStreak:number,firstDate:text,lastDate:text,peakDate:text,peakMessages:number,peakHour:number,monthly:{type:'array',items:number},hourly:{type:'array',items:number}}),false],
+  getGroupAnnualCard:['生成群聊或个人年度报告卡片',annualQuery,interactionCardSchema,false],
   getGroupInteractionMenu:['获取本群已启用的互动入口',obj(scope),interactionCardSchema,false],
   getGroupActivityRanking:['查询群活跃榜',obj({...scope,period:interactionPeriod,page:number},Object.keys(scope)),obj({...activityWindow,page:number,size:number,total:number,items:{type:'array',items:obj({rank:number,name:text,activeDays:number,activeHours:number,messages:number})}}),false],
   getGroupMemberProfile:['获取成员群名片统计',obj({...scope,userId:id,period:interactionPeriod},[...Object.keys(scope),'userId']),obj({...activityWindow,name:text,hidden:bool,messages:number,rank:number,activeDays:number,longestStreak:number,peakHour:number,peakMessages:number,hourly:{type:'array',items:number},days:{type:'array',items:obj({date:number,messages:number})}}),false],

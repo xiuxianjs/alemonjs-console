@@ -13,6 +13,9 @@ export async function interactionTest(t, { admin, reader, event, sent, group }) 
     await assert.rejects(stats());
     await assert.rejects(update({ interaction: true, rankingSize: 11 }));
     await update({ interaction: true, interactionCards: false, chat: false, rankingSize: 3 });
+    const {diagnoseSavedGroup}=await import('../lib/features/groups/diagnosis.js');
+    const diagnose=()=>diagnoseSavedGroup(g,[],[{enabled:true,trigger:'/发言榜',aliases:['/发言榜 今日 2','/发言榜 退出','/我的发言 今日 2','/我的群名片']}]);
+    assert.deepEqual(diagnose().hits.map(h=>h.trigger),['/发言榜','/发言榜 今日 2','/发言榜 退出']);
     await send('hi', '701', { MessageId: 'same' });
     await send('hi', '701', { MessageId: 'same' });
     await send('hi', '701', { GuildId: '99300' });
@@ -51,6 +54,7 @@ export async function interactionTest(t, { admin, reader, event, sent, group }) 
     assert.ok(!takeButton(g, '701', key, true));
     const stale = issueButton(g, '701', '/群概况', undefined, true);
     await update({ publicRanking: false });
+    assert.equal(diagnose().hits.length,0);
     assert.ok(!takeButton(g, '701', stale, true));
     const before = sent.length;
     await send('/发言榜');

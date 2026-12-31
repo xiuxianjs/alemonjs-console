@@ -1,3 +1,4 @@
+import { groupReplies } from '../../reply-conflicts.js';
 import {kinds,reportDefaults,validateReport} from './report-settings.js';
 import { checkTemplate } from './request-template.js';
 import { support } from './support.js';
@@ -26,7 +27,7 @@ export const defaults = {
   chat: false,
   daily:reportDefaults(),weekly:reportDefaults(),monthly:reportDefaults(),
   interaction: false,
-  interactionMenu:false, activityRanking:false, memberProfile:false,
+  annualGroup:false,annualPersonal:false,interactionMenu:false, activityRanking:false, memberProfile:false,
   publicRanking: true,
   personalStats: true,
   groupOverview: true,
@@ -61,14 +62,21 @@ export function group(input: Group) {
   return { ...a, groupId: input.groupId };
 }
 const cache = new Map<string, { revision: number; rules: Rules }>();
+export function activeGroupReplies() {
+  return groupReplies(Array.from(cache.values(), entry => entry.rules));
+}
+const archives=new Map<string,Group>();
+export function annualGroups(){return [...archives.values()]}
 const scheduled=new Map<string,Group>();
 function track(g:Group,r:Rules){
+  if(r.interaction&&(r.annualGroup||r.annualPersonal))archives.set(directory(g),g);
+  else archives.delete(directory(g));
   if(r.interaction&&kinds.some(k=>r[k].enabled&&r[k].automatic))scheduled.set(directory(g),g);
   else scheduled.delete(directory(g));
 }
 export function scheduledGroups(){return [...scheduled.values()]}
 export async function loadRules() {
-  cache.clear();scheduled.clear();
+  cache.clear();scheduled.clear();archives.clear();
   const { rules } = await sql();
   for (const row of await rules.findAll()){
     const value=validate(JSON.parse(String(row.get('body'))));
@@ -80,7 +88,7 @@ export function settings(g: Group) {
   return cache.get(directory(group(g))) ?? { revision: 0, rules: defaults };
 }
 export function cacheImported(g: Group, rules: Rules) {
-  cache.set(directory(g), { revision: 1, rules });
+  cache.set(directory(g), { revision: 1, rules });track(g,rules);
 }
 export function validate(patch: Partial<Rules>, base = defaults) {
   if (
@@ -104,7 +112,7 @@ export function validate(patch: Partial<Rules>, base = defaults) {
     'requestButtons',
     'cards',
     'autoApprove',
-    'chat', 'interaction', 'interactionMenu','activityRanking','memberProfile', 'publicRanking', 'personalStats', 'groupOverview', 'interactionCards',
+    'chat', 'interaction', 'annualGroup','annualPersonal','interactionMenu','activityRanking','memberProfile', 'publicRanking', 'personalStats', 'groupOverview', 'interactionCards',
     'notify',
     'verify',
     'guard'
@@ -161,7 +169,7 @@ export async function update(input: Change, caller: string, authorize: () => voi
     throw Error('当前平台不支持该自动处置');
   if (!p.approval && (proposed.notify || proposed.autoApprove)) throw Error('当前平台无入群审批');
   if (proposed.channelId && !p.guild) throw Error('该平台无通知频道');
-  if (proposed.interaction && !(proposed.activityRanking || proposed.memberProfile || proposed.publicRanking || proposed.personalStats || proposed.groupOverview || kinds.some(k=>proposed[k].enabled))) throw Error('请至少启用一项群聊互动指令');
+  if (proposed.interaction && !(proposed.annualGroup || proposed.annualPersonal || proposed.activityRanking || proposed.memberProfile || proposed.publicRanking || proposed.personalStats || proposed.groupOverview || kinds.some(k=>proposed[k].enabled))) throw Error('请至少启用一项群聊互动指令');
   if (p.guild) {
     if (proposed.interaction && !proposed.channelId) throw Error('群聊互动需指定文字频道');
     if ((proposed.verify || proposed.welcome || proposed.leave) && !proposed.channelId) throw Error('请先选择通知频道');

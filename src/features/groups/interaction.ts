@@ -70,15 +70,15 @@ export async function setVisibility(g: Group, u: string, hidden: boolean, revisi
     await users.upsert({ id: hash(scope(g), u), name: '', hidden, updated: Date.now() });
   });
 }
-let lastPrune = 0;
-export async function pruneInteraction(now: number) {
-  if (now - lastPrune < hour) return;
+export async function pruneInteraction(now: number, stopped=()=>false) {
+  const {archiveAnnual}=await import('./annual.js');
+  await archiveAnnual(now, stopped);
+  if(stopped())return;
   const { interactionHours, interactionUsers, interactionSeen } = await sql();
   await write(async () => {
     await interactionSeen.destroy({ where: { received: { [Op.lt]: now - 2 * day } } });
     await interactionHours.destroy({ where: { bucket: { [Op.lt]: now - 90 * day } } });
     await interactionUsers.destroy({ where: { hidden: false, updated: { [Op.lt]: now - 91 * day } } });
-    lastPrune = now;
   });
 }
 export function getGroupInteraction(input: InteractionQuery) {

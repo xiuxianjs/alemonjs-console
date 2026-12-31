@@ -1,3 +1,6 @@
+import { GroupDiagnosis } from './GroupDiagnosis';
+import { ReplyWarnings } from './ReplyWarnings';
+import { ReplyMigration } from './ReplyMigration';
 import { Allowed } from './shared';
 import { problem, summary } from './FormatFields';
 import { Switch } from '@/components/ui/switch';
@@ -146,6 +149,7 @@ function Editor({ index, close }: { index: number; close: () => void }) {
           )}
         </FieldGroup>
       </div>
+      <ReplyWarnings state={state} rules={[{...rule, aliases:aliases.split(/[,，\n]/)}]} commandsOnly />
       <div className='row footer saveBar command-save'>
         <label>
           <Switch checked={rule.enabled} onCheckedChange={(enabled) => patch({ enabled })} /> 启用指令
@@ -195,8 +199,12 @@ export default function Commands({ initialFilter = 'all' }: { initialFilter?: st
         state.rules.map((rule, i) => (visible.has(i) ? { ...rule, enabled } : rule))
       );
   }
+  if (state.legacyPending?.commands) return <ReplyMigration kind='commands' />;
   return (
     <>
+      <ReplyMigration kind='commands' />
+      <ReplyWarnings state={state} commandsOnly />
+      <GroupDiagnosis />
       <div className='row toolbar'>
         <SearchInput placeholder='搜索触发词、别名或回复内容' value={query} onValueChange={search} />
         <div className='actions'>

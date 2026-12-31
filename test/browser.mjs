@@ -143,7 +143,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await nav('群管中心');
   await page.getByRole("button",{name:"群聊互动",exact:true}).click();
   await text("启用本群互动与发言统计").click();
-  for(const name of ['/群聊互动 · 本群菜单','/群活跃榜 · 持续参与','/我的群名片 · 个人足迹'])await text(name).click();
+  for(const name of ['/群聊互动 · 本群菜单','/群活跃榜 · 持续参与','/我的群名片 · 个人足迹','/群聊年度报告 · 全群回顾','/我的年度报告 · 本人回顾'])await text(name).click();
   await text('/群周报').click();
   await text('自动推送到本群').click();
   await page.getByLabel('群周报推送日期').selectOption('3');
@@ -155,6 +155,8 @@ async function verify(page, password, screenshot, entryUrl) {
   await page.getByLabel("互动统计周期").selectOption("week");
   await text("该时段暂无发言记录").waitFor();
   await page.getByText(/活跃榜按活跃天数/).waitFor();
+  await page.getByLabel("年度报告年份").selectOption({ index: 1 });
+  await text("本年度暂无发言记录").waitFor();
   await text('预览群周报').click();
   await page.getByAltText('群周报卡片').waitFor();
   await page.getByLabel('筛选报表类型').selectOption('weekly');
@@ -225,7 +227,11 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('管理卡片').click();
   await text('预览卡片').click();
   await page.waitForFunction(() => document.querySelector('img[alt="管理卡片预览"]')?.naturalWidth === 820);
+  const cardUrl = await page.locator('img[alt="管理卡片预览"]').getAttribute('src');
+  const mime = await page.evaluate(async url => (await (await fetch(url)).blob()).type, cardUrl);
+  if (mime !== 'image/png') throw Error('管理卡片预览未保留 PNG 格式');
   await text('成员清理').click();
+  await page.waitForFunction(url => fetch(url).then(() => false, () => true), cardUrl, { timeout: 5000, polling: 100 });
   await text('生成清理预览').click();
   await text('取消清理').click();
   await text('已取消清理').waitFor();

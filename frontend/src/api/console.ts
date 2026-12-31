@@ -28,7 +28,11 @@ export type Plugin = {
 };
 export type Value = string | number | boolean | null;
 export type EventReply = { event: string; enabled: boolean; forward: boolean; blocks: ReplyBlock[] };
+type ReplyMigration = { pending: boolean; record?: { id: string; time: number; count: number; removed: boolean } };
 export type State = {
+  migration?: Record<'commands' | 'events', ReplyMigration>;
+  groupReplies?: import('../../../src/reply-conflicts').GroupReplies;
+  legacyPending?: Record<'commands' | 'events', boolean>;
   eventNames: Record<string, string>;
   responses: EventReply[];
   revision: string;

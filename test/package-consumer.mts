@@ -2,6 +2,7 @@
 import {
   testGroupReport, listGroupReportRuns, retryGroupReport, resendGroupReport, type GroupReportRun,
   getGroupReport, sendGroupReport, renderGroupReport, type GroupReportQuery,
+  getGroupAnnualReport,getGroupAnnualCard,renderGroupAnnualCard,type GroupAnnualQuery,
   getGroupActivityRanking, getGroupMemberProfile, getGroupInteractionMenu, type GroupMemberProfileQuery,
   getGroupInteraction, getInteractionCard, renderInteractionCard, type InteractionQuery,
   type AlertTarget,
@@ -72,3 +73,10 @@ async function profileExample(q: GroupMemberProfileQuery) {
     await getGroupInteractionMenu(group), await renderInteractionCard({...q,view:'profile'})];
 }
 void profileExample;
+
+async function annualExample(q:GroupAnnualQuery){
+ const data=await getGroupAnnualReport(q);
+ const messages:number=data.messages;
+ return [messages,data.monthly,await getGroupAnnualCard(q),await renderGroupAnnualCard(q)];
+}
+void annualExample;

@@ -1,7 +1,8 @@
+import { statusCommand } from '../reply-conflicts.js';
+import { deliverCard, replyTarget } from './card-delivery.js';
 import { randomUUID } from 'node:crypto';
-import { Format, ResultCode, socialConversation, useMedia, useMessage } from 'alemonjs';
+import { Format, socialConversation, useMessage } from 'alemonjs';
 import { robotStatus, type RobotStatus } from './runtime-status.js';
-import { renderCard } from './groups/render.js';
 import type { Card } from './groups/cards.js';
 
 type Event = Record<string, any>;
@@ -36,7 +37,7 @@ export function statusView(e: Event) {
     tokens.delete(key);
     return ticket.view;
   }
-  const match = /^\/机器人状态(?:\s+(概览|账号|应用|今日|异常))?$/.exec(raw);
+  const match = statusCommand.exec(raw);
   if (!match) return;
   if (e.name === 'message.create') return '群聊';
   if (
@@ -108,20 +109,11 @@ export function statusCard(s: RobotStatus, view: string): Card {
     buttons: [...views.filter(v => v !== view), view].map(v => ({ title: v === view ? '刷新' : v, command: v }))
   };
 }
-export function statusButtons(card: Card, e: Event) {
-  const keys = Format.createButtonGroup();
-  card.buttons.forEach((b, i) => {
-    if (i % 2 === 0) keys.addRow();
-    keys.addButton(b.title, issue(identity(e), b.command), { type: 'call', rawData: {}, permission: { type: 0, userIds: [e.UserId] } });
-  });
-  return keys;
-}
 export async function handleStatus(e: Event) {
   const view = statusView(e);
   if (!view) return false;
   const message = useMessage(e)[0];
-  const eventId = e.name === 'private.interaction.create' ? e.EventId || e.MessageId : undefined;
-  const text = (content: string) => message.send({ format: Format.create().addText(content), eventId });
+  const text = (content: string) => message.send({ format: Format.create().addText(content), ...replyTarget(e) });
   if (view === '群聊') {
     await text('机器人当前可响应，详细运行状态请私聊发送 /机器人状态。');
     return true;
@@ -133,31 +125,14 @@ export async function handleStatus(e: Event) {
         '\n'
       )
     );
-  let submitted = false;
-  try {
-    const media = useMedia(e)[0];
-    const caps = (await media.capabilities().catch(() => null))?.data?.combinations;
-    const buttons = e.Platform === 'qq-bot' && !caps?.buttonGroup?.asText && (caps?.image?.buttonGroup || caps?.markdown?.buttonGroup);
-    const image = await renderCard(buttons ? card : { ...card, subtitle: '/机器人状态 + 空格 + 账号、应用、今日或异常' }, '运行监控');
-    const format = Format.create();
-    if (buttons && !caps?.image?.buttonGroup) {
-      const md = Format.createMarkdown();
-      md.addImage(media.create({ data: image.toString('base64') }), { width: image.readUInt32BE(16), height: image.readUInt32BE(20) });
-      format.addMarkdown(md);
-    } else format.addImage(image);
-    if (buttons) format.addButtonGroup(statusButtons(card, e));
-    submitted = true;
-    const receipts = await message.send({ format, eventId, strategy: 'strict' });
-    const first = receipts[0] as any;
-    if (
-      receipts.length === 1 &&
-      first?.code !== ResultCode.Ok &&
-      (first?.media?.stage === 'prepare' || first?.media?.rejectedBeforeDelivery || first?.message === '媒体上传失败')
-    )
-      await fallback();
-  } catch (error) {
-    if (submitted) throw error;
-    await fallback();
-  }
+  const result = await deliverCard({
+    source: e,
+    card: e.Platform === 'qq-bot' ? card : { ...card, subtitle: '/机器人状态 + 空格 + 账号、应用、今日或异常' },
+    footer: '运行监控',
+    actor: e.UserId,
+    issue: b => issue(identity(e), b.command),
+    commands: card.buttons.map(b => '/机器人状态 ' + b.command)
+  });
+  if (!result) await fallback();
   return true;
 }

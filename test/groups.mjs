@@ -1,3 +1,4 @@
+import { imageSize } from 'image-size';
 import assert from 'node:assert/strict';
 export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope, db }) {
   const { getConfigValue: hostConfig } = await import('alemonjs');
@@ -534,8 +535,9 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     await event('notice.create', 'target', { ...ident, value: { join_request_id: 'click-5', member_openid: 'target' } });
     const card = await reader('getGroupCard', { ...a, view: 'requests' });
     const { transport, issueButton, expireButtons, renderCard } = await import('../lib/features/groups/cards.js');
-    const png = await renderCard(card);
-    assert.equal(png.readUInt32BE(16), 820);
+    const webp = await renderCard(card);
+    assert.equal(webp.toString('ascii', 8, 12), 'WEBP');
+    assert.equal(imageSize(webp).width, 820);
     const rendered = await reader('renderGroupCard', { ...a, view: 'panel' });
     assert.equal(rendered.readUInt32BE(16), 820);
     const original = transport.send;
@@ -552,7 +554,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       transport.send = (...args) => runAdapter(mock, () => original(...args));
       const room = { ...a, groupId: 'publicgroup' };
       const daily = { ...(await reader('getGroupRules',room)).rules.daily, enabled: true };
-      await admin('updateGroupRules', { ...room, revision: 0, patch: { interaction: true, chat: false, daily, interactionMenu:true,activityRanking:true,memberProfile:true }, confirm: true });
+      await admin('updateGroupRules', { ...room, revision: 0, patch: { interaction: true, chat: false, daily, interactionMenu:true,activityRanking:true,memberProfile:true,annualGroup:true,annualPersonal:true }, confirm: true });
       const publicEvent = { ...ident, GuildId: room.groupId };
       const messages = () => calls.filter(c => c.action === 'message.send');
       const initial = messages().length;
@@ -573,11 +575,11 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       assert.equal((await reader('getGroupInteraction',room)).messages, 1);
       await event('message.create', 'guest', {...publicEvent, MessageText:'/群聊互动'});
       const menuButtons=JSON.stringify(messages().at(-1).payload.params.format).match(/aci:[a-f0-9-]+/g);
-      assert.ok(menuButtons?.length>=6);
+      assert.ok(menuButtons?.length>=8);
       const menuStart=messages().length;
-      for(const key of menuButtons.slice(1,3))
+      for(const key of [...menuButtons.slice(1,3),...menuButtons.slice(5,7)])
         await event('interaction.create','guest',{...publicEvent, MessageText:key, InteractionId:'menu'+ ++count});
-      assert.equal(messages().length,menuStart+2);
+      assert.equal(messages().length,menuStart+4);
 
       await assert.rejects(reader('sendGroupCard', { ...a, view: 'panel', confirm: true }));
       const receipt = await admin('sendGroupCard', { ...a, view: 'requests', confirm: true });
@@ -654,6 +656,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       transport.send = original;
     }
   });
+  await t.test("逐项验证群管卡片与按钮", async () => { role="member"; await (await import("./management-cards.mjs")).checkCards({admin,event,runAdapter,scope,sent,db,observe,groupPlatform}); });
   await t.test('群内配置、验证重发和放行、清空确认及群主审批限制', async () => {
     role = 'member';
     await patch({ chat: true, admins: ['301'], verify: true, ownerApproval: true, words: [], guard: false });
@@ -972,6 +975,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       info = groupPlatform.info,
       resolve = groupPlatform.resolveRequestGroup;
     const communityCalls = [];
+    let identityReads = 0;
     let rename = false;
     const mock = {
       resources: new Map(),
@@ -995,7 +999,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
             'member.list': { Items: [{ UserId: '81', UserName: '测试成员' }] },
             'guild.info': { id: '901', owner_id: '99' },
             'member.info': {
-              status: u === '88' ? 'administrator' : 'member',
+              status: u === '88' || (action === 'member.info' && u === '83' && ++identityReads > 1) ? 'administrator' : 'member',
               user: { id: u, username: '成员', bot: u === '90' },
               roles: ['22']
             },
@@ -1158,6 +1162,11 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
             assert.equal(communityCalls.at(-1).action, 'guild.mute');
             assert.equal(communityCalls.at(-1).payload.params.enable, action === 'muteAll');
           }
+          const beforeRoleChange = communityCalls.length;
+          const changed = await exec('timeout', { seconds: 120, userId: '83' });
+          assert.equal(changed.state, 'skipped', 'role changed while recording moderation request');
+          assert.equal(identityReads, 2);
+          assert.ok(communityCalls.slice(beforeRoleChange).every(x=>x.action==='member.info'));
           await assert.rejects(exec('timeout', { seconds: 10 }));
           await exec('timeout', { seconds: 120 });
           assert.equal(communityCalls.at(-1).payload.params.duration, 120);
@@ -1209,6 +1218,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     }
   });
   await (await import("./interaction.mjs")).interactionTest(t,{admin,reader,event,sent,group});
+  await (await import("./annual.mjs")).annualTest(t,{admin,reader,event,sent,group});
   await (await import("./group-reports.mjs")).reportsTest(t,{admin,reader,event,sent,group});
   const { testImport } = await import('./legacy.mjs');
   await testImport(t, { reader, admin, group, withAppContext, api, plugin, observe, db });

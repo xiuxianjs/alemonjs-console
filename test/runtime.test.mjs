@@ -26,6 +26,10 @@ const {consoleCatalog}=await import('../lib/features/catalog.js');
 const name = 'management-fixture';
 const rootDir = fileURLToPath(new URL('../', import.meta.url));
 const { koaRouter } = await import('../lib/api-router.js');
+const engine = await import('../lib/engine/index.js');
+engine.activate();
+const {registerPanelRuntime} = await import('alemonjs/panel');
+assert.throws(() => registerPanelRuntime({}), /已有控制台/);
 core.registerRuntimeApp({
   name,
   kind: 'plugin',
@@ -40,6 +44,7 @@ const server = new Koa().use(router.routes()).listen(0, '127.0.0.1');
 await once(server, 'listening');
 const base = 'http://127.0.0.1:' + server.address().port + '/';
 after(async () => {
+  engine.deactivate();
   setDirectSend(null);
   server.close();
   getConfig().dispose();
@@ -147,7 +152,7 @@ test('real dispatch, help, plugin access, alias, disabled rules and fallthrough'
   assert.equal(actions.length, 5);
 });
 test('corrupt rules reject writes without losing the original', async () => {
-  const path = file + '.console/rules.json';
+  const path = file + '.console/operations/commands/rules.json';
   const original = readFileSync(path);
   try {
     writeFileSync(path, 'invalid');
@@ -278,6 +283,11 @@ test('editor preview and actual PNG reply use the same layout, assets and ordere
   assert.equal(nodes[3].value, 'https://example.com/banner.png');
   assert.equal(calls, 1);
   assert.equal((await send('/旧版'))[0].value, '{{user.name}}');
+  const tiny = { ...canvas, layers: [{ ...layer, text: '{{help.commands}}', height: 12 }] };
+  await request('rules', [legacy, { ...rule, blocks: [{ type: 'canvas', canvas: tiny }] }]);
+  const clipped = await send('/菜单');
+  assert.deepEqual(clipped.map(node=>node.type), ['Image','Text']);
+  assert.match(clipped[1].value, /旧版/);
   const bubbles = [{ type: 'text', text: '第一条' }, { type: 'text', text: '第二条 {{user.name}}', newBubble: true }, { type: 'mention' }];
   await request('rules', [legacy, { ...rule, blocks: bubbles }]);
   assert.deepEqual((await request()).rules[1].blocks, bubbles);
@@ -322,7 +332,7 @@ test('providers respect app policies, isolate failures, bound latency and never 
   getConfig().reload();
   const event = { name: 'message.create', Platform: 'qq-bot', UserId: 'u', Target: { scope: 'group', targetId: 'g' } };
   const text = '{{plugin:locked:secret}} {{plugin:locked:error}} {{plugin:locked:slow}}';
-  const resolve = async () => substitute(text, await resolveValues([{ type: 'text', text }], event, () => ''));
+  const resolve = async () => substitute(text, await resolveValues([{ type: 'text', text }], event));
   assert.equal(await resolve(), '— — —');
   assert.equal(calls, 0);
   event.Platform = 'other';
@@ -495,7 +505,7 @@ async function postFlow(id, payload = {}) {
   assert.equal(response.status, 202);
 }
 test('workflow preview, webhook dispatch, branches, safe history and timer deduplication', async (t) => {
-  const { tickFlows } = await import(new URL('console/workflow.js', runtime));
+  const { tickFlows } = await import('../lib/engine/workflow.js');
   const calls = [],
     sent = [];
   const app = new ChildrenApp('weather');
@@ -542,7 +552,7 @@ test('workflow preview, webhook dispatch, branches, safe history and timer dedup
   assert(view.actions.some((a) => a.id === 'weather:temperature'));
   const action = { kind: 'call', action: 'weather:temperature', input: '位置 {{targetId}}' };
   const send = (text) => ({ kind: 'send', text });
-  const {onWorkflowFinished}=await import('alemonjs/panel');
+  const {onWorkflowFinished}=await import('../lib/engine/workflow.js');
   const {startHistory,stopHistory}=await import('../lib/features/workflows/history.js');
   const store=await import('../lib/infrastructure/sql.js');
   const openArchive=async()=>{
@@ -619,6 +629,8 @@ test('workflow preview, webhook dispatch, branches, safe history and timer dedup
   assert.match(JSON.stringify(sent[0].params.format), /冷 16/);
   await tickFlows(new Date('2026-01-05T09:14'));
   await Promise.all([tickFlows(new Date(sample.date)), tickFlows(new Date(sample.date))]);
+  const reloaded = await import('../lib/engine/workflow.js?reloaded');
+  await reloaded.tickFlows(new Date(sample.date));
   assert.equal(sent.length, 2);
   assert.equal(sent[1].target.targetId, 'g');
   assert.equal(sent[1].target.BotId, 'b');
@@ -645,7 +657,7 @@ test('workflow preview, webhook dispatch, branches, safe history and timer dedup
 });
 
 test('workflow blocks preserve order, typed results and PNG bytes for webhooks, branches and timers', async (t) => {
-  const { tickFlows } = await import(new URL('console/workflow.js', runtime));
+  const { tickFlows } = await import('../lib/engine/workflow.js');
   const app = new ChildrenApp('cards');
   let calls = 0;
   const output = { score: 1280, level: '黄金会员', active: true, note: '{{userName}}' };
@@ -1043,6 +1055,7 @@ test('account-scoped social actions use authenticated console endpoints', async 
     process.chdir(cwd);
   }
   t.after(async () => {
+
     await queue.stopPushes();
     await (await import('../lib/infrastructure/sql.js')).close();
   });
@@ -1265,7 +1278,7 @@ test('structured Markdown preserves order, resolves variables, validates targets
     { kind: 'everyone' }
   ];
   const blocks = validateBlocks([{ type: 'markdown', items }]);
-  const values = await resolveValues(blocks, { UserName: '小明' }, () => '/目录');
+  const values = await resolveValues(blocks, { UserName: '小明' }, { 'help.commands': () => '/目录' });
   const { format } = await composeBlocks(blocks, values, { userId: '7' });
   assert.equal(format.value.length, 1);
   const [md] = format.value;
@@ -1450,9 +1463,10 @@ test('事件迁移保留多气泡、内嵌画布、素材、静默拦截和启�
   assert.equal(bundle.responses.length,2);
   const other={...silent,enabled:false,forward:true};
   const saved=await request('event-reply',other);
-  const path=join(file+'.console','event-replies.json');
+  const path=join(file+'.console','operations','events','event-replies.json');
   const remaining=saved.responses.filter(r=>r.event!==image.event);
   writeFileSync(path,JSON.stringify({version:1,rules:remaining}));
+  assert.throws(()=>readFileSync(join(file+'.console','event-replies.json')),{code:'ENOENT'});
   rmSync(join(file+'.console','assets',uploaded));
   const before=await request();
   const preview=await request('events-preview',{bundle});

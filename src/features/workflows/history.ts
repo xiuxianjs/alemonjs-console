@@ -1,4 +1,5 @@
-import * as panel from 'alemonjs/panel';
+import * as panel from '../../engine/workflow.js';
+import {check} from 'alemonjs/panel';
 import { Op } from 'sequelize';
 import { sql, write } from '../../infrastructure/sql.js';
 export type HistoryQuery = ({ flowId: string; all?: false } | { all: true; flowId?: never }) & { status?: 'success' | 'failed' | 'skipped'; page?: number };
@@ -27,10 +28,10 @@ export async function startHistory() {
   timer = setInterval(() => void prune().catch(() => console.warn('[alemonjs-console] 执行记录清理失败')), 3600000).unref();
 }
 export async function workflowHistory({ flowId, all = false, status, page = 1 }: HistoryQuery) {
-  panel.check(typeof all === 'boolean', '无效归档范围');
-  panel.check(all ? flowId === undefined : typeof flowId === 'string' && flowId.length > 0 && flowId.length <= 256, '请选择工作流');
-  panel.check(status === undefined || ['success', 'failed', 'skipped'].includes(status), '无效执行状态');
-  panel.check(Number.isInteger(page) && page >= 1 && page <= 1000000, '无效页码');
+  check(typeof all === 'boolean', '无效归档范围');
+  check(all ? flowId === undefined : typeof flowId === 'string' && flowId.length > 0 && flowId.length <= 256, '请选择工作流');
+  check(status === undefined || ['success', 'failed', 'skipped'].includes(status), '无效执行状态');
+  check(Number.isInteger(page) && page >= 1 && page <= 1000000, '无效页码');
   const limit = 20;
   const rows = await (
     await sql()

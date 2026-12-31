@@ -1,3 +1,6 @@
+import { GroupDiagnosis } from './GroupDiagnosis';
+import { ReplyWarnings } from './ReplyWarnings';
+import { ReplyMigration } from './ReplyMigration';
 import { EventTransfer } from './CommandTransfer';
 import { Allowed } from './shared';
 import { problem, summary } from './FormatFields';
@@ -56,6 +59,7 @@ function Edit({ initial, close }: { initial: EventReply; close: () => void }) {
             <p className={enabled && !forward ? 'warn' : ''}>
               {!enabled ? '未启用时，事件按原流程处理。' : forward ? '回复后继续交给插件处理。' : '阻止后续插件和指令处理，即使回复发送失败。'}
             </p>
+            <ReplyWarnings state={state} responses={[{event:initial.event,enabled,forward,blocks:content}]} />
             <BlockList values={values} blocks={blocks} setBlocks={setBlocks} sample={sample} />
           </div>
           {!content.length && enabled && !forward && <small>静默拦截，不发送消息。</small>}
@@ -79,8 +83,12 @@ export default function EventReplies() {
   const events = Object.entries(state.eventNames).filter(
     ([key, name]) => (!activeOnly || byEvent.get(key)?.enabled) && (name + key).toLowerCase().includes(query.trim().toLowerCase())
   );
+  if (state.legacyPending?.events) return <ReplyMigration kind='events' />;
   return (
     <Card>
+      <ReplyMigration kind='events' />
+      <GroupDiagnosis />
+      <ReplyWarnings state={state} />
       <div className='row'>
         <div className='actions'>
           <h2>事件响应 · {events.length}</h2>

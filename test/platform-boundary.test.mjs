@@ -6,9 +6,12 @@ import ts from 'typescript';
 
 const backend = new Set([
   'sqlite3',
-  '@napi-rs/canvas',
+  'jsxp',
+  'react',
+  'image-size',
   'alemonjs',
   'alemonjs/panel',
+  'alemonjs/file-storage',
   '@alemonjs/db',
   'koa',
   'koa-router',
@@ -41,10 +44,11 @@ test('生产代码仅通过公开 API 访问机器人平台', () => {
         }
         if (id.startsWith('.') || (!server && id.startsWith('@/'))) {
           const target = id.startsWith('@/') ? resolve(root, id.slice(2)) : resolve(root, file, '..', id);
+          if (path === 'src/reply-conflicts.ts') report(node, '共享规则检测必须无依赖');
           const shared =
             !server &&
             ((node.parent.importClause?.isTypeOnly && target.startsWith(resolve('src') + sep)) ||
-              target === resolve('src/features/contacts/sheets'));
+              target === resolve('src/reply-conflicts') || target === resolve('src/features/contacts/sheets'));
           if ((!shared && !target.startsWith(resolve(root) + sep)) || target.split(sep).includes('node_modules')) report(node, id);
         } else if (!(server ? backend : ui).has(id)) report(node, id);
       }

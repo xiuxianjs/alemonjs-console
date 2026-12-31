@@ -81,7 +81,7 @@ export const setJoinPolicy = groupMethod('setJoinPolicy');
 export async function renderGroupCard(input: Parameters<typeof getGroupCard>[0]) {
   const card = await getGroupCard(input);
   const { renderCard } = await import('./features/groups/render.js');
-  return renderCard(card);
+  return renderCard(card, '群聊管理', 'png', input.platform);
 }
 export const getGroupHelp = groupMethod('getGroupHelp');
 export const getGroupInfo = groupMethod('getGroupInfo');
@@ -430,7 +430,7 @@ export const getInteractionCard = groupMethod('getInteractionCard');
 export async function renderInteractionCard(input: Parameters<typeof getInteractionCard>[0]) {
   const card = await getInteractionCard(input);
   const { renderCard } = await import('./features/groups/render.js');
-  return renderCard(card, '群聊互动');
+  return renderCard(card, '群聊互动', 'png', input.platform);
 }
 
 export type {ReportQuery as GroupReportQuery} from './features/groups/reports.js';
@@ -440,7 +440,7 @@ export const sendGroupReport=groupMethod('sendGroupReport');
 export async function renderGroupReport(input:Parameters<typeof getGroupReport>[0]){
   const {card}=await getGroupReport(input);
   const {renderCard}=await import('./features/groups/render.js');
-  return renderCard(card,'群聊互动');
+  return renderCard(card, '群聊互动', 'png', input.platform);
 }
 export type {ReportRun as GroupReportRun,ReportHistoryQuery as GroupReportHistoryQuery} from './features/groups/report-history.js';
 export const listGroupReportRuns=groupMethod('listGroupReportRuns');
@@ -451,3 +451,12 @@ export type {ActivityQuery as GroupActivityQuery,ProfileQuery as GroupMemberProf
 export const getGroupInteractionMenu=groupMethod('getGroupInteractionMenu');
 export const getGroupActivityRanking=groupMethod('getGroupActivityRanking');
 export const getGroupMemberProfile=groupMethod('getGroupMemberProfile');
+
+export type {AnnualQuery as GroupAnnualQuery} from './features/groups/annual.js';
+export const getGroupAnnualReport=groupMethod('getGroupAnnualReport');
+export const getGroupAnnualCard=groupMethod('getGroupAnnualCard');
+export async function renderGroupAnnualCard(input:Parameters<typeof getGroupAnnualCard>[0]){
+  const card=await getGroupAnnualCard(input);
+  const {renderCard}=await import('./features/groups/render.js');
+  return renderCard(card,'群聊互动','png', input.platform);
+}

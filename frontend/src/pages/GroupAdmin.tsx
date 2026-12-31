@@ -1,3 +1,7 @@
+import { GroupDiagnosis } from './GroupDiagnosis';
+import { groupReplies, replyConflicts } from '../../../src/reply-conflicts';
+import { ReplyWarnings } from './ReplyWarnings';
+import { AnnualStats } from "./AnnualStats";
 import {ReportDelivery} from "./ReportDelivery";
 import { GroupReports, ReportPreview, kinds, titles } from './GroupReports';
 import {InteractionStats} from './InteractionStats';
@@ -87,7 +91,7 @@ const states: Record<string, string> = {
 const label = (g: Group) => [g.platform, g.botId, g.groupId].join(' / ');
 const initial = { platform: 'onebot', botId: '', groupId: '' };
 export default function GroupAdmin() {
-  const { sessionId, can: permitted, cardViews } = useConsole(),
+  const { sessionId, can: permitted, cardViews, state: panel, save: refreshPanel } = useConsole(),
     ask = useConfirm();
   const [groups, setGroups] = useState<Room[]>([]),
     [target, choose] = useState<Group>(),
@@ -259,6 +263,7 @@ export default function GroupAdmin() {
         description:
           label(target) +
           '。' +
+          replyConflicts(panel.responses, [], groupReplies([draft])).join('') +
           (draft.verify && draft.penalty === 'kick' ? '验证失败会尝试移出成员。' : '') +
           (draft.autoApprove ? '启用本地审批后，白名单内的新申请可能自动通过。' : '') +
           (draft.blacklist.some(Boolean) ? '黑名单将拒绝后续申请。' : '') +
@@ -291,6 +296,7 @@ export default function GroupAdmin() {
       snapshot(value);
       set(value.rules);
       notify('本群配置已保存');
+      if (permitted('view.events')) await refreshPanel('state', undefined);
     } catch (e) {
       notify(String(e));
     } finally {
@@ -338,7 +344,7 @@ export default function GroupAdmin() {
     }
   }
   const toggle = (
-    key: 'interaction'|'interactionMenu'|'activityRanking'|'memberProfile'|'publicRanking'|'personalStats'|'groupOverview'|'interactionCards'|'welcomeMention' | 'muteDuring' | 'ownerApproval' | 'requestButtons' | 'cards' | 'autoApprove' | 'chat' | 'guard' | 'notify' | 'verify',
+    key: 'interaction'|'annualGroup'|'annualPersonal'|'interactionMenu'|'activityRanking'|'memberProfile'|'publicRanking'|'personalStats'|'groupOverview'|'interactionCards'|'welcomeMention' | 'muteDuring' | 'ownerApproval' | 'requestButtons' | 'cards' | 'autoApprove' | 'chat' | 'guard' | 'notify' | 'verify',
     title: string
   ) => (
     <label className='flex items-center gap-2'>
@@ -647,6 +653,8 @@ export default function GroupAdmin() {
               )}
             </div>
           </Card>
+          <GroupDiagnosis target={target} />
+          <ReplyWarnings state={panel} groups={groupReplies([draft])} rules={[]} />
           <div className='row footer saveBar'>
             <small>{dirty ? '有未保存的修改' : '已读取版本 ' + saved?.revision}</small>
             <Allowed action='groups.updateGroupRules'>
@@ -674,8 +682,11 @@ export default function GroupAdmin() {
                 {toggle('memberProfile','/我的群名片 · 个人足迹')}
                 {toggle('publicRanking','/发言榜 · 公开排名')}
                 {toggle('personalStats','/我的发言 · 本人查询')}
+                {toggle('annualGroup','/群聊年度报告 · 全群回顾')}
+                {toggle('annualPersonal','/我的年度报告 · 本人回顾')}
                 {toggle('groupOverview','/群概况 · 群聊汇总')}
               </div>
+              {(draft.annualGroup||draft.annualPersonal)&&<small>开启任一年度报告后，按成员保存本年与前两个自然年的发言计数，自动归档仍在库的小时统计。个人报告仅本人可发起，回复群内可见。支持今年、去年、前年或四位年份。</small>}
               {draft.activityRanking&&<small>活跃榜按活跃天数、发言覆盖的小时数、消息量依次排序。活跃榜与群名片默认展示近 7 天。</small>}
               {draft.interactionMenu&&<small>菜单仅显示本群已启用的查询及报表。至少启用一项查询或报表。</small>}
               {toggle('interactionCards','使用图形卡片和可用的快捷按钮')}
@@ -684,7 +695,7 @@ export default function GroupAdmin() {
                 {number('rankingSize','每页排行人数',3,10)}
               </div>
               <GroupReports draft={draft} set={set}/>
-              <small>按当地自然日统计，周一为每周起点。消息含指令，排除已识别的机器人。保留 90 天计数，不保存聊天正文。</small>
+              <small>按当地自然日统计，周一为每周起点。消息含指令，排除已识别的机器人。小时明细保留 90 天，不保存聊天正文。</small>
               <small>回复在群内可见。{(draft.publicRanking||draft.activityRanking)&&<>发送 /{draft.publicRanking?'发言榜':'群活跃榜'} 退出 可同时隐藏两个公开榜的排名，发送 /{draft.publicRanking?'发言榜':'群活跃榜'} 加入 恢复。退出不影响群汇总。</>}</small>
             </>}
             <Allowed action='groups.updateGroupRules'><Button variant='default' disabled={!dirty} onClick={save}>保存分群配置</Button></Allowed>
@@ -692,6 +703,7 @@ export default function GroupAdmin() {
         </Card>
         {saved.rules.interaction && !dirty && permitted('groups.getGroupReport') && <ReportPreview key={label(target)+'-'+saved.revision} group={target} rules={saved.rules}/>}
         <ReportDelivery key={label(target)+"-"+saved.revision} group={target} rules={saved.rules} revision={saved.revision} request={request} dirty={dirty}/>
+        {saved.rules.interaction && saved.rules.annualGroup && permitted("groups.getGroupAnnualReport") && <AnnualStats key={label(target)+"-"+saved.revision} group={target} request={request}/>}
         {saved.rules.interaction && permitted('groups.getGroupInteraction') && <InteractionStats key={label(target)+'-'+saved.revision} group={target} request={request} ranking={saved.rules.publicRanking}/>}
       </>}
       {target && caps && visible(tab) && (tab === 9 || tab === 10) && (
@@ -1042,14 +1054,19 @@ function GroupInsights({
     [id, fill] = useState(''),
     [history, show] = useState<History>(),
     [policy, read] = useState<Policy>(),
-    [image, preview] = useState(''),
+    [blob, preview] = useState<Blob>(),
+    [image, setImage] = useState(''),
     [view, select] = useState(() => cardViews.find((v) => approval || !['requests', 'policy'].includes(v)) ?? '');
-  useEffect(
-    () => () => {
-      if (image) URL.revokeObjectURL(image);
-    },
-    [image]
-  );
+  // Only mounted views create object URLs, even if a slow response arrives after navigation.
+  useEffect(() => {
+    if (!blob) {
+      setImage('');
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    setImage(url);
+    return () => URL.revokeObjectURL(url);
+  }, [blob]);
   async function run(fn: () => Promise<void>) {
     if (busy) return;
     wait(true);
@@ -1089,7 +1106,7 @@ function GroupInsights({
     report('平台已确认修改');
   }
   async function render() {
-    preview('');
+    preview(undefined);
     const r = await fetch('./api/groups/previewCard', {
       method: 'POST',
       headers: { 'X-Panel-Session': sessionId, 'Content-Type': 'application/json' },
@@ -1097,7 +1114,7 @@ function GroupInsights({
       signal: AbortSignal.timeout(30000)
     });
     if (!r.ok) throw Error((await r.json()).message);
-    preview(URL.createObjectURL(await r.blob()));
+    preview(await r.blob());
   }
   async function send() {
     if (
@@ -1123,7 +1140,7 @@ function GroupInsights({
         onInput={(e) => {
           change(e.currentTarget.valueAsNumber);
           list(undefined);
-          preview('');
+          preview(undefined);
         }}
       />
     </label>
@@ -1230,7 +1247,7 @@ function GroupInsights({
               value={view}
               onChange={(e) => {
                 select(e.currentTarget.value);
-                preview('');
+                preview(undefined);
               }}
             >
               {Object.entries({
@@ -1255,7 +1272,7 @@ function GroupInsights({
                 </Allowed>
               )}
             </div>
-            {image && <img className='w-full max-w-lg' src={image} alt='管理卡片预览' />}
+            {blob && image && <img className='w-full max-w-lg' src={image} alt='管理卡片预览' />}
           </>
         )}
         {status && <p role='status'>{status}</p>}

@@ -1,3 +1,5 @@
+import {activate,deactivate} from '../engine/index.js';
+import { closeRenderer } from '../features/groups/render.js';
 import { startHistory, stopHistory } from '../features/workflows/history.js';
 import { recordCommand, recordMessage } from '../features/statistics/messages.js';
 import type { CommandFinishedContext, EventFinishedContext } from 'alemonjs';
@@ -149,11 +151,16 @@ export const lifecycle = {
       enableApi();
       await startPushes();
       enableSocial();
+      activate();
     } catch (error) {
+      stopped = true;
+      deactivate();
       stopHistory();
+      await Promise.allSettled([drainApi(), drainSocial()]);
+      await stopPushes();
       await stopEngine();
       await stopWorker();
-      await close();
+      await Promise.all([closeRenderer(), close()]);
       throw error;
     }
     if (config().activity)
@@ -164,6 +171,7 @@ export const lifecycle = {
     stopped = false;
   },
   async onDispose() {
+    deactivate();
     stopped = true;
     stopHistory();
     clearInterval(activityTimer);
@@ -174,7 +182,7 @@ export const lifecycle = {
     try {
       await Promise.all([flush(), drain(), settleOperations(), flushActivity()]);
     } finally {
-      await close();
+      await Promise.all([closeRenderer(), close()]);
     }
   }
 };

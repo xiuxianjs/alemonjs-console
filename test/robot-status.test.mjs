@@ -1,3 +1,4 @@
+import { imageSize } from 'image-size';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -12,8 +13,9 @@ test('主人状态卡片、群聊脱敏、账号隔离和快捷操作重放防�
   const { runtimeScope } = await import(new URL('./common/runtime-scope.js', import.meta.resolve('alemonjs')));
   const { handleStatus, statusView, statusCard } = await import('../lib/features/status-command.js');
   const { robotStatus } = await import('../lib/features/runtime-status.js');
-  const { renderCard } = await import('../lib/features/groups/render.js');
+  const { renderCard, closeRenderer } = await import('../lib/features/groups/render.js');
   t.after(async () => {
+    await closeRenderer();
     getConfig().dispose();
     await shutdownLogger();
     process.chdir(cwd);
@@ -81,8 +83,9 @@ test('主人状态卡片、群聊脱敏、账号隔离和快捷操作重放防�
     const s = await robotStatus();
     assert.equal(s.online, 1);
     assert.equal(JSON.stringify(s).includes('redacted'), false);
-    const png = await renderCard(statusCard(s, '概览'), '运行监控');
-    assert.equal(png.readUInt32BE(16), 820);
+    const webp = await renderCard(statusCard(s, '概览'), '运行监控', 'webp', 'qq-bot');
+    assert.equal(webp.toString('ascii', 8, 12), 'WEBP');
+    assert.equal(imageSize(webp).width, 820);
     await handleStatus(e);
     assert.equal(sends.length, 1);
     assert.equal(sends[0].target.targetId, 'owner');
@@ -110,7 +113,14 @@ test('主人状态卡片、群聊脱敏、账号隔离和快捷操作重放防�
     native = 'markdown';
     await handleStatus(e);
     assert.equal(sends.length, 3);
-    assert.match(JSON.stringify(sends.at(-1).params.format).slice(-3500), /acs:/);
+    const markdown = JSON.stringify(sends.at(-1).params.format);
+    assert.match(markdown.slice(-3500), /acs:/);
+    const dimensions = [];
+    JSON.parse(markdown, (key, value) => {
+      if (key === 'options' && value?.width) dimensions.push([value.width, value.height]);
+      return value;
+    });
+    assert.deepEqual(dimensions, [[820, imageSize(webp).height]]);
     native = false;
     await handleStatus({ ...e, MessageText: '/机器人状态 今日' });
     assert.equal(JSON.stringify(sends.at(-1).params.format).includes('acs:'), false);

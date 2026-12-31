@@ -229,6 +229,31 @@ async function verify(page, secret, entryUrl) {
   await taskSearch.fill('Webhook');
   await text('匹配 1 个任务').waitFor();
   check(!(await guard()), 'task filter changed draft');
+  await text('全部归档').click();
+  await text('全部工作流（含已删除任务）').waitFor();
+  const pathHistory = '**/api/flow-history';
+  const enteredHistory = Promise.withResolvers();
+  const allowHistory = Promise.withResolvers();
+  const delayHistory = async route => {
+    enteredHistory.resolve();
+    await allowHistory.promise;
+    await route.fulfill({json:{data:[]}});
+  };
+  await page.route(pathHistory,delayHistory);
+  try {
+    await text('返回实时记录').click();
+    await enteredHistory.promise;
+    check(await text('全部工作流（含已删除任务）').isVisible(), 'archive scope disappeared before live response');
+    await text('← 返回模拟').click();
+    const done = page.waitForResponse(r=>r.url().endsWith('/api/flow-history'));
+    allowHistory.resolve();
+    await (await done).finished();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    check(await text('▷ 模拟运行').isVisible(),'stale history replaced preview');
+  } finally {
+    allowHistory.resolve();
+    await page.unroute(pathHistory,delayHistory);
+  }
   await page
     .getByRole('button', { name: /编辑图文/ })
     .first()

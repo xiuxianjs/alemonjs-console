@@ -1,3 +1,4 @@
+import { TimerLedger } from './TimerLedger';
 import { Allowed } from './shared';
 import { SearchInput } from '@/components/ui/input-group';
 import { ButtonGroup } from '@/components/ui/button-group';
@@ -172,6 +173,7 @@ function Start({ value: t, set }: { value: Trigger; set: (v: Trigger) => void })
             <Input type='time' aria-label='执行时间' value={t.at} onInput={(e) => set({ ...t, at: e.currentTarget.value })} />
             <small>服务器时区 · {state.timezone}</small>
           </div>
+          <small>同一任务每分钟只登记一次。重启、执行失败或中断后，本分钟不会自动重试。</small>
           <div className='wfDays'>
             <div className='row'>
               <span>执行日期</span>
@@ -513,6 +515,7 @@ export default function Workflows() {
     mark(false);
     fail('');
     history(undefined);
+    setArchive(undefined);
     base(state.revision);
   }
   async function persist(remove = false) {
@@ -540,6 +543,13 @@ export default function Workflows() {
       base(updated.revision);
     }
   }
+  function returnToPreview() {
+    request.current++;
+    wait(false);
+    fail('');
+    history(undefined);
+    setArchive(undefined);
+  }
   async function run(realHistory = false, page = 0, filter = '', all = false) {
     const id = ++request.current;
     fail('');
@@ -558,9 +568,11 @@ export default function Workflows() {
           history(data.records);
         }
       } else if (realHistory) {
-        setArchive(undefined);
         const records = await admin<FlowReport[]>(sessionId, 'flow-history', '', {});
-        if (id === request.current) history(records.filter((r) => r.id === w.id));
+        if (id === request.current) {
+          setArchive(undefined);
+          history(records.filter((r) => r.id === w.id));
+        }
       } else {
         history(undefined);
         const report = await admin<FlowReport>(sessionId, 'flow-preview', '', { flow: w, sample: input, examples });
@@ -572,7 +584,7 @@ export default function Workflows() {
       if (id === request.current) wait(false);
     }
   }
-  if (state.workflowError) return <Alert variant='warning'>{state.workflowError}</Alert>;
+  if (state.workflowError) return <><Alert variant='warning'>{state.workflowError}</Alert><TimerLedger /></>;
   return (
     <div className='wf'>
       <Card>
@@ -583,6 +595,7 @@ export default function Workflows() {
               {list.filter((x) => x.enabled).length} 个运行中 · {list.length} 个已保存
             </small>
           </div>
+          <TimerLedger />
           <Allowed action='workflows'>
             <div className='actions'>
               <Button variant='default' onClick={() => select(draft())}>
@@ -702,7 +715,7 @@ export default function Workflows() {
             </div>
             {runs ? (
               <>
-                {can('flow-preview') && <Button onClick={() => history(undefined)}>← 返回模拟</Button>}
+                {can('flow-preview') && <Button onClick={returnToPreview}>← 返回模拟</Button>}
                 {archive ? (
                   <>
                     <div className='row'>
