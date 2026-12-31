@@ -23,20 +23,23 @@ export async function contacts<T>(
   page = 0,
   groupId = '',
   all = false,
-  previews = false
+  previews = false,
+  recentScope?:Row['scope'],
+  limit=30
 ): Promise<T> {
   const query = new URLSearchParams({
     kind: kind === 'requestAccounts' ? 'accounts' : kind,
     ...(kind === 'requestAccounts' ? { requests: 'true' } : {}),
     groupId,
     ...(previews ? { previews: '1' } : {}),
+    ...(recentScope ? { recentScope } : {}),
     all: all ? '1' : '0',
     delivery: all && (kind === 'friends' || kind === 'groups') ? '1' : '0',
     platform: bot?.Platform ?? '',
     botId: bot?.BotId ?? '',
     search,
     offset: String(page * 30),
-    limit: '30'
+    limit: String(limit)
   });
   const res = await fetch('./api/contacts?' + query, {
     method: sync ? 'POST' : 'GET',

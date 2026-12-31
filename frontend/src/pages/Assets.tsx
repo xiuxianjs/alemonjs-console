@@ -43,7 +43,7 @@ function references(state: State) {
 }
 
 export default function Assets() {
-  const { state } = useConsole();
+  const { state, can } = useConsole();
   const heading = useRef<HTMLHeadingElement>(null);
   const refs = useMemo(() => references(state), [state]);
   const [query, search] = useState(''),
@@ -103,7 +103,7 @@ export default function Assets() {
       {ids.length ? (
         <Gallery previewIds={ids} ids={ids.slice(current * 24, current * 24 + 24)} references={refs} />
       ) : (
-        <Empty>{state.assets.length ? '暂无匹配的素材' : '暂无素材，上传图片后可在这里预览。'}</Empty>
+        <Empty>{state.assets.length ? '暂无匹配的素材' : can('upload') ? '暂无素材，上传图片后可在这里预览。' : '暂无可查看的素材。'}</Empty>
       )}
       <Pagination pages={pages} page={current} onChange={go} start={heading} />
     </Card>

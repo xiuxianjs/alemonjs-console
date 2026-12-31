@@ -21,8 +21,10 @@ try {
     });
     assert.ok((await page.request.post(new URL('/api/console/auth-login',app.url).href,{data:{method:'member',name,value:app.password}})).ok());
     await page.goto(app.url);
-    await page.locator('nav .links').getByText('联系人',{exact:true}).click();
+    await page.locator('nav .links').getByText('推送记录',{exact:true}).click();
     const click = label=>page.getByRole('button',{name:label,exact:true}).click();
+    await click('新建推送');
+    await click('指定好友');
     await page.getByLabel('用户 ID',{exact:true}).fill('70001');
     await click('按 ID 发送');
     const modal = page.getByRole('dialog',{name:'发送私信',exact:true});
@@ -48,7 +50,7 @@ try {
       await again.locator('nav .links').getByText('联系人',{exact:true}).click();
       await again.getByRole('button',{name:'好友',exact:true,pressed:true}).waitFor({timeout:5000});
       await again.getByLabel('选择机器人',{exact:true}).locator('option').first().waitFor({state:'attached',timeout:5000});
-      assert.equal(await again.getByRole('button',{name:/按 ID 发送|批量推送|推送给全部/}).count(),0);
+      assert.equal(await again.getByRole('button',{name:/按 ID 发送|批量推送|推送给全部|好友推送|单独推送|推送频率/}).count(),0);
       assert.equal(await again.getByLabel('用户 ID',{exact:true}).count(),0);
     } finally {
       await again.close();

@@ -163,7 +163,10 @@ koaRouter.all('/api/contacts', async (ctx) => {
       if (typeof q !== 'string' || q.length > 128 || typeof sender !== 'string' || sender.length > 256) return ctx.throw(400);
       const around = ctx.query.around ?? '';
       if (typeof around !== 'string' || (around && !/^\d{13}-[a-f0-9]{64}$/.test(around))) return ctx.throw(400);
-      const data = await history(room, String(before || ''), q.trim(), sender, around);
+      const {direction='',category=''}=ctx.query;
+      if(typeof direction!=='string' || !['','mine','others'].includes(direction) ||
+        typeof category!=='string' || !['','图片/视频','表情','文件','链接','语音'].includes(category)) return ctx.throw(400);
+      const data = await history(room, String(before || ''), q.trim(), sender, around, direction, category);
       authorize();
       ctx.body = { data };
       return;
@@ -187,6 +190,8 @@ koaRouter.all('/api/contacts', async (ctx) => {
       };
       return;
     }
+    const recentScope = ctx.query.recentScope;
+    if (recentScope !== undefined && recentScope !== 'group' && recentScope !== 'user') return ctx.throw(400);
     const { kind, groupId = '', platform, botId, search = '', offset = '0', limit = '50' } = ctx.query;
     if (typeof groupId !== 'string' || (kind === 'members' && !validId(groupId))) return ctx.throw(400);
     if (kind !== 'members' && kind !== 'friends' && kind !== 'groups' && kind !== 'recent') return ctx.throw(400);
@@ -239,7 +244,7 @@ koaRouter.all('/api/contacts', async (ctx) => {
     } else if (ctx.method === 'GET') {
       ctx.body = {
         data: {
-          ...(await list(kind, { ...a, groupId, search, offset: Number(offset), limit: Number(limit) }, true)),
+          ...(await list(kind, { ...a, groupId, search, recentScope, offset: Number(offset), limit: Number(limit) }, true)),
           recentEnabled: recentEnabled()
         }
       };
@@ -247,7 +252,7 @@ koaRouter.all('/api/contacts', async (ctx) => {
     if (kind === 'recent' && ctx.query.previews === '1') {
       requirePanelSession(ctx, 'view.chat');
       const snapshot = (ctx.body as { data: { items: import('./infrastructure/storage.js').Contact[]; previews?: Awaited<ReturnType<typeof previews>> } }).data;
-      snapshot.previews = await previews(a, snapshot.items.slice(0, 30));
+      snapshot.previews = await previews(a, snapshot.items.slice(0, 200));
       requirePanelSession(ctx, 'view.chat');
     }
     const session = authorize();

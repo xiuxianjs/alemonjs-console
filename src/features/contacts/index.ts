@@ -4,7 +4,7 @@ import { knownDirectory, mergedDirectory, listManualContacts } from './manual.js
 import { captureNames } from '../groups/stats.js';
 import { account, key, page, save, type Contact, type Kind, type Snapshot } from '../../infrastructure/storage.js';
 
-export type Query = { platform: string; botId: string; groupId?: string; search?: string; offset?: number; limit?: number };
+export type Query = { recentScope?: Contact['scope']; platform: string; botId: string; groupId?: string; search?: string; offset?: number; limit?: number };
 export async function list(kind: Kind, query: Query, panel = false) {
   const a = account(query);
   const { search = '', offset = 0, limit = 50 } = query;
@@ -28,7 +28,7 @@ export async function list(kind: Kind, query: Query, panel = false) {
       return { ...snapshot, ...(panel ? { stats } : {}), total: items.length, offset, limit, items: items.slice(offset, offset + limit) };
     }
   }
-  const result = await page(a, kind, query.groupId ?? '', search, offset, limit);
+  const result = await page(a, kind, query.groupId ?? '', search, offset, limit, query.recentScope);
   if (panel && kind === 'recent')
     for (const item of result.items) {
       const to = item.destination;

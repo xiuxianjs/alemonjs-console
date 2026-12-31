@@ -63,7 +63,9 @@ const states: Record<string, string> = {
 };
 const label = (g: Group) => [g.platform, g.botId, g.groupId].join(' / ');
 const initial = { platform: 'onebot', botId: '', groupId: '' };
-export default function GroupAdmin({ initialGroup, back, changeGroup, chatClose, initialUser, initialTab = 9 }: {
+export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, back, changeGroup, chatClose, initialUser, initialTab = 9 }: {
+  inboxAccount?: Pick<Group,'platform'|'botId'>;
+  requestsOnly?: boolean;
   initialGroup?: Group;
   chatClose?: () => void;
   initialTab?: number;
@@ -75,7 +77,7 @@ export default function GroupAdmin({ initialGroup, back, changeGroup, chatClose,
     ask = useConfirm();
   const [groups, setGroups] = useState<Room[]>([]),
     [target, choose] = useState<Group | undefined>(initialGroup),
-    [manual, fill] = useState<Group>(initial);
+    [manual, fill] = useState<Group>({...initial,...inboxAccount});
   const [tab, select] = useState(initialTab),
     [page, go] = useState(0),
     [revision, reload] = useState(0);
@@ -119,7 +121,7 @@ export default function GroupAdmin({ initialGroup, back, changeGroup, chatClose,
       .then((data) => {
         if (!live) return;
         setProfile(data);
-        if (!supportsTab(data, tab)) select(9);
+        if (!supportsTab(data, tab) && !requestsOnly) select(9);
       })
       .catch((e) => {
         if (live) {
@@ -167,6 +169,7 @@ export default function GroupAdmin({ initialGroup, back, changeGroup, chatClose,
     request<Room[]>('knownGroups', {})
       .then((arr) => {
         if (live) {
+          if (inboxAccount) arr = arr.filter(g => g.platform === inboxAccount.platform && String(g.botId) === inboxAccount.botId);
           setGroups(arr);
           choose(current => current ?? arr[0]);
         }
@@ -368,7 +371,7 @@ export default function GroupAdmin({ initialGroup, back, changeGroup, chatClose,
       <Card>
         <div className='row'>
           <div className='min-w-0'>
-            <h2 className='break-all'>{active?.name || target?.groupId || '选择管理群聊'}</h2>
+            <h2 className='break-all'>{active?.name || target?.groupId || (requestsOnly ? '选择群聊查看入群申请' : '选择管理群聊')}</h2>
             <small className='break-all'>
               {target ? label(target) + ' · ' : ''}
               {groups.length} 个已知群 · {active?.pending || 0} 条待审
@@ -420,11 +423,11 @@ export default function GroupAdmin({ initialGroup, back, changeGroup, chatClose,
               {(['platform', 'botId', 'groupId'] as const).map((key, i) => (
                 <label key={key}>
                   {['平台标识', '机器人 ID', '群 ID'][i]}
-                  <Input value={manual[key]} onInput={(e) => fill({ ...manual, [key]: e.currentTarget.value.trim() })} />
+                  <Input disabled={!!inboxAccount && key !== "groupId"} value={manual[key]} onInput={(e) => fill({ ...manual, [key]: e.currentTarget.value.trim() })} />
                 </label>
               ))}
             </div>
-            <Button className='mt-3' disabled={!manual.platform || !manual.botId || !manual.groupId} onClick={() => move(manual, 0)}>
+            <Button className='mt-3' disabled={!manual.platform || !manual.botId || !manual.groupId} onClick={() => move(manual, requestsOnly ? 1 : 0)}>
               载入群聊
             </Button>
           </details>
@@ -445,7 +448,7 @@ export default function GroupAdmin({ initialGroup, back, changeGroup, chatClose,
               </Button>
             </div>
           )}
-          {target && (
+          {!requestsOnly && target && (
             <>
               <div role='group' aria-label='群管理功能' className='grid grid-cols-2 gap-1 rounded-xl bg-muted p-1 sm:grid-cols-3 xl:grid-cols-6'>
                 {navigation.map(({ title, ids, icon: Icon }) => (
@@ -473,6 +476,7 @@ export default function GroupAdmin({ initialGroup, back, changeGroup, chatClose,
           )}
         </fieldset>
       </Card>
+      {requestsOnly && target && caps && !visible(1) && <p>此群暂不可查看入群申请</p>}
       {message && <p role='status'>{message}</p>}
       {loading && <p>正在读取群管数据…</p>}
       {target && visible(0) && tab === 0 && draft && !permitted('groups.updateGroupRules') && (

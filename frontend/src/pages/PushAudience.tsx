@@ -120,20 +120,33 @@ function Selector({
 }) {
   const [query, search] = useState(''),
     [limit, more] = useState(50);
+  const [onlySelected, review] = useState(false);
   const ids = new Set(selected);
-  const matches = items.filter((x) => (x.name + ' ' + x.id).toLowerCase().includes(query.trim().toLowerCase()));
+  const term = query.trim().toLowerCase();
+  const matches = items.filter(x => (!onlySelected || ids.has(x.id)) && (x.name + ' ' + x.id).toLowerCase().includes(term));
+  const matchedIds = new Set(matches.map(x => x.id));
+  const outside = selected.filter(id => !matchedIds.has(id));
   return (
     <div className='stack'>
       <div className='actions flex-wrap'>
         <b>
           {label} · {selected.length}
         </b>
-        <Button size='sm' variant='outline' onClick={() => change([...new Set([...selected, ...matches.map((x) => x.id)])])}>
+        <label className='flex min-h-9 items-center gap-2'>
+          <Checkbox checked={onlySelected} onInput={() => { review(!onlySelected); more(50); }} />
+          仅看已选
+        </label>
+        <Button size='sm' variant='outline' disabled={!matches.length || onlySelected}
+          onClick={() => change([...new Set([...selected, ...matchedIds])])}>
           全选当前结果
         </Button>
-        <Button size='sm' variant='outline' onClick={() => change([])}>
-          清空
+        <Button size='sm' variant='outline' disabled={outside.length === selected.length}
+          onClick={() => change(outside)}>
+          {term || outside.length ? '取消选中当前结果' : '清空'}
         </Button>
+        {!!outside.length && (
+          <Button size='sm' variant='outline' onClick={() => change([])}>清空全部已选（{selected.length}）</Button>
+        )}
       </div>
       <Input
         aria-label={label + '搜索'}
@@ -144,6 +157,10 @@ function Selector({
           more(50);
         }}
       />
+      <small role='status'>
+        匹配 {matches.length} 个，已显示 {Math.min(matches.length, limit)} 个
+        {!!outside.length && '，当前结果外已选 ' + outside.length + ' 个'}
+      </small>
       <div className='max-h-52 overflow-y-auto'>
         {matches.slice(0, limit).map((x) => (
           <label key={x.id} className='flex items-center gap-2 border-b py-2 break-all'>
@@ -179,6 +196,7 @@ export function AudienceDialog({
   const { sessionId, can } = useConsole();
   const ask = useConfirm();
   const [book, show] = useState<ContactLists>();
+  const [attempt, retryLoad] = useState(0);
   const [items, rows] = useState<DirectoryPreview['items']>([]);
   const [edit, open] = useState<ContactList>();
   const [error, fail] = useState(''),
@@ -190,16 +208,20 @@ export function AudienceDialog({
   const request = <T,>(method: string, input: object = {}) =>
     admin<T>(sessionId, 'push', '', { method, input: { ...account, kind, ...input } });
   useEffect(() => {
+    let active = true;
+    fail('');
     void Promise.all([
       request<ContactLists>('listContactLists'),
       directory ? Promise.resolve({ items: directory }) : request<DirectoryPreview>('previewDirectoryPush')
     ])
       .then(([b, p]) => {
+        if (!active) return;
         show(b);
         rows(p.items);
       })
-      .catch((e) => fail(String(e)));
-  }, []);
+      .catch((e) => { if (active) fail(String(e)); });
+    return () => { active = false; };
+  }, [attempt]);
   const manage = can('push.manageLists');
   async function run(fn: () => Promise<void>) {
     lock(true);
@@ -383,6 +405,7 @@ export function AudienceDialog({
           !error && <p>读取通讯录…</p>
         )}
         {error && <p role='alert'>{error}</p>}
+        {error && !book && <Button variant='outline' onClick={() => retryLoad(n => n + 1)}>重新读取名单</Button>}
       </fieldset>
     </Dialog>
   );

@@ -24,7 +24,7 @@ try {
     await page.locator('nav .links').getByText('插件配置', {exact:true}).waitFor();
     const names = await links.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')));
     assert.deepEqual([...names].sort(), '运营概览 推送记录 自定义指令 应用指令 素材库 聊天室 自动化工作流 事件响应 联系人 数据分析 插件配置'.split(' ').sort());
-    const directory = new Map([['好友管理','好友'],['群聊管理','群聊'],['申请管理','新朋友与新群聊']]);
+    const directory = new Map([['好友管理','好友'],['群聊管理','群聊'],['申请管理','新朋友']]);
     const routes = [...names.filter(n=>n!=='联系人'),...directory.keys(),...(moderation ? ['群管中心'] : [])];
     for (const name of routes) {
       await page.setViewportSize({width:1366,height:840});
@@ -39,7 +39,7 @@ try {
         await page.getByRole('button',{name:'群管理',exact:true}).click();
         await page.getByRole('group',{name:'群管理功能'}).waitFor();
       }
-      await page.getByRole('heading',{level:1,name:directory.has(name)?'联系人':name,exact:true}).waitFor();
+      await page.getByRole('main',{name:directory.has(name)?'联系人':name,exact:true}).waitFor();
       await page.waitForLoadState('networkidle');
       const sectionButtons = page.getByRole('group',{name:'群管理功能'}).getByRole('button');
       if (name === '群管中心') await sectionButtons.nth(5).waitFor();
@@ -82,55 +82,80 @@ try {
     await page.keyboard.press('Enter');
     await drawer.waitFor();
     await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-current')==='page');
+    const accessibility = await drawer.ariaSnapshot();
+    assert.match(accessibility, /dialog "导航"/);
+    assert.match(accessibility, /button "关闭"/);
+    const client = await page.context().newCDPSession(page);
+    const accessibleRoles = async () => (await client.send('Accessibility.getFullAXTree')).nodes
+      .filter(node => !node.ignored).map(node => node.role.value);
+    const modalRoles = await accessibleRoles();
+    assert.ok(modalRoles.includes('dialog'));
+    assert.ok(!modalRoles.includes('main'));
+    const closeDrawer = drawer.getByRole('button', { name: '关闭', exact: true });
+    const lastPage = drawer.getByRole('button').last();
+    await closeDrawer.focus();
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await lastPage.evaluate(el => el === document.activeElement));
+    await page.keyboard.press('Tab');
+    assert.ok(await closeDrawer.evaluate(el => el === document.activeElement));
     await page.keyboard.press('Escape');
     await drawer.waitFor({state:'hidden'});
     assert.ok(await mobileNav.evaluate(node=>node===document.activeElement));
+    assert.ok((await accessibleRoles()).includes('main'));
+    await client.detach();
     for (const title of names) {
       await mobileNav.click();
       const link = drawer.getByRole('button',{name:title,exact:true});
       await link.scrollIntoViewIfNeeded();
       await link.click();
       await drawer.waitFor({state:'hidden'});
-      await page.getByRole('heading',{level:1,name:title,exact:true}).waitFor();
+      const destination = page.getByRole('main',{name:title,exact:true});
+      await destination.waitFor();
+      assert.equal(await destination.locator(':scope > header, :scope > h1').count(), 0);
+      assert.equal(await destination.getByRole('button',{name:/切换[浅深]色主题/}).count(),0);
+      assert.ok(await destination.evaluate(el => el === document.activeElement), title + ' 导航后焦点');
       await page.locator('main').getByText(/正在加载页面/).waitFor({state:'hidden'});
       await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)))));
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),title);
     }
-    for (const width of [320,1366]) {
+    await mobileNav.click();
+    await drawer.waitFor();
+    await page.setViewportSize({width:1366,height:700});
+    await drawer.waitFor({state:'hidden'});
+    assert.ok(await page.locator('nav [aria-current="page"]').evaluate(el => document.activeElement === el));
+    const theme = page.getByRole('button',{name:/切换[浅深]色主题/});
+    const themeValue = () => page.evaluate(() => document.documentElement.dataset.theme);
+    for (const width of [1366,320]) {
       await page.setViewportSize({width,height:700});
-      await page.keyboard.press('Control+k');
-      const dialog = page.getByRole('dialog',{name:'搜索页面'});
-      const field = dialog.getByRole('combobox');
-      await field.waitFor();
-      assert.ok(await field.evaluate(el => el === document.activeElement));
-      await field.fill('无此页面123');
-      await dialog.getByRole('status').filter({hasText:'没有匹配的页面'}).waitFor({state:'attached'});
-      assert.equal(await field.getAttribute('aria-activedescendant'),null);
-      await field.fill('');
-      await page.keyboard.press('End');
-      await page.waitForFunction(() => {
-        const option = document.querySelector('dialog [aria-selected=true]');
-        const list = document.querySelector('dialog [role=listbox]');
-        return option?.textContent.includes('插件配置') && option.getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom + 1;
-      });
-      await page.keyboard.press('Escape');
-      await dialog.waitFor({state:'hidden'});
-      await page.keyboard.press('Control+k');
-      await field.fill('好友管理');
+      const mobile = width === 320;
+      if (mobile) await mobileNav.click();
+      const rail = mobile ? drawer : page.locator('nav');
+      const toggle = rail.getByRole('button',{name:/切换[浅深]色主题/});
+      await toggle.waitFor();
+      assert.equal(await theme.count(),1);
+      const box = await toggle.boundingBox();
+      assert.ok(box.x < 100 && box.y > 500 && box.y + box.height <= 700, JSON.stringify(box));
+      const before = await themeValue();
+      await toggle.focus();
       await page.keyboard.press('Enter');
-      await page.getByRole('heading',{level:1,name:'联系人',exact:true}).waitFor();
+      assert.notEqual(await themeValue(),before);
+      if (mobile) await page.keyboard.press('Escape');
+      await page.reload();
+      await page.locator('main').waitFor();
+      assert.notEqual(await themeValue(),before);
+      assert.equal(await page.locator('main > header,main > h1').count(),0);
+      await page.keyboard.press('Control+k');
+      assert.equal(await page.getByRole('dialog',{name:'搜索页面'}).count(),0);
     }
-    for (const [term,category] of directory) {
-      await page.keyboard.press('Control+k');
-      const query = page.getByRole('combobox',{name:'搜索页面'});
-      await query.fill(term);
-      await page.keyboard.press('Enter');
-      await page.getByRole('group',{name:'联系人分类'}).getByRole('button',{name:category,exact:true,pressed:true}).waitFor();
+    await page.setViewportSize({width:1366,height:800});
+    await page.locator('nav .links').getByText('联系人',{exact:true}).click();
+    for (const category of directory.values()) {
+      const group = page.getByRole('group',{name:'联系人分类'});
+      await group.getByRole('button',{name:category,exact:true}).click();
+      await group.getByRole('button',{name:category,exact:true,pressed:true}).waitFor();
     }
     if (moderation) {
-      await page.keyboard.press('Control+k');
-    await page.getByRole('combobox',{name:'搜索页面'}).fill('群聊管理');
-    await page.keyboard.press('Enter');
+    await page.getByRole('group',{name:'联系人分类'}).getByRole('button',{name:'群聊',exact:true}).click();
     await page.getByRole('button',{name:'群管理',exact:true}).click();
     await page.getByRole('button',{name:'返回群列表'}).click();
     await page.getByRole('group',{name:'联系人分类'}).getByRole('button',{name:'群聊',exact:true,pressed:true}).waitFor();

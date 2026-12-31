@@ -1,5 +1,5 @@
 import { Copy, ClipboardPaste } from 'lucide-preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { admin, type Rule, type EventReply } from '@/api/console';
 import { imagesIn } from '@/contracts/bubbles';
 import { Button } from '@/components/ui/button';
@@ -82,8 +82,14 @@ export function PasteReply(props: PasteProps) {
   const [error, fail] = useState('');
   const [notice, report] = useState('');
   const input = useRef<HTMLTextAreaElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
+  const hint = useId();
+  const errorId = useId();
   useEffect(() => {
     if (open) input.current?.focus();
+    else if (wasOpen.current) trigger.current?.focus();
+    wasOpen.current = open;
   }, [open]);
 
   async function fill() {
@@ -130,6 +136,7 @@ export function PasteReply(props: PasteProps) {
       <div className='actions'>
         <Button
           size='sm'
+          ref={trigger}
           aria-expanded={open}
           disabled={pending}
           onClick={() => {
@@ -145,7 +152,7 @@ export function PasteReply(props: PasteProps) {
       </div>
       {open && (
         <>
-          <small>
+          <small id={hint}>
             {props.event
               ? '只替换当前草稿的回复、启用及传递设置，目标仍为「' + state.eventNames[props.event] + '」。'
               : '填入单条指令的回复、别名和权限。保留你已输入的触发词。'}
@@ -154,6 +161,8 @@ export function PasteReply(props: PasteProps) {
           <Textarea
             ref={input}
             aria-label='粘贴单条配置'
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? hint + ' ' + errorId : hint}
             placeholder='在这里粘贴配置文本'
             rows={4}
             className='font-mono'
@@ -165,7 +174,7 @@ export function PasteReply(props: PasteProps) {
             }}
           />
           {error && (
-            <p role='alert' className='warn'>
+            <p id={errorId} role='alert' className='warn'>
               {error}
             </p>
           )}

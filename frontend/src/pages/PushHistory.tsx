@@ -1,3 +1,5 @@
+import Social from './Social';
+import { Dialog } from './shared';
 import { MessageClipboard } from './MessageClipboard';
 import { Allowed } from './shared';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -49,7 +51,9 @@ export function pushNotice(r: Pick<PushRecord, 'state'> | undefined) {
   return (labels[r.state] || r.state) + '，请查看推送记录';
 }
 export default function PushHistory({ back, destination }: { back: () => void; destination: string }) {
-  const { sessionId } = useConsole();
+  const { sessionId, can } = useConsole();
+  const [creating, create] = useState(false);
+  const [kind, changeKind] = useState(can('view.friends') ? 'friends' : 'groups');
   const ask = useConfirm();
   const heading = useRef<HTMLHeadingElement>(null);
   const focusResults = useRef(false);
@@ -67,6 +71,7 @@ export default function PushHistory({ back, destination }: { back: () => void; d
     [error, report] = useState(''),
     [busy, lock] = useState(false);
   useEffect(() => {
+    if (!can('push.history')) return;
     let live = true,
       timer: ReturnType<typeof setTimeout>;
     async function load() {
@@ -199,10 +204,22 @@ export default function PushHistory({ back, destination }: { back: () => void; d
       lock(false);
     }
   }
+  const createControls = <>
+        {(can('push.createPush') || can('push.manageRate')) && <Button onClick={()=>create(true)}>新建推送</Button>}
+        {creating && <Dialog title="新建推送" close={()=>{create(false);reload(n=>n+1)}}>
+          <div className="actions">
+            <Button variant="outline" aria-pressed={kind==='friends'} onClick={()=>changeKind('friends')}>指定好友</Button>
+            <Button variant="outline" aria-pressed={kind==='groups'} onClick={()=>changeKind('groups')}>指定群聊</Button>
+          </div>
+          <Social mode={kind} pushPicker/>
+        </Dialog>}
+  </>;
+  if (!can('push.history')) return <Card>{createControls}</Card>;
   return (
     <Card>
       <div className='row toolbar'>
         <h2 ref={heading} tabIndex={-1}>推送记录</h2>
+        {createControls}
         <Button variant='outline' onClick={back}>
           返回{destination}
         </Button>

@@ -10,6 +10,7 @@ import {
   useChannel,
   useMember,
   useMedia,
+  useMe,
   ResultCode
 } from 'alemonjs';
 import { check, ConsoleError, home, connectionSnapshot, estimateMaterials } from 'alemonjs/panel';
@@ -27,6 +28,15 @@ export async function social(input: Record<string, any>, authorize: () => void =
     Platform, BotId, key, state, seen, canReconnect, canRouteByBotId
   }));
   authorize();
+  if (op === 'bots' && input.profile === true) {
+    const b = bots.find(row => row.key === bot);
+    if (!b || !routable(bots, b.Platform, b.BotId)) return [];
+    const [me] = useMe({ Platform: b.Platform, BotId: String(b.BotId) });
+    const { data } = await me.info();
+    authorize();
+    const avatar = data?.UserAvatar || '';
+    return [{ ...b, name: data?.UserName, avatar: /^https:\/\//i.test(avatar) ? avatar : '' }];
+  }
   if (op === 'bots') return bots.map(b => {
     const blocked = liveRoute(b) && !routable(bots, b.Platform, b.BotId);
     const features = socialCapabilities(b.Platform).features;
@@ -73,6 +83,7 @@ export async function social(input: Record<string, any>, authorize: () => void =
     return result.items.map((r) => ({
       id: r.id,
       state: r.state,
+      requestKind: r.kind,
       name: r.kind === 'friend' ? '好友申请' : '群邀请',
       note: [
         r.userId,

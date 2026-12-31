@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useState, useRef } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useState, useRef } from 'preact/hooks';
 import { Menu, PanelLeftClose, PanelLeftOpen } from 'lucide-preact';
 import { Button } from './button';
 import { Sheet } from './sheet';
@@ -13,9 +13,10 @@ type Props = {
   onMobileChange: (open: boolean) => void;
   header: ComponentChildren;
   footer: ComponentChildren;
+  bottomAction: ComponentChildren;
 };
 const key = 'alemon.console.sidebar';
-export function Sidebar({ items, current, select, mobileOpen, onMobileChange, header, footer }: Props) {
+export function Sidebar({ items, current, select, mobileOpen, onMobileChange, header, footer, bottomAction }: Props) {
   const [compact, setCompact] = useState(() => {
     try {
       return localStorage.getItem(key) === 'icon';
@@ -23,7 +24,15 @@ export function Sidebar({ items, current, select, mobileOpen, onMobileChange, he
       return false;
     }
   });
+  const navigation = useRef<HTMLElement>(null);
   const drawer = useRef<HTMLDivElement>(null);
+  const wasOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (wasOpen.current && !mobileOpen && matchMedia('(min-width:961px)').matches) {
+      navigation.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
+    }
+    wasOpen.current = mobileOpen;
+  }, [mobileOpen]);
   useEffect(() => {
     if (!mobileOpen) return;
     const currentLink = drawer.current?.querySelector<HTMLElement>('[aria-current="page"]');
@@ -34,6 +43,7 @@ export function Sidebar({ items, current, select, mobileOpen, onMobileChange, he
       if (desktop.matches) onMobileChange(false);
     };
     desktop.addEventListener('change', close);
+    close();
     return () => desktop.removeEventListener('change', close);
   }, [mobileOpen, onMobileChange]);
   function toggle() {
@@ -71,7 +81,7 @@ export function Sidebar({ items, current, select, mobileOpen, onMobileChange, he
   );
   return (
     <>
-      <nav aria-label='控制台' data-slot='sidebar' data-state={compact ? 'collapsed' : 'expanded'}>
+      <nav ref={navigation} aria-label='控制台' data-slot='sidebar' data-state={compact ? 'collapsed' : 'expanded'}>
         <div data-slot='sidebar-header'>
           {header}
           <Button className='sidebar-trigger' size='icon' variant='ghost' onClick={toggle} aria-label={title} title={title} aria-expanded={!compact}>
@@ -84,10 +94,14 @@ export function Sidebar({ items, current, select, mobileOpen, onMobileChange, he
           导航
         </Button>
         {footer}
+        {!mobileOpen && bottomAction}
       </nav>
       {mobileOpen && (
         <Sheet side='left' title='导航' close={() => onMobileChange(false)}>
-          <div ref={drawer}>{links}</div>
+          <div ref={drawer} className='mobile-navigation'>
+            {links}
+            {bottomAction}
+          </div>
         </Sheet>
       )}
     </>

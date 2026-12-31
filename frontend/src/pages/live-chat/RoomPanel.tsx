@@ -3,10 +3,11 @@ import { useConfirm } from '@/components/ui/alert-dialog';
 import { MemberActions } from './MemberActions';
 import { useState, useEffect } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
-import { ArrowLeft, ChevronRight, X, Copy, Search } from 'lucide-preact';
+import { ArrowLeft, ChevronRight, Copy, Search } from 'lucide-preact';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
-import { DialogSurface } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { DialogSurface, PanelHeader } from '@/components/ui/dialog';
 import { contacts, type Row, type Bot, type Snapshot } from '@/api/contacts';
 import { useConsole } from '../shared';
 
@@ -27,15 +28,15 @@ type PanelProps = {
   manageProfile?: () => void;
   onLeave: () => void;
 };
-export function useGroupData<T>(room: Row, bot: Bot, action: 'getGroupInfo' | 'getGroupMember', userId?: string) {
+export function useGroupData<T>(room: Row, bot: Bot, action: 'getGroupInfo' | 'getGroupMember' | 'getGroupCapabilities' | 'listJoinRequests', userId?: string, enabled=true) {
   const {sessionId,can} = useConsole();
   const [result, setResult] = useState<T>();
   const [warning, warn] = useState('');
-  const allowed = room.scope === 'group' && room.destination?.scope === 'group' && room.destination.id === room.id && can('groups.'+action);
+  const allowed = enabled && room.scope === 'group' && room.destination?.scope === 'group' && room.destination.id === room.id && can('groups.'+action);
   useEffect(() => {
     if (!allowed) return;
     const controller = new AbortController();
-    const body = { platform: bot.Platform, botId: String(bot.BotId), groupId: room.id, userId };
+    const body = { platform: bot.Platform, botId: String(bot.BotId), groupId: room.id, userId, ...(action==='listJoinRequests'?{state:'pending',offset:0,limit:1}:{}) };
     void fetch('./api/groups/' + action,{
       method:'POST', headers:{'X-Panel-Session': sessionId,'Content-Type':'application/json'},
       body: JSON.stringify(body), signal:AbortSignal.any([controller.signal,AbortSignal.timeout(9000)])
@@ -131,7 +132,7 @@ export function RoomPanel({room, bot, updateCount, manageProfile, hasDraft, onLe
   const canList = directory && !!snapshot?.total;
   const recent = speakers.filter(x => (x.name + ' ' + x.id).toLowerCase().includes(filter.trim().toLowerCase()));
   const items = canList ? snapshot.items : recent;
-  const count = result?.memberCount || (snapshot?.total && !snapshot.partial ? snapshot.total : undefined);
+  const count = result?.memberCount || (!filter && snapshot?.total && !snapshot.partial ? snapshot.total : undefined);
   useEffect(()=>{
     if (group && count && count > 0) updateCount(count);
   },[group,count,updateCount]);
@@ -147,12 +148,10 @@ export function RoomPanel({room, bot, updateCount, manageProfile, hasDraft, onLe
     {result?.description && <p>群介绍<b>{result.description}</b></p>}
     {room.destination?.topic && <p>话题<b>{room.destination.topic}</b></p>}
   </div>;
-  return <DialogSurface className={compact ? 'qq-float qq-room-pop' : 'qq-float qq-room-drawer'} aria-label={title} close={()=>{if (!pending) close()}}>
-    <header className="room-head">
-      {view !== 'home' && <Button variant="ghost" title="返回群详情" aria-label="返回群详情" disabled={pending} onClick={back}><ArrowLeft /></Button>}
-      <b>{title}</b>
-      <Button variant="ghost" aria-label="关闭" disabled={pending} onClick={close}><X /></Button>
-    </header>
+  return <DialogSurface className={compact ? 'qq-float qq-room-pop console-panel' : 'qq-float qq-room-drawer console-panel'} aria-label={title} close={()=>{if (!pending) close()}}>
+    <PanelHeader title={title} disabled={pending} close={close}
+      before={view !== 'home' && <Button size="icon" variant="ghost" aria-label="返回群详情" disabled={pending} onClick={back}><ArrowLeft /></Button>}
+    />
     {view === 'home' && <>
       {profile}
       {compact ? <>
@@ -182,7 +181,7 @@ export function RoomPanel({room, bot, updateCount, manageProfile, hasDraft, onLe
       </>}
     </>}
     {view === 'members' && <>
-      <label className="chat-search"><Search size={14}/><input type="search" aria-label="搜索群成员" placeholder="搜索名字或 ID" value={filter}
+      <label className="chat-search"><Search size={14}/><Input type="search" aria-label="搜索群成员" placeholder="搜索名字或 ID" value={filter}
         onInput={e=>{search(e.currentTarget.value);page(0);show(undefined)}} /></label>
       <p className="room-caption">{canList ? '通讯录成员 · '+snapshot.total : '已加载消息的发言成员 · '+recent.length}</p>
       <div className="room-members">
@@ -203,7 +202,7 @@ export function RoomPanel({room, bot, updateCount, manageProfile, hasDraft, onLe
       <p className="room-caption">机器人 {bot.BotId} · {room.id}</p>
       {supported('rename') && <section className="room-section">
         <label className="qq-room-alias">群聊名称
-          <input value={newName} disabled={pending} placeholder={name} maxLength={128} onInput={e=>rename(e.currentTarget.value)}/>
+          <Input value={newName} disabled={pending} placeholder={name} maxLength={128} onInput={e=>rename(e.currentTarget.value)}/>
         </label>
         <Button disabled={pending || !newName.trim() || newName.trim()===name} onClick={()=>change('rename')}>修改群名</Button>
       </section>}
@@ -216,4 +215,26 @@ export function RoomPanel({room, bot, updateCount, manageProfile, hasDraft, onLe
     {error && <small role="alert">{error}</small>}
     {warning && group && view === 'profile' && <small>{warning}</small>}
   </DialogSurface>;
+}
+
+
+export function ManagementLinks({room,bot,open}:{room:Row;bot:Bot;open:(tab:number)=>void}){
+  const {can}=useConsole();
+  const {result}=useGroupData<{items:{key:string;status:string}[]}>(room,bot,'getGroupCapabilities');
+  const feature=(name:string)=>result?.items.find(item=>item.key===name);
+  const rules=!!feature('rules');
+  const requests=rules && !!feature('approval') && can('groups.listJoinRequests');
+  const {result:pending}=useGroupData<{total:number}>(room,bot,'listJoinRequests',undefined,requests);
+  const link=(tab:number,title:string,count?:number)=><button className="room-next" onClick={()=>open(tab)}>
+    {title}<span>{!!count && <b className="text-primary">{count} 条待处理</b>}<ChevronRight size={16}/></span>
+  </button>;
+  return <section className="qq-management">
+    <h3>群管理</h3>
+    {link(9,'群管中心')}
+    {rules && can('groups.getGroupRules') && link(0,'机器人群管规则')}
+    {requests && link(1,'入群申请',pending?.total)}
+    {rules && can('groups.listSpeakers') && link(6,'发言统计')}
+    {rules && can('groups.getNicknameHistory') && link(12,'昵称历史')}
+    {rules && can('groups.listGuardLogs') && link(3,'处置记录')}
+  </section>;
 }

@@ -22,6 +22,11 @@ const { outputFiles } = await build({
     import {SearchInput} from './frontend/src/components/ui/input-group';
     import {Chart} from './frontend/src/components/ui/chart';
     import {DataTable} from './frontend/src/components/ui/data-table';
+    import {Field} from './frontend/src/components/ui/field';
+    import {Input} from './frontend/src/components/ui/input';
+    import {Loading} from './frontend/src/components/ui/skeleton';
+    import {Progress} from './frontend/src/components/ui/progress';
+    import {Avatar} from './frontend/src/components/ui/avatar';
     import {Toast} from './frontend/src/components/ui/toast';
     function Example() {
       const [tab, select] = useState(0);
@@ -61,6 +66,18 @@ const { outputFiles } = await build({
       return null;
     }
     render(<AlertDialogProvider><Example/><Review/></AlertDialogProvider>, document.body);
+    function Details() {
+      const [name, setName] = useState('');
+      return <div id="shared-details">
+        <Avatar name="隔离成员" />
+        <Loading>正在读取名单</Loading>
+        <Progress label="名单进度" value={110}/>
+        <Field label="名单名称" description="最多 48 个字" required error={name.trim() ? '' : '请输入名称'}>
+          {props => <Input {...props} value={name} onInput={e => setName(e.currentTarget.value)} />}
+        </Field>
+      </div>;
+    }
+    window.showDetails = () => render(<Details/>, document.body);
     window.notifyTest = () => {
       const root = document.getElementById('notifications');
       render(<Toast notice={{id:1,message:'已保存'}} dismiss={()=>render(null,root)}/>,root);
@@ -155,7 +172,21 @@ await withChrome(async page => {
   assert.equal(await table.locator('tbody tr:first-child td:last-child').textContent(),'3');
   await header.click();
   assert.equal(await table.locator('tbody tr:first-child td:last-child').textContent(),'9');
-  await page.getByText('显示列',{exact:true}).click();
+  const columns = page.getByText('显示列',{exact:true});
+  const countColumn = page.getByRole('checkbox',{name:'次数'});
+  await columns.focus();
+  for (const key of ['Enter','Space']) {
+    await page.keyboard.press(key);
+    await countColumn.waitFor();
+    assert.ok(await columns.evaluate(el=>el.parentElement.open));
+    await page.keyboard.press('Tab');
+    assert.ok(await page.evaluate(()=>document.activeElement.closest('details')?.open));
+    await columns.focus();
+    await page.keyboard.press(key);
+    await countColumn.waitFor({state:'hidden'});
+    assert.ok(await columns.evaluate(el=>!el.parentElement.open && el===document.activeElement));
+  }
+  await page.keyboard.press('Enter');
   await page.getByRole('checkbox',{name:'次数'}).uncheck();
   assert.equal(await table.locator('th[aria-sort]').count(),0);
   assert.equal(await table.locator('tbody tr:first-child td').textContent(),'0');
@@ -188,6 +219,26 @@ await withChrome(async page => {
   await page.evaluate(()=>{window.answer=window.review()});
   await review.getByRole('button',{name:'确认提交'}).click();
   assert.equal(await page.evaluate(()=>window.answer),true);
+  await page.evaluate(() => window.showDetails());
+  const details = page.locator('#shared-details');
+  assert.equal(await details.getByRole('status').textContent(), '正在读取名单');
+  assert.equal(await details.getByRole('progressbar',{name:'名单进度'}).getAttribute('aria-valuenow'), '100');
+  const tree = await details.ariaSnapshot();
+  assert.ok(!tree.includes('隔离成员'));
+  assert.equal((tree.match(/正在读取名单/g) || []).length, 1);
+  const field = details.getByRole('textbox',{name:'名单名称'});
+  await field.focus();
+  assert.equal(await field.getAttribute('aria-required'),'true');
+  assert.equal(await details.getByRole('alert').count(),0);
+  await page.keyboard.press('Tab');
+  await details.getByRole('alert').waitFor();
+  const description = () => field.evaluate(el => el.getAttribute('aria-describedby').split(' ').map(id => document.getElementById(id).textContent));
+  assert.deepEqual(await description(),['最多 48 个字','请输入名称']);
+  assert.equal(await field.getAttribute('aria-invalid'),'true');
+  await field.fill('通知组');
+  assert.deepEqual(await description(),['最多 48 个字']);
+  assert.equal(await field.getAttribute('aria-invalid'),null);
+  console.log('PASS field validation, loading, progress and avatar');
   console.log('PASS invalidated confirmation');
   console.log('PASS toast pause and dismiss');
   console.log('PASS chart and data table');

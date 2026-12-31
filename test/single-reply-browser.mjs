@@ -63,8 +63,17 @@ try {
     assert.equal(JSON.parse(c).rules.length, 1);
     await txt('＋ 新增指令').click();
     await button('粘贴配置').click();
+    const single = page.getByLabel('粘贴单条配置');
+    await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === '粘贴单条配置');
     await paste('{');
     await page.getByText(/无法解析 JSON/).waitFor();
+    assert.equal(await single.getAttribute('aria-invalid'), 'true');
+    assert.ok(await single.evaluate(el => el.getAttribute('aria-describedby').split(' ').some(id => document.getElementById(id)?.textContent.includes('无法解析 JSON'))));
+    await button('取消粘贴').click();
+    await page.waitForFunction(() => document.activeElement.textContent.trim() === '粘贴配置');
+    await page.keyboard.press('Enter');
+    await single.waitFor();
+    assert.equal(await single.getAttribute('aria-invalid'), null);
     await paste(JSON.stringify({ rules: [{}, {}] }));
     await page.getByText(/这里只能粘贴一条/).waitFor();
     await paste(c);

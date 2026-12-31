@@ -1,0 +1,19 @@
+:is(.live-chat-card,.contact-layout).card {
+  --qq-bar: clamp(33px,4.1dvh,39px);
+  --qq-head: clamp(49px,6.5dvh,56px);
+  --qq-list: clamp(248px,29.25vw,360px);
+  --qq-paper: color-mix(in srgb,var(--card) 75%,var(--rail));
+  --qq-blue: #519fe8;
+}
+:is(.live-chat-card .chat-room,.contact-layout .contact-entry) {
+  min-height:62px;
+  padding:9px 8px;
+  gap:11px;
+  border-radius:6px;
+  font-weight:400;
+}
+:is(.live-chat-card .chat-room,.contact-layout .contact-entry) > span:first-child { width:40px; height:40px; }
+:is(.live-chat-card .chat-room,.contact-layout .contact-entry) b { font-size:14px; font-weight:500; }
+:is(.live-chat-card .chat-room,.contact-layout .contact-entry) small { margin-top:3px; color:var(--sub); font-size:12px; }
+:is(.live-chat-card .chat-room,.contact-layout .contact-entry)[aria-pressed=true] { background:color-mix(in srgb,var(--foreground) 12%,var(--qq-paper)); }
+:is(.live-chat-card .chat-room,.contact-layout .contact-entry):hover:not([aria-pressed=true]) { background:color-mix(in srgb,var(--foreground) 5%,var(--qq-paper)); }

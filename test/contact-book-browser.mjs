@@ -34,6 +34,29 @@ try {
       await click(title);
       await modal.locator('.book-record label').first().waitFor();
     };
+    for (const [tab,name] of [['好友','柠檬冲水'],['群聊','文游社']]) {
+      await click(tab);
+      await side.getByText(name,{exact:true}).first().click();
+      assert.equal(await side.getByRole('checkbox').count(),0);
+      await page.locator('.contact-detail').getByText(name,{exact:true}).first().waitFor();
+      assert.doesNotMatch(await page.locator('.contact-layout').innerText(),
+        /名单更新|暂无本地快照|消息送达信息|主动消息|首次记录|最近更新|资料更新|平台通讯录/);
+      for (const inbox of ['新朋友','新群聊']) {
+        await click(inbox);
+        await page.getByRole('button',{name:tab+'管理器',exact:true}).waitFor();
+        await page.getByRole('button',{name:tab,exact:true,pressed:true}).waitFor();
+        await page.locator('.contact-menu-trigger').waitFor();
+      }
+      await click('群邀请');
+      await click('入群申请');
+      await side.getByText(name,{exact:true}).first().click();
+      await click('发消息');
+      await page.waitForURL('**/#/chat');
+      await page.locator('.qq-live-sidebar').getByText(name,{exact:true}).waitFor();
+      await page.locator('.chat-editor').waitFor();
+      await page.locator('nav .links').getByRole('button',{name:'联系人',exact:true}).click();
+    }
+    await click('好友');
     await open('好友管理器');
     await click('添加分组',modal);
     await save('工作伙伴');

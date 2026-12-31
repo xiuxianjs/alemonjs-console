@@ -65,25 +65,20 @@ async function verify(page, password, url) {
     const sections = [
       ['friendsOnly','好友管理','好友','friends'],
       ['groupsOnly','群聊管理','群聊','groups'],
-      ['requestsOnly','申请管理','新朋友与新群聊','requests']
+      ['requestsOnly','申请管理','新朋友','requests']
     ];
     if (sections.some(([role])=>role===name)) {
       await nav.getByText('联系人',{exact:true}).click();
       const categories = main.getByRole('group',{name:'联系人分类'});
       await categories.waitFor();
       assert.equal(await categories.getByRole('button').count(),1);
-      for (const [role,keyword,label,path] of sections) {
-        await page.keyboard.press('Control+k');
-        const dialog = page.getByRole('dialog',{name:'搜索页面'});
-        await dialog.getByRole('combobox').fill(keyword);
+      // Check the granted tab first. Probing a denied hash takes us back to overview.
+      for (const [role,keyword,label,path] of sections.sort(([a],[b])=>Number(b===name)-Number(a===name))) {
+        assert.equal(await page.getByRole('combobox',{name:'搜索页面'}).count(),0);
         if (name === role) {
-          await page.keyboard.press('Enter');
           await page.waitForURL('**/#/'+path);
           await main.getByRole('group',{name:'联系人分类'}).getByRole('button',{name:label,exact:true,pressed:true}).waitFor({timeout:5000});
         } else {
-          await dialog.getByText('没有匹配的页面',{exact:true}).first().waitFor({state:'attached'});
-          assert.equal(await dialog.getByRole('option').count(),0);
-          await page.keyboard.press('Escape');
           await page.evaluate(hash=>{location.hash=hash},'#/'+path);
           await page.waitForURL('**/#/overview');
           await categories.waitFor({state:'detached',timeout:5000});
@@ -104,14 +99,19 @@ async function verify(page, password, url) {
       assert.equal((await read({kind:'recent',previews:'1'})).status(),403);
       assert.equal((await read({kind:'chat',address:JSON.stringify({platform:'onebot',botId:'42',scope:'group',id:'777'})})).status(),403);
       assert.equal(await main.getByRole('log').count(),0);
+      await main.locator('.qq-live-sidebar').waitFor();
+      assert.equal(await main.locator('.chat-thread,.chat-editor,.qq-row-shortcuts button[title="发送消息"]').count(),0);
       continue;
     }
     if (name === 'sender') {
-      await nav.getByText('联系人',{exact:true}).click();
-      for (const label of ['好友', '群聊']) {
-        await main.getByRole('button',{name:label,exact:true}).click();
-        await main.getByText('按 ID 发送', {exact:true}).waitFor({timeout:5000});
-        if (await main.getByRole('button', {name:/刷新列表|批量推送|推送给全部/}).count()) throw Error('directory access');
+      assert.equal(await nav.getByText('联系人',{exact:true}).count(),0);
+      await nav.getByText('推送记录',{exact:true}).click();
+      await main.getByRole('button',{name:'新建推送'}).click();
+      for (const label of ['指定好友', '指定群聊']) {
+        const picker = page.getByRole('dialog',{name:'新建推送'});
+        await picker.getByRole('button',{name:label,exact:true}).click();
+        await picker.getByText('按 ID 发送', {exact:true}).waitFor({timeout:5000});
+        if (await picker.getByRole('button', {name:/刷新列表|批量推送|推送给全部/}).count()) throw Error('directory access');
       }
       continue;
     }
@@ -131,7 +131,7 @@ async function verify(page, password, url) {
       if (await nav.getByText('群管中心', { exact: true }).count()) throw Error('duplicate group menu');
       await nav.getByText('联系人', { exact: true }).click();
       if (page.url().endsWith('#/groups')) await main.getByRole('button', {name:'选择已知群聊'}).click({timeout:5000});
-      await main.locator('h1').filter({hasText:'群管中心'}).waitFor({timeout:5000});
+      await page.getByRole('main',{name:'群管中心', exact:true}).waitFor({timeout:5000});
       if (await main.getByRole('button', {name:/保存分群配置|迁移旧/}).count()) throw Error('moderation controls');
       for (const [label, blocked] of [
         ['事件响应', /编辑|导入|导出/],
@@ -140,12 +140,7 @@ async function verify(page, password, url) {
         ['应用指令', /配置权限/]
       ]) {
         await nav.getByText(label, { exact: true }).click();
-        await main
-          .locator('h1')
-          .getByText(label, { exact: true })
-          .or(main.locator('h1').filter({ hasText: label }))
-          .first()
-          .waitFor({ timeout: 5000 });
+        await page.getByRole('main', { name: label, exact: true }).waitFor({ timeout: 5000 });
         await page.waitForTimeout(250);
         if ((await main.getByRole('button', { name: blocked }).count()) || (await main.getByText('上传图片', { exact: true }).count()))
           throw Error(label + ' controls');

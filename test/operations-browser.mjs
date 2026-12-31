@@ -35,13 +35,13 @@ async function verify(page, secret, entryUrl) {
   };
   const text = (name, root = page) => root.getByText(name, { exact: true });
   const navigate = async name => {
-    const directory = {好友管理:'好友',群聊管理:'群聊',申请管理:'新朋友与新群聊'}[name];
+    const directory = {好友管理:'好友',群聊管理:'群聊',申请管理:'新朋友'}[name];
     if (!directory) return text(name, page.locator('nav .links')).click();
     await text('联系人',page.locator('nav .links')).click();
     await page.getByRole('button',{name:directory,exact:true}).click();
     if(name!=='申请管理'){
       await page.locator('.contact-book').waitFor();
-      const tools = page.locator('.contact-layout:not(.with-tools) .contact-finder button[aria-pressed]');
+      const tools = page.getByRole('button',{name:'名单工具',exact:true});
       if(await tools.count()) await tools.first().click();
       await page.locator('.contact-layout.with-tools').waitFor();
     }
@@ -226,9 +226,7 @@ async function verify(page, secret, entryUrl) {
   await navigate('运营概览');
   await answer('取消');
   check((await title.inputValue()) === '保留我的草稿', 'sidebar discarded task');
-  await text('刷新', page.locator('main > header')).click();
-  await answer('取消');
-  check((await targetId.inputValue()) === '20001', 'refresh discarded task');
+  check((await targetId.inputValue()) === '20001', 'sidebar discarded task target');
   await text('＋ 定时任务').click();
   await answer('取消');
   await text('保存任务').click();
@@ -757,8 +755,8 @@ async function verify(page, secret, entryUrl) {
   });
   const assetPath = '**/api/assets/*';
   await page.route(assetPath, r => r.fulfill({ status: 404, body: '' }));
-  await text('刷新', page.locator('main > header')).click();
-  await text('已同步运行状态', notices).waitFor();
+  await page.reload();
+  await page.locator('nav .links').waitFor();
   await navigate('素材库');
   await page
     .getByRole('button', { name: /查看素材/ })
@@ -1223,7 +1221,7 @@ async function verify(page, secret, entryUrl) {
       const link = page.locator((mobile ? 'dialog' : 'nav') + ' .links button').nth(i);
       const name = await link.getAttribute('aria-label') || await link.innerText();
       await link.click();
-      await page.locator('main h1').filter({ hasText: name }).waitFor();
+      await page.getByRole('main', { name, exact: true }).waitFor();
       await text('正在加载页面…').waitFor({ state: 'hidden' });
       await page.waitForTimeout(100);
       check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + ' overflows at ' + width);

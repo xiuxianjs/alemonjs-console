@@ -25,7 +25,7 @@ try {
       await trend.waitFor();
       for (const [days, total] of [[1, 2], [7, 3], [30, 4], [90, 5]]) {
         await period.selectOption(String(days));
-        await trend.locator('time').nth(days - 1).waitFor();
+        await page.waitForFunction(expected => document.querySelectorAll('[aria-labelledby="stats-trend-title"] time').length === expected, days);
         const dates = await trend.locator('time').allTextContents();
         assert.equal(dates.length, days);
         assert.equal(dates.at(-1), new Date(now - (days - 1) * day).toISOString().slice(0, 10));

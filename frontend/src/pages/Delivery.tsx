@@ -12,6 +12,13 @@ import DirectMessage from './DirectMessage';
 function blocked(row: Row) {
   return !!row.reach?.blockedReason;
 }
+export function ReachStatus({ row, privateChat }: { row: Row; privateChat: boolean }) {
+  if (row.server) return <small>请选择子频道</small>;
+  const info = row.reach;
+  if (info?.blockedReason) return <small className="text-destructive">{info.blockedReason}</small>;
+  if (info?.relation === 'removed') return <small>{privateChat ? '已删除' : '已退群'}</small>;
+  return <small>主动消息 · {info?.proactive === 'yes' ? '允许' : info?.proactive === 'no' ? '禁止' : '未知'}</small>;
+}
 export function ReachInfo({ row, privateChat }: { row: Row; privateChat: boolean }) {
   const info = row.reach;
   if (row.server) return <small>频道服务器 · 请指定子频道</small>;
@@ -156,12 +163,61 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
   const eligible = pageRows.filter(row => !row.server && !blocked(row));
   const selectedIds = new Set(selected.map(row => row.id));
   const outsidePage = selected.length - pageRows.filter(row => selectedIds.has(row.id)).length;
+  const actions = (<>
+      {selectRows && data && (!recent || data.items.length > 0) && (
+        <div className={recent ? 'actions flex-wrap mt-3' : 'book-send-actions'}>
+          {rate}
+          {canSendAll && (privateChat || bot?.Platform !== 'qq-bot' || !!data.stats?.total) && (
+            <Button variant='outline' disabled={busy} onClick={() => modal('lists')}>
+              定向推送
+            </Button>
+          )}
+          {canSendAll && (privateChat || bot?.Platform !== 'qq-bot' || !!data.stats?.total) && (
+            <Button variant='outline' disabled={busy || !data.items.length || !!query.trim()} onClick={all}>
+              {data.partial ? '推送给本地' : '推送给全部'}
+              {!privateChat && bot?.Platform === 'qq-bot' ? '普通群' : allLabel + '（' + data.items.length + '）'}
+            </Button>
+          )}
+          {canSendAll && !!query.trim() && <small>清空搜索后可选择全部{allLabel}</small>}
+          <Button
+            variant='outline'
+            data-keep-menu="true" disabled={busy || eligible.every(row => selectedIds.has(row.id))}
+            onClick={() => {
+              const combined = [...new Map([...selected, ...eligible].map(x => [x.id, x])).values()];
+              if (combined.length > 100) return notify('选择本页后会超过 100 个目标，请逐个勾选或分批推送');
+              notify('');
+              choose(combined);
+            }}
+          >
+            选择本页
+          </Button>
+          {(selected.length > 0 || !recent) && <>
+          <span role='status' className='text-sm text-muted-foreground'>
+            {selected.length > 0 && `已选 ${selected.length} 个，当前页外 ${outsidePage} 个`}
+          </span>
+          <Button variant='outline' data-keep-menu="true" disabled={busy || !selected.length} onClick={() => choose([])}>
+            清空选择
+          </Button>
+          <Button disabled={busy || !selected.length} onClick={() => begin(selected)}>
+            批量推送（{selected.length}）
+          </Button>
+          </>}
+        </div>
+      )}
+  </>);
+  const warnings = (<>
+      {bot?.routingBlocked && <p role='alert'>多个连接无法明确定位此机器人。仅显示本地记录，已暂停该账号的同步和发送。</p>}
+      {bot && !bot.routingBlocked && !recent && !bot.features.includes(kind) && (
+        <p>平台不提供完整列表，当前显示已记录的联系人。{canSend ? '可导入人工名单或指定目标。' : ''}</p>
+      )}
+  </>);
   const toolbar = (
     <>
+      {(!selectRows || !data) && rate}
       {canSend && (
         <div className='row toolbar mt-4'>
           <Textarea
-            rows={2}
+            rows={3}
             className='min-w-0 flex-auto basis-56'
             spellcheck={false}
             placeholder={hint + '，每行一个或用逗号分隔'}
@@ -181,65 +237,32 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
           </Button>
         </div>
       )}
-      {bot?.routingBlocked && <p role='alert'>多个连接无法明确定位此机器人。仅显示本地记录，已暂停该账号的同步和发送。</p>}
-      {bot && !bot.routingBlocked && !recent && !bot.features.includes(kind) && (
-        <p>平台不提供完整列表，当前显示已记录的联系人。{canSend ? '可导入人工名单或指定目标。' : ''}</p>
-      )}
+      {recent && warnings}
       {ids.length > 100 && <p role='alert'>每批最多 100 个目标</p>}
-      {!recent && data?.stats && (
-        <div className='mb-3 space-y-1' aria-label='联系人统计'>
-          <p>
-            累计{privateChat ? label : '群聊'} {data.stats.total} · 关系正常 {data.stats.active} · {privateChat ? '已删除' : '已退群'} {data.stats.removed} ·
-            待确认 {data.stats.total - data.stats.active - data.stats.removed}
-          </p>
-          <p>
-            主动消息　允许 {data.stats.yes}　禁止 {data.stats.no}　未知 {data.stats.unknown}
-          </p>
-          <small>已解除关系和明确禁止的目标将跳过。未知表示平台尚未确认，仍可尝试发送。</small>
-        </div>
-      )}
-      {selectRows && data && data.items.length > 0 && (
-        <div className='actions flex-wrap mt-3'>
-          {canSendAll && (privateChat || bot?.Platform !== 'qq-bot' || !!data.stats?.total) && (
-            <Button variant='outline' disabled={busy} onClick={() => modal('lists')}>
-              定向推送
-            </Button>
-          )}
-          {canSendAll && (privateChat || bot?.Platform !== 'qq-bot' || !!data.stats?.total) && (
-            <Button variant='outline' disabled={busy || !!query.trim()} onClick={all}>
-              {data.partial ? '推送给本地' : '推送给全部'}
-              {!privateChat && bot?.Platform === 'qq-bot' ? '普通群' : allLabel + '（' + data.items.length + '）'}
-            </Button>
-          )}
-          {canSendAll && !!query.trim() && <small>清空搜索后可选择全部{allLabel}</small>}
-          <Button
-            variant='outline'
-            disabled={busy || eligible.every(row => selectedIds.has(row.id))}
-            onClick={() => {
-              const combined = [...new Map([...selected, ...eligible].map(x => [x.id, x])).values()];
-              if (combined.length > 100) return notify('选择本页后会超过 100 个目标，请逐个勾选或分批推送');
-              notify('');
-              choose(combined);
-            }}
-          >
-            选择本页
-          </Button>
-          <span role='status' className='text-sm text-muted-foreground'>
-            {selected.length > 0 && `已选 ${selected.length} 个，当前页外 ${outsidePage} 个`}
-          </span>
-          <Button variant='outline' disabled={busy || !selected.length} onClick={() => choose([])}>
-            清空选择
-          </Button>
-          <Button disabled={busy || !selected.length} onClick={() => begin(selected)}>
-            批量推送（{selected.length}）
-          </Button>
-        </div>
-      )}
+      {recent && actions}
     </>
+  );
+  const canTarget = (row: Row) => selectRows && !blocked(row) && !row.server;
+  function reviewIds(ids: string[]) {
+    if (busy || !data || !ids.length || ids.length > 100) return false;
+    const current = new Map(data.items.map(row => [row.id, row]));
+    const targets: Row[] = [];
+    for (const id of ids) {
+      const row = current.get(id);
+      if (!row || !canTarget(row)) return false;
+      targets.push(row);
+    }
+    choose(targets);
+    return true;
+  }
+  const singleAction = (row: Row) => canTarget(row) && (
+    <Button variant="outline" disabled={busy} onClick={() => begin([row])}>
+      单独推送
+    </Button>
   );
   const checkbox = (row: Row) => (
     <>
-      {selectRows && !blocked(row) && !row.server && (
+      {canTarget(row) && (
         <label className='inline-flex size-9 shrink-0 cursor-pointer items-center justify-center'>
           <input
             type='checkbox'
@@ -383,5 +406,9 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
     setAudience(undefined);
     edit(row);
   }
-  return { rate, toolbar, dialogs, checkbox, sendRecent, manual, selected, clearManual: () => typeId('') };
+  function clearSelection() {
+    choose([]);
+    typeId('');
+  }
+  return { warnings, actions, canSend, toolbar, dialogs, checkbox, singleAction, reviewIds: selectRows ? reviewIds : undefined, sendRecent, manual, selected, clearSelection, clearManual: () => typeId('') };
 }

@@ -87,7 +87,7 @@ export async function withActivity(a: Account, groupId: string, items: Contact[]
   }
   return items.map(r => (map.has(r.id) ? { ...r, lastSeen: map.get(r.id) } : r));
 }
-export async function page(a: Account, kind: Kind, groupId: string, search: string, offset: number, limit: number) {
+export async function page(a: Account, kind: Kind, groupId: string, search: string, offset: number, limit: number, recentScope?: Contact['scope']) {
   const { sets, entries, db } = await sql(),
     directory = key(a, kind, groupId);
   const q = search.trim().toLowerCase();
@@ -100,7 +100,7 @@ export async function page(a: Account, kind: Kind, groupId: string, search: stri
       }
     : {};
   const meta = await sets.findByPk(directory);
-  const { rows, count } = await entries.findAndCountAll({ where: { directory, ...matches }, order: [['position', 'ASC']], offset, limit });
+  const { rows, count } = await entries.findAndCountAll({ where: { directory, ...(recentScope && kind==='recent' ? {scope:recentScope} : {}), ...matches }, order: [['position', 'ASC']], offset, limit });
   const items = rows.map(row => contact(row.get()));
   return {
     ...a,

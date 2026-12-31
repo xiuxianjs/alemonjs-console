@@ -147,6 +147,30 @@ nav > .links {
 }
 .theme {
   flex-shrink: 0;
+  align-self: flex-start;
+}
+.sheet[open]:has(> .mobile-navigation) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  > .row {
+    flex-shrink: 0;
+  }
+}
+.mobile-navigation {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  > .links {
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px;
+  }
+  gap: 12px;
+  .theme {
+    margin-top: auto;
+  }
 }
 summary {
   cursor: pointer;
@@ -459,6 +483,7 @@ html {
     border-bottom: 1px solid var(--rail);
   }
   nav .links,
+  nav > .theme,
   nav small {
     display: none;
   }
@@ -482,9 +507,6 @@ html {
   }
 }
 @media (max-width: 640px) {
-  main > header button {
-    padding: 8px;
-  }
   .editor {
     display: block;
   }
@@ -815,6 +837,9 @@ button[role='switch'] {
     }
     .brand {
       padding: 0;
+    }
+    .theme {
+      align-self: center;
     }
     .brand span,
     .links small,

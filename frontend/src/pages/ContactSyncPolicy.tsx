@@ -76,7 +76,8 @@ export function SyncAlerts() {
     </>
   );
 }
-export default function SyncPolicyButton({ scope }: { scope: ListScope }) {
+type PolicyProps = { scope: ListScope; snapshot?: Pick<import('@/api/contacts').Snapshot, 'updatedAt' | 'partial'> };
+export default function SyncPolicyButton({ scope, snapshot }: PolicyProps) {
   const [open, show] = useState(false);
   const { can } = useConsole();
   if (!can('contacts.sync') || !can('contacts.import') || !can('push.manageLists') || !can('view.' + scope.kind)) return null;
@@ -85,11 +86,11 @@ export default function SyncPolicyButton({ scope }: { scope: ListScope }) {
       <Button variant='outline' onClick={() => show(true)}>
         同步策略
       </Button>
-      {open && <Editor scope={scope} close={() => show(false)} />}
+      {open && <Editor snapshot={snapshot} scope={scope} close={() => show(false)} />}
     </>
   );
 }
-function Editor({ scope, close }: { scope: ListScope; close: () => void }) {
+function Editor({ scope, snapshot, close }: PolicyProps & { close: () => void }) {
   const { sessionId, can } = useConsole();
   const ask = useConfirm();
   const [policy, set] = useState<ContactSyncPolicy>(),
@@ -194,6 +195,9 @@ function Editor({ scope, close }: { scope: ListScope; close: () => void }) {
     >
       <fieldset disabled={busy} className='stack min-w-0'>
         <strong className='break-all'>{names.botKind}</strong>
+        <small>{snapshot?.updatedAt ? '名单更新于 ' + new Date(snapshot.updatedAt).toLocaleString() : '暂无本地快照'}
+          {snapshot?.partial && ' · 本地名单可能含历史或人工条目'}
+        </small>
         {current && (
           <small>
             {platform === 'qq-bot' && kind === 'groups' ? '频道列表' : '当前生效'} · {current.enabled ? '每 ' + current.intervalSeconds + ' 秒' : '已停用'} · 名称{policyNames[current.name]} · 备注

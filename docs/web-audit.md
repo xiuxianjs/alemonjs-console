@@ -6,10 +6,10 @@
 | --- | --- | --- |
 | 好友管理 | 翻页、筛选、批选、核对收件人、定时草稿 | delivery-browser.mjs 已验证 31 人跨页、空匹配、375px 长名称、复制消息。已验证连续两次模拟 HTTP 503 后保留 31 人、双气泡、定时设置及同一请求 ID。已测隔离队列定时入队、回执丢失后去重及取消 |
 | 群聊管理 | 手机导航进入、切换后清除选择、群发、频道 | 手机进入与清空选择、32 个群聊入队和撤销。channel-delivery-browser.mjs 覆盖频道及同 ID 分流 |
-| 最近会话、申请管理 | 返回定位、处理后刷新、权限不足 | request-recovery-browser.mjs 已测申请加载失败恢复。最近会话与处理后定位待专项核验 |
+| 最近会话、申请管理 | 返回定位、处理后刷新、权限不足 | request-recovery-browser.mjs 已测申请加载失败恢复。recent-browser.mjs 覆盖过滤后返回。request-recovery-browser.mjs 覆盖审批未确认、刷新和成功后焦点 |
 | 推送记录 | 定时取消、失败重试、进度反馈 | browser.mjs 已验证模拟 503 后手动刷新清除旧错误、单目标放弃取消和批量确认取消。浏览器模拟混合回执验证批量跳过未确认对象、核实后单独重试携带目标索引和风险确认。worker.test.mjs 队列子测试通过，群管卡片断言失败 |
 | 自定义指令、事件响应 | 跨页面粘贴、保存冲突、草稿 | single-reply-browser.mjs 覆盖单条复用、双窗口冲突与手动恢复 |
-| 应用指令、素材库 | 检索、权限变更、上传失败 | operations-browser.mjs 已覆盖检索、翻页和上传失败恢复。权限变更待复核 |
+| 应用指令、素材库 | 检索、权限变更、上传失败 | operations-browser.mjs 已覆盖检索、翻页和上传失败恢复。content-access-browser.mjs 覆盖只读与撤权 |
 | 自动化工作流 | 节点编辑、试运行、离开保护 | operations-browser.mjs 已验证触发器草稿、模拟恢复、归档翻页及离开确认 |
 | 群管中心 | 由另一个会话负责 | 按用户要求跳过 |
 | 运营概览、数据分析 | 快捷入口、图表替代信息、时间范围 | overview-browser.mjs 已测仅数据分析、仅申请、仅推送记录三种角色的快捷入口与返回。statistics-browser.mjs 已核对逐日文本、四种周期及键盘滚动 |
@@ -29,13 +29,13 @@
 
 | 控件 | 参考资料与核对项 | 当前证据 |
 | --- | --- | --- |
-| dialog、sheet | [模态窗口](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/) 初始焦点、焦点循环、退出返回 | DialogSurface 使用 showModal，待测 Tab 循环 |
+| dialog、sheet | [模态窗口](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/) 初始焦点、焦点循环、退出返回 | 申请确认框已测 Tab、Shift+Tab、Escape 及焦点返回，web-audit.mjs 已测导航抽屉焦点循环与选页定位 |
 | alert-dialog | [确认框](https://www.w3.org/WAI/ARIA/apg/patterns/alertdialog/) 标题和描述关联、安全默认操作 | browser.mjs 已测核实后重试默认聚焦取消、Escape 无请求、焦点回到原按钮 |
 | tabs | [选项卡](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/) 方向键与面板关联 | keyboard-browser.mjs 已测方向键、Home、End 和面板切换 |
 | dropdown-menu | [菜单按钮](https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/) 展开后焦点和返回 | keyboard-browser.mjs 已测键盘展开、字符定位及 Escape 返回 |
 | switch、checkbox | [开关](https://www.w3.org/WAI/ARIA/apg/patterns/switch/)、[复选框](https://www.w3.org/WAI/ARIA/apg/patterns/checkbox/) 空格切换、可读名称 | keyboard-browser.mjs 已测名称、Tab 和空格切换 |
 | slider、tooltip | [滑块](https://www.w3.org/WAI/ARIA/apg/patterns/slider/)、[提示](https://www.w3.org/WAI/ARIA/apg/patterns/tooltip/) 键盘调值、焦点显示及退出 | keyboard-browser.mjs 已测键盘调值、焦点提示和 Escape 关闭 |
-| button、collapsible | [按钮](https://www.w3.org/WAI/ARIA/apg/patterns/button/)、[展开控件](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/) 激活与展开状态 | 已测发送名单 Enter 展开，待查共享折叠控件 |
+| button、collapsible | [按钮](https://www.w3.org/WAI/ARIA/apg/patterns/button/)、[展开控件](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/) 激活与展开状态 | 已测发送名单 Enter 展开，共享折叠控件已测 Enter、空格、Tab 与关闭焦点 |
 
 后台隔离复测 node --test test/worker.test.mjs 通过 80 项，含群管卡片。此前群管文本回复断言未再复现，原因待确认。
 
@@ -64,7 +64,6 @@ npm run build-fe 后执行 node test/web-audit.mjs。管理员隔离账号逐一
 
 ### 页面搜索与列表组件
 
-[W3C 组合框](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/) 指引输入焦点与候选项导航。test/web-audit.mjs 在 320 和 1366 像素宽度验证 Ctrl+K 初始焦点、无结果清除活动项、End 滚动到插件配置、Escape 退出、重新查找好友管理按 Enter 跳转。空结果合并为一个状态播报，避免同时报告零项和无匹配。
 
 按 pages 下 TSX 直接导入清点，chart、data-table、table、kbd、progress、separator、slider、tabs 无直接页面导入。间接依赖另核对。共享表格与图表仍需组件样例测试。
 
@@ -156,7 +155,7 @@ test/dialog-audit.mjs 随 single-reply-browser、delivery-browser、operations-b
 
 ### 文件选择和重试
 
-test/operations-browser.mjs 验证事件文件预览 503 后同文件重选恢复，文件选择说明与 32 MiB 限制关联。自定义指令导入框在 320 和 1366 通过尺寸检查，图片上传标签获得焦点，空文件和文本类型在本地提示，控件清空后继续选择。名单选择器待测。
+test/operations-browser.mjs 验证事件文件预览 503 后同文件重选恢复，文件选择说明与 32 MiB 限制关联。自定义指令导入框在 320 和 1366 通过尺寸检查，图片上传标签获得焦点，空文件和文本类型在本地提示，控件清空后继续选择。contact-transfer-browser.mjs 已测名单文件重选及损坏文件恢复。
 
 ### 名单导入替换
 
@@ -164,11 +163,14 @@ test/contact-transfer-browser.mjs 从联系人 → 群聊进入名单导入导�
 
 ### 联系人合并后的路径
 
-侧栏保留单个「联系人」，页面搜索按权限展开好友管理、群聊管理、申请管理、群管中心。test/web-audit.mjs 当前核对 11 个侧栏入口、14 个页面状态及 6 个群管分区。320px 逐项用 Ctrl+K 进入三个联系人分类，核对 aria-pressed，群管理返回后回到群聊。分类按钮允许换行。
+依据 [Carbon 行操作与批量操作](https://carbondesignsystem.com/components/data-table/usage/) 和 [W3C 对话框焦点](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)。P1，成员已在好友或群聊详情确认目标后，推送仍要离开联系人、切换到记录页、再次指定机器人和名单。管理器中已勾选的对象也无法带入消息编辑器，存在重复选择和错选风险。
+
+目录资料操作区提供「单独推送」。在好友或群聊列表搜索框旁进入名单推送，复用当前发送账号、搜索、分页和名单快照。管理员也可以先在管理器里逐个勾选，再点击「推送已选」进入核对。超过 100 个对象时要求分批，快照中已失效的对象阻止整次带入。关闭选人界面清空推送勾选并保留搜索。新入口继续使用原有的发送权限、能力限制、定时设置和二次确认。仅可阅读和拥有平台发送权限的账号分别验证入口和实际提交权限。
+
+test/delivery-browser.mjs 在 320px 从好友管理器选中 100 和 104，核验仅对应两位好友勾选且无横向溢出；在桌面从资料打开私信、第二页选择本页唯一好友并返回触发按钮。群聊名单带入搜索词后禁用全量提交，切到 ID 输入并进入群发编辑器。定时、跨页、重试、频率和复制另在同套件沿用共享发送组件核验。所有测试使用隔离账号，未调用实际发送平台。
 
 ### 联系人授权边界
 
-test/permissions-browser.mjs 在隔离服务分别创建仅 view.friends、view.groups、view.requests 的成员。各自只有一个联系人分类，Ctrl+K 可进入授权目标，另两个关键词无候选，直接修改 URL 返回概览。原有查看者、聊天室、导出、审计及推送成员角色同时通过。
 
 ### 推送记录返回
 
@@ -208,7 +210,7 @@ npm run test:web-ux 先执行 build-fe，再串行运行 test/web-ux.mjs 列出�
 
 ### 手机侧栏与跨页导航
 
-统一入口 npm run test:web-ux 当前包含 9 组。web-audit.mjs --skip-moderation 跳过群管页面和其测试夹具，核对 13 个页面状态。320×568 使用 Enter 打开抽屉，当前页获得焦点，Escape 返回导航按钮，逐个点击侧栏入口，核对抽屉关闭、页面标题和根节点横向宽度。首次构建联系人分类定位超时，重新构建后单独运行和完整 9 组均通过，需继续观察分类加载时序。
+统一入口 npm run test:web-ux 的套件列表见 test/web-ux.mjs。web-audit.mjs --skip-moderation 跳过群管页面和其测试夹具，核对 13 个页面状态。320×568 使用 Enter 打开抽屉，当前页获得焦点，Escape 返回导航按钮，逐个点击侧栏入口，核对抽屉关闭、页面标题和根节点横向宽度。首次构建联系人分类定位超时，重新构建后单独运行和完整 9 组均通过，需继续观察分类加载时序。
 
 ### 联系人账号加载故障
 
@@ -246,10 +248,64 @@ test/request-recovery-browser.mjs 在 320px 两次模拟 503。首次失败无�
 
 ### 运营概览权限与返回（P1）
 
-依据 [W3C 多种查找方式](https://www.w3.org/WAI/WCAG22/Understanding/multiple-ways.html)，保留导航与页面搜索，在概览为仅有申请管理、统计或其他低频入口权限的成员补齐快捷操作。按权限最多显示五个，联系人共用一个入口。修复快速返回时地址与页面不一致的问题，渲染时同步更新路由监听。隔离成员在 320px、1366px 下分别核对按钮集合、Enter 跳转与浏览器返回。
+依据 [W3C 多种查找方式](https://www.w3.org/WAI/WCAG22/Understanding/multiple-ways.html)，通过侧栏、联系人分类与概览快捷操作导航，在概览为仅有申请管理、统计或其他低频入口权限的成员补齐快捷操作。按权限最多显示五个，联系人共用一个入口。修复快速返回时地址与页面不一致的问题，渲染时同步更新路由监听。隔离成员在 320px、1366px 下分别核对按钮集合、Enter 跳转与浏览器返回。
 
 ### 数据分析日期和趋势键盘访问（P2）
 
 参考 [W3C 复杂图形文本说明](https://www.w3.org/WAI/tutorials/images/complex/) 与 [键盘访问](https://www.w3.org/WAI/WCAG22/Understanding/keyboard.html)。原先周期选择器没有说明日期分界，长趋势也没有显式键盘焦点。现在选择器关联 UTC 说明，每日趋势使用有名称的滚动区域，保留日期和数值，装饰条对读屏隐藏。切换指标时回到最新日期。
 
 statistics-browser.mjs 在隔离库写入同一用户五条消息，320px 和 1366px 下核对 1、7、30、90 天分别合计 2、3、4、5 条。End 滚到最早日期，切换用户统计后最新一天为 1 人。私聊查询模拟 503，重试后保留 90 天和私聊条件并显示 0 人。
+
+### 最近会话返回与审批焦点（P1）
+
+参考 [W3C 焦点顺序](https://www.w3.org/WAI/WCAG22/Understanding/focus-order.html)。当前聊天室在手机上切换会话列表与消息区，桌面上双栏并排。recent-browser.mjs 使用隔离的 24 位联系人，320px 过滤后键盘进入末行、返回当前会话、再次进入，检查会话标题焦点、过滤词和可见范围。1366px 检查进入后的标题焦点和当前行选中状态。刷新会话和行快捷操作命中范围调整至至少 24×24px。
+
+request-recovery-browser.mjs 在 320px 确认同意申请窗口内正反向 Tab 循环、Escape 返回原按钮且零提交。模拟审批 503 后移除未确认的操作，刷新再确认成功后优先定位相邻申请，末项处理后桌面回到可见标题，320px 回到刷新列表。所有审批请求在浏览器拦截。
+
+### 只读素材和应用指令（P2）
+
+素材库空状态只对有上传权限的用户提供上传提示。content-access-browser.mjs 创建隔离只读成员，在 320px 素材库、1366px 应用指令页核验不可上传或配置权限。应用指令使用模拟目录，账号与角色更新使用隔离实例真实接口。撤权后触发窗口重新聚焦，两页均清除原内容并显示会话结束提示。
+
+### 导航抽屉与页面标题（P1）
+
+依据 [W3C 模态对话框键盘交互](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)，取消时回到导航按钮，选页时将焦点交给目标标题。原先选择页面后焦点回到菜单按钮，键盘用户需再次越过导航。打开抽屉后立即切换宽度还可能错过媒体查询变化，导致桌面一直被遮挡。注册监听时立即核对宽度，转到桌面后聚焦当前导航项。
+
+构建后运行 node test/web-audit.mjs --skip-moderation。320×568 验证打开时当前页聚焦、首尾 Tab 和 Shift+Tab、Escape 返回、所有可见侧栏按钮选页后的 H1 焦点。Chrome Accessibility.getFullAXTree 验证模态期间 dialog 可访问且 main 隐藏，退出后 main 恢复。320px 打开时切到 1366px 验证抽屉退出和桌面当前项焦点。13 个页面状态通过两种宽度抽查。无障碍树检查未覆盖实际读屏软件的语音播报。
+
+### 推送名单搜索与批选（P1）
+
+参考 [Carbon 列表批量操作](https://carbondesignsystem.com/components/data-table/usage/) 和 [W3C 复选框键盘操作](https://www.w3.org/WAI/ARIA/apg/patterns/checkbox/)。搜索后点击清空可能把结果外的排除项也取消，导致原先排除的对象重新进入推送范围。分组成员、标签成员和排除对象共用选择器。现在显示匹配数、已显示数、结果外已选数，支持仅看已选、取消选中当前结果及单独清空全部已选。读取通讯录失败后可在当前窗口重试。
+
+delivery-browser.mjs 在 320px 拦截名单读取返回 503，重试后从 32 个群聊分别选中 100 和 101，取消 101 时保留 100，空格开启仅看已选并核对 ID，零匹配时明确清空全部。核对人数依次为 32、31、30、31、32。隔离实例继续核对原定时设置及重复提交回执。名单工具回归按可访问按钮名定位。
+
+### 共享组件补测
+
+keyboard-browser.mjs 用表格「显示列」核对 Enter 和空格展开与收起、Tab 进入内容、收起后焦点保留。隔离组件样例核对必填输入框失焦后关联说明与错误、更正后去除错误、加载状态文字只出现一次、头像文字隐藏、进度条名称和上限。统计周期测试改为等待日期行数等于预期天数，防止切换到今天时误读上次七天的第一行。
+
+### 消息与单条配置粘贴（P2）
+
+依据 [W3C 输入错误识别](https://www.w3.org/WAI/WCAG22/Understanding/error-identification.html) 和 [W3C 焦点顺序](https://www.w3.org/WAI/WCAG22/Understanding/focus-order.html)。消息粘贴区展开后可直接输入，收起或成功填入会返回原按钮。修改文本时清除过期的解析错误。单条配置输入框关联用途提示和当前错误，取消粘贴后可用 Enter 再次打开。每个编辑器使用独立提示编号。
+
+delivery-browser.mjs 检查键盘打开、畸形 JSON、错误关联、修正清除、取消覆盖后保留两气泡和触发词、收起返回和再次校验。single-reply-browser.mjs 检查错误状态、取消返回、键盘重开、多条误粘、指令和事件草稿冲突。模拟剪贴板与隔离数据，未使用个人剪贴板内容。
+
+### 全局页头移除
+
+各路由直接展示业务内容。主区域使用页面名称标注，手机选页后焦点进入 main。全局搜索及快捷键、页头标题和统一刷新按钮已删除，保留业务列表筛选与局部刷新。主题切换位于桌面侧栏底部，窄屏打开导航后位于左下角。test/web-audit.mjs --skip-moderation 检查 320 和 1366 宽度下入口、焦点、主题位置与刷新后偏好，以及 Ctrl+K 不再打开页面搜索。
+
+### 删除全局页头后的联系人流程复核（P1）
+
+- 申请页沿用了名单工具的隐藏样式，失败后提示刷新却没有可操作的刷新按钮。申请区现在单独控制显示，320px 下用 request-recovery-browser.mjs 验证两次读取故障及一次确认超时，最后一条处理完后焦点落到可见的「刷新列表」。新朋友按钮指定名称，避免装饰箭头进入读屏名称。
+- 只有直接推送权限的成员没有名单工具入口，原先仍隐藏按 ID 发送。现在没有名单读取权限时直接显示其获授权的操作，revocation-browser.mjs 核验发起、撤权后返回 401、保留草稿和再次登录后的只读状态。
+- delivery-browser.mjs 验证返回群聊列表恢复搜索词，清空后允许全量推送。未选对象时等待「选择本页」可见并检查无批量提交按钮，选择后核对可提交人数。recent-browser.mjs 按当前搜索框名称「搜索会话」核验手机和桌面键盘返回。
+
+### 联系人和聊天室弹窗复查
+
+按 [W3C 模态对话框交互](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)、[WCAG 焦点可见](https://www.w3.org/WAI/WCAG22/Understanding/focus-visible.html) 和 [WCAG 最小目标尺寸](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html) 复查。
+
+| 优先级 | 实际障碍 | 改动及复测 |
+| --- | --- | --- |
+| P0 | 名单导入导出位于会被收起的菜单里。浏览器测得 open 为 true，宽度为 0 | 菜单内的共享弹窗在独立节点挂载，保留原组件上下文。contact-transfer-browser.mjs 检查弹窗无隐藏祖先并完成导出、预检和错误文件恢复。 |
+| P1 | 联系人浮层继承了工具栏的浅色字，导致菜单白底白字。320px 管理器按钮挤压标题，未选对象时目标分组和移动操作占用多余空间 | 使用主题变量和共享控件，名单工具独立成行，有选择时才显示批量移动。contact-book-browser.mjs 核验分组名称、选择、移动及关闭。 |
+| P1 | 聊天浮层背景透明、搜索和设置控件由单独样式压缩，消息筛选器在窄屏不能同时看到全部选项 | 会话资料、消息记录与管理器统一使用 PanelHeader 和主题面板。移动端历史分类分两行，资料抽屉按视口计算高度，搜索和日期控件使用共享 Input。 |
+
+panel-browser.mjs 使用隔离通讯录和聊天记录，在 320×660 和 1366×800 下分别用明暗主题检查 3 个面板共 12 个组合。核验主题、背景、遮罩、共享标题、横向溢出、可用控件及其标签点击区和 Escape 关闭。覆盖当前测试数据的空历史记录、用户会话资料、好友管理器。未使用真实平台账号和消息。

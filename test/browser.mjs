@@ -126,10 +126,12 @@ async function verify(page, password, screenshot, entryUrl) {
     if (tab) {
       await text('联系人',links).click();
       await page.locator('main').getByRole('button',{name:tab,exact:true}).click();
-      const tools = page.getByRole('button',{name:'名单工具',exact:true});
       await page.locator('.contact-book').waitFor();
-      if (await tools.count()) await tools.click();
-      await page.locator('.contact-layout.with-tools').waitFor();
+      const tools=page.getByRole('button',{name:'名单工具',exact:true});
+      if (await tools.count()) {
+        await tools.click();
+        await page.locator('.contact-layout.with-tools').waitFor();
+      }
     } else await text(name, links).click();
   };
   await page.setViewportSize({ width: 1366, height: 840 });
@@ -332,6 +334,7 @@ async function verify(page, password, screenshot, entryUrl) {
   const pickBot=page.getByLabel('选择机器人',{exact:true});
   await pickBot.selectOption(JSON.stringify(['telegram','stored']));
   await text('离线示例').first().waitFor();
+  await page.locator('details.contact-status:not([open]) > summary').click();
   await text('无远程列表').waitFor();
   if(await text('刷新列表').count())throw Error('无远程好友列表时不应展示刷新');
   await pickBot.selectOption(JSON.stringify(['onebot','42']));
@@ -783,11 +786,10 @@ async function verify(page, password, screenshot, entryUrl) {
 
   await nav('聊天室');
   await page.waitForURL('**/#/chat');
-  await page.locator('.qq-add, [aria-label="选择机器人"]').first().waitFor();
-  if (await page.locator('.qq-add').count()) {
-    await page.locator('.qq-add').click();
-    await page.getByRole('button',{name:'选择会话',exact:true}).click();
-  }
+  await page.getByRole('main',{name:'聊天室',exact:true}).waitFor();
+  await page.locator('nav .links').waitFor();
+  assert.equal(await page.getByRole('button',{name:'选择会话',exact:true}).count(),0);
+  await page.locator('.live-chat-card select[aria-label="选择机器人"]:enabled').waitFor({timeout:12000});
   await page.getByLabel('选择机器人',{exact:true}).selectOption(JSON.stringify(['onebot','42']));
   await page.getByRole('complementary',{name:'当前页会话'}).getByText('会话群聊',{exact:true}).click();
   await text('网页关闭期间收到的群消息').waitFor();
@@ -796,7 +798,18 @@ async function verify(page, password, screenshot, entryUrl) {
   const composer = page.getByLabel('消息内容',{exact:true});
   const side = page.getByRole('complementary',{name:'当前页会话'});
   const filterChats = side.getByRole('searchbox');
+  await composer.fill('保留草稿 🙂');
+  await page.setViewportSize({width:390,height:790});
+  await page.getByRole('button',{name:'返回会话列表',exact:true}).click();
+  await side.waitFor();
+  assert.equal(await page.getByRole('log').count(),0);
+  await side.locator('.chat-room[aria-pressed="true"]').click();
+  await composer.waitFor();
+  assert.equal(await composer.inputValue(),'保留草稿 🙂');
+  await composer.fill('');
+  await page.setViewportSize({width:1366,height:840});
   await filterChats.fill('会话群聊');
+  await side.locator('.chat-room').first().waitFor();
   assert.equal(await side.locator('.chat-room').count(),1);
   await filterChats.fill('');
   const chatButton = name => page.getByRole('button',{name,exact:true});
@@ -805,6 +818,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await side.getByText('会话好友',{exact:true}).waitFor();
   assert.equal(await side.getByText('会话群聊',{exact:true}).count(),0);
   await chatButton('全部').click();
+  await side.getByText('会话群聊',{exact:true}).first().waitFor();
   await chatButton('展开会话分类').click();
   await page.locator('.chat-title').click();
   const cardDialog = page.getByRole('dialog', {name:'群名片'});
@@ -871,6 +885,9 @@ async function verify(page, password, screenshot, entryUrl) {
   await chatButton('测试成员 的成员操作').first().click();
   await page.getByRole('dialog').getByRole('button',{name:'提及成员'}).click();
   await chatButton('取消提及').click();
+  await composer.press('@');
+  await page.getByRole('dialog',{name:'提及成员'}).waitFor();
+  await page.keyboard.press('Escape');
   await chatButton('提及成员').click();
   await page.getByRole('dialog').getByRole('button',{name:/测试成员/}).click();
   await chatButton('取消提及').click();
@@ -881,6 +898,10 @@ async function verify(page, password, screenshot, entryUrl) {
 
   await page.getByRole('button',{name:'聊天记录', exact:true}).click();
   const records = page.getByLabel('搜索聊天记录',{exact:true});
+  await chatButton('筛选').click();
+  await page.getByLabel('消息方向').selectOption('mine');
+  await page.getByRole('dialog').getByText('未找到匹配的消息',{exact:true}).waitFor();
+  await page.getByLabel('消息方向').selectOption('others');
   await records.fill('网页关闭期间');
   await page.getByRole('dialog').getByText('网页关闭期间收到的群消息',{exact:true}).waitFor();
   await page.getByRole('button',{name:'定位到原消息',exact:true}).first().click();
@@ -935,16 +956,23 @@ async function verify(page, password, screenshot, entryUrl) {
   await page.getByRole('button',{name:'发送消息',exact:true}).click();
   await text('聊天发送回归').waitFor();
   await chatButton('会话快捷操作').click();
-  await chatButton('选择会话').click();
+  await chatButton('全部会话').click();
+  await side.getByText('会话群聊',{exact:true}).click({button:'right'});
+  await page.getByRole('button',{name:'会话详情 · 会话群聊'}).click();
+  const infoDialog = page.getByRole('dialog',{name:'会话详情'});
+  await infoDialog.getByText(/777/).first().waitFor();
+  await infoDialog.getByRole('button',{name:'关闭',exact:true}).click();
   assert.equal(app.fixture.sends.pop().group, '777');
   for(const [name,title,platform] of [['会话好友','发送私信'],['会话群聊','发送群消息'],['频道会话','发送群消息','discord'],['话题会话','发送群消息','zulip'],['QQ好友会话','发送私信','qq-bot'],['QQ普通群','发送群消息','qq-bot'],['QQ文字频道','发送群消息','qq-bot'],['QQ频道私信','发送私信','qq-bot']]){
     if(platform)await page.getByLabel('选择机器人',{exact:true}).selectOption(JSON.stringify([platform,'42']));
     if(platform==='zulip'){
-      await text('旧版会话').waitFor();
-      if(await text('发送消息',text('旧版会话').locator('../..')).count())throw Error('旧版会话不能猜测目标');
+      await side.getByText('旧版会话',{exact:true}).waitFor();
+      await side.getByRole('button',{name:'更多操作 · 旧版会话'}).click();
+      if(await page.getByRole('button',{name:'发送消息 · 旧版会话'}).count())throw Error('旧版会话不能猜测目标');
+      await page.keyboard.press('Escape');
     }
-    const row=text(name).locator('../..');
-    await text('发送消息',row).click();
+    await side.getByRole('button',{name:'更多操作 · '+name,exact:true}).click();
+    await page.getByRole('button',{name:'发送消息 · '+name,exact:true}).click();
     const modal=page.getByRole('dialog',{name:title,exact:true});
     await text('新增气泡',modal).click();
     const canvas=page.getByRole('dialog',{name:'气泡设计器'});
@@ -952,7 +980,8 @@ async function verify(page, password, screenshot, entryUrl) {
     await text('应用气泡',canvas).click();
     await text('确认'+title,modal).click();
     await modal.waitFor({state:'hidden'});
-    await page.getByText(/平台已确认发送/).waitFor();
+    await page.locator('.qq-directory-status').filter({hasText:/平台已确认发送/}).waitFor();
+    await page.getByRole('button',{name:'关闭发送提示',exact:true}).click();
   }
   await nav('自动化工作流');
   await text('全部归档').click();

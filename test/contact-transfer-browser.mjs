@@ -14,10 +14,13 @@ try {
     const button = name => page.getByRole('button',{name,exact:true});
     await page.locator('nav .links').getByText('联系人',{exact:true}).click();
     await button('群聊').click();
-    await page.locator('.contact-finder [aria-pressed=false]').first().click();
+    await page.locator('.contact-menu-trigger').click();
     await button('刷新列表').click();
+    await button('群聊管理器').click();
     await button('名单导入导出').click();
     const modal = page.getByRole('dialog',{name:'群聊名单导入导出'});
+    await modal.waitFor();
+    assert.equal(await modal.evaluate(el => !!el.closest('[hidden]')), false);
     const download = page.waitForEvent('download');
     await button('导出群聊名单').click();
     const path = await (await download).path();

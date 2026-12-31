@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { admin, type ReplyBlock } from '@/api/console';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -51,6 +51,17 @@ export function MessageClipboard(props: Props) {
   }, [sessionId, blocks, timer, privateChat, formats]);
   const [pending, wait] = useState(false);
   const [notice, report] = useState('');
+  const feedbackId = useId();
+  const copyButton = useRef<HTMLButtonElement>(null);
+  const pasteButton = useRef<HTMLButtonElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const previousMode = useRef(mode);
+  useLayoutEffect(() => {
+    const previous = previousMode.current;
+    previousMode.current = mode;
+    if (mode) editor.current?.focus();
+    else if (previous) (previous === 'copy' ? copyButton : pasteButton).current?.focus();
+  }, [mode]);
   function close() {
     show(undefined);
     setManual('');
@@ -107,13 +118,14 @@ export function MessageClipboard(props: Props) {
   return (
     <div className='stack'>
       <div className='actions flex-wrap'>
-        <Button size='sm' variant='outline' disabled={busy || pending || !blocks.length} onClick={copy}>
+        <Button ref={copyButton} size='sm' variant='outline' disabled={busy || pending || !blocks.length} onClick={copy}>
           复制消息
         </Button>
         {setBlocks && <Button
           size='sm'
           variant='outline'
           disabled={busy || pending}
+          ref={pasteButton}
           aria-expanded={mode === 'paste'}
           onClick={() => {
             close();
@@ -127,7 +139,9 @@ export function MessageClipboard(props: Props) {
         <>
           <small>{mode === 'copy' ? '请手动复制下方文本。' : '粘贴消息或单条指令、事件配置。只读取气泡内容，本地素材需在当前服务中存在。'}</small>
           <Textarea
+            ref={editor}
             aria-label='消息配置文本'
+            aria-describedby={notice ? feedbackId : undefined}
             rows={4}
             value={mode === 'copy' ? manual : text}
             disabled={pending}
@@ -135,7 +149,10 @@ export function MessageClipboard(props: Props) {
             onFocus={e => {
               if (mode === 'copy') e.currentTarget.select();
             }}
-            onInput={e => change(e.currentTarget.value)}
+            onInput={e => {
+              change(e.currentTarget.value);
+              report('');
+            }}
           />
           <div className='actions'>
             {mode === 'paste' && (
@@ -149,7 +166,7 @@ export function MessageClipboard(props: Props) {
           </div>
         </>
       )}
-      {notice && <small role='status'>{notice}</small>}
+      {notice && <small id={feedbackId} role='status'>{notice}</small>}
     </div>
   );
 }

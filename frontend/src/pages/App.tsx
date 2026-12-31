@@ -4,13 +4,11 @@ import { SyncAlerts } from './ContactSyncPolicy';
 import { Sidebar } from '@/components/ui/sidebar';
 import { DraftContext, useDraftGuard } from './drafts';
 import { AlertDialogProvider } from '@/components/ui/alert-dialog';
-import { CommandMenu } from '@/components/ui/command';
 import { Loading } from '@/components/ui/skeleton';
 import type { ComponentChildren } from 'preact';
 import { useErrorBoundary } from 'preact/hooks';
 import { lazy, Suspense } from 'preact/compat';
 import { Alert } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
 import {
   Send,
   MessageCircle,
@@ -23,7 +21,6 @@ import {
   Users,
   MessagesSquare,
   UserRoundCheck,
-  RefreshCw,
   ShieldCheck,
   Settings, ChartColumn,
   X,
@@ -146,10 +143,10 @@ function ConsoleApp() {
   const [connectionError, setConnectionError] = useState('');
   const commandView = useRef({ query: '', page: 0 });
   const socialViews = useRef(new Map<string, { bot: string; query: string; page: number; tools?: boolean; focusId?: string }>()).current;
-  const [reload, remount] = useState(0);
   const [filter, setFilter] = useState('');
   const [roomKey, resetRoom] = useState(0);
   const [room, setRoom] = useState(readGroup);
+  const [joinInbox, setJoinInbox] = useState(() => location.hash === '#/requests?type=join');
   const [requested, go] = useState(routeIndex);
   const [online, status] = useState(false);
   const [session, setSession] = useState<Session>();
@@ -157,13 +154,13 @@ function ConsoleApp() {
   const allowed = (i: number) => {
     if (i === 5) return can('view.recent');
     if (i === 13) return session?.administrator === true;
-    if (i === 1) return can('push.history');
-    if ((i === 8 || i === 9) && can('view.push') && (can('push.createPush') || can('push.manageRate'))) return true;
+    if (i === 1) return can('push.history') || (can('view.push') && (can('push.createPush') || can('push.manageRate')));
     return i === 0 || can('view.' + routes[i]);
   };
   const lastDirectory = useRef(8);
   if (requested === 8 || requested === 9) lastDirectory.current = requested;
   const page = allowed(requested) ? requested : 0;
+  const directoryPage = page === 10 ? (allowed(lastDirectory.current) ? lastDirectory.current : allowed(9) ? 9 : 10) : page;
   const origin = history.state?.pushOrigin;
   const hasOrigin = Number.isInteger(origin) && origin >= 0 && origin < pages.length && origin !== 1 && allowed(origin);
   const returnPage = hasOrigin ? origin : allowed(lastDirectory.current) ? lastDirectory.current : allowed(9) ? 9 : 0;
@@ -172,13 +169,6 @@ function ConsoleApp() {
   const shortcuts = [1, 8, 9, 10, 5, 7, 12, 2, 6, 4, 3, 13]
     .filter(id => allowed(id) && (id !== 9 || !allowed(8)) && (id !== 10 || (!allowed(8) && !allowed(9))))
     .slice(0, 5);
-  const searchPages = availablePages.flatMap(item => {
-    if (![8, 9, 10, 11].includes(item.id)) return [item];
-    const sections = ['好友管理', '群聊管理', '申请管理', '群管中心'];
-    return sections.flatMap((label, index) => allowed(index + 8)
-      ? [{ id: index + 8, group: '联系人', label, icon: <Icon i={index + 8} /> }]
-      : []);
-  });
   useEffect(() => {
     if (session && !allowed(requested)) {
       history.replaceState(null, '', '#/overview');
@@ -228,6 +218,13 @@ function ConsoleApp() {
     }
   });
   const [menu, showMenu] = useState<'' | '导航'>('');
+  const main = useRef<HTMLElement>(null);
+  const navigationSelected = useRef(false);
+  useLayoutEffect(() => {
+    if (menu || !navigationSelected.current) return;
+    navigationSelected.current = false;
+    main.current?.focus({ preventScroll: true });
+  }, [menu]);
   const toggleNavigation = useCallback((open: boolean) => showMenu(open ? '导航' : ''), []);
   const [state, update] = useState<State>();
   const [busy, pending] = useState(false);
@@ -268,14 +265,18 @@ function ConsoleApp() {
     document.querySelector('nav [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     window.scrollTo(0, 0);
   }, [page, session]);
-  async function navigate(i: number, status = '', group?: Group) {
+  const [chatStart, setChatStart] = useState<{key:string;room:import('@/api/contacts').Row}>();
+  async function navigate(i: number, status = '', group?: Group, chat?: typeof chatStart) {
     if (!allowed(i) || (busy && drafts.size)) return;
     if (i !== page && !(await allow())) return;
 
+    setChatStart(chat);
+    setJoinInbox(status === 'join');
+    navigationSelected.current = menu === '导航';
     showMenu('');
     if (i !== page || status) setFilter(status);
     if (page === i) window.scrollTo(0, 0);
-    const hash = i === 11 ? groupRoute(group) : '#/' + routes[i];
+    const hash = i === 11 ? groupRoute(group) : '#/' + routes[i] + (i === 10 && status === 'join' ? '?type=join' : '');
     if (location.hash !== hash) {
       const origin = i === 1 && page !== 1 ? { pushOrigin: page } : null;
       history.pushState(origin, '', hash);
@@ -289,12 +290,15 @@ function ConsoleApp() {
       const i = allowed(next) ? next : 0;
       if (next !== i) history.replaceState(null, '', '#/overview');
       const target = readGroup();
-      if (page === i && (i !== 11 || groupRoute(target) === groupRoute(room))) return;
+      const nextJoin = i === 10 && allowed(11) && location.hash === '#/requests?type=join';
+      if (page === i && nextJoin === joinInbox && (i !== 11 || groupRoute(target) === groupRoute(room))) return;
       if ((busy && drafts.size) || !(await allow())) {
         history.replaceState(null, '', page === 11 ? groupRoute(room) : '#/' + routes[page]);
         return;
       }
       showMenu('');
+      setChatStart(undefined);
+      setJoinInbox(nextJoin);
       setFilter('');
       resetRoom(n => n + 1);
       setRoom(target);
@@ -365,6 +369,7 @@ function ConsoleApp() {
                 <span>运营控制台</span>
               </div>
             }
+            bottomAction={<Theme />}
             footer={
               <>
                 {!embedded && (
@@ -386,7 +391,9 @@ function ConsoleApp() {
           />
 
           <main
-            key={reload}
+            ref={main}
+            tabIndex={-1}
+            aria-label={pages[page]}
             onFocusIn={(e) => {
               const field = e.target;
               if (!(field instanceof HTMLElement) || !field.matches('input,textarea,select')) return;
@@ -402,24 +409,6 @@ function ConsoleApp() {
                 });
             }}
           >
-            <header className='row'>
-              <h1>{pages[page]}</h1>
-              <div className='actions'>
-                <CommandMenu items={searchPages} select={navigate} />
-                <Theme />
-                {!online && <Badge variant='destructive'>服务离线</Badge>}
-                <Button
-                  disabled={busy}
-                  onClick={async () => {
-                    if (!(await allow('刷新页面'))) return;
-                    const dirty = drafts.size > 0;
-                    if ((await save('state')) && dirty) remount((v) => v + 1);
-                  }}
-                >
-                  <RefreshCw className={busy ? 'motion-safe:animate-spin' : ''} aria-hidden='true' /> 刷新
-                </Button>
-              </div>
-            </header>
             <div
               aria-label='控制台通知'
               role='region'
@@ -489,17 +478,17 @@ function ConsoleApp() {
                 {availablePages.length === 1 && <p>暂无可访问的业务页面，请联系管理员分配权限。</p>}
               </>
             )}
-            <PageBoundary key={page} name={pages[page]} home={() => navigate(0)}>
+            <PageBoundary key={page >= 8 && page <= 10 ? "contacts" : page} name={pages[page]} home={() => navigate(0)}>
               <Suspense fallback={<Loading>正在加载页面…</Loading>}>
                 {page === 2 && <Commands initialFilter={filter || 'all'} />}
                 {page === 3 && <AppCommands view={commandView.current} />}
                 {page === 4 && <Assets />}
-                {page === 5 && <Recent allow={allow} />}
+                {page === 5 && <Recent allow={allow} initial={chatStart} />}
                 {page === 1 && <PushHistory
                   destination={returnPage === 8 ? '好友列表' : returnPage === 9 ? '群聊列表' : pages[returnPage]}
                   back={() => hasOrigin ? history.back() : navigate(returnPage)}
                 />}
-                {page === 11 && <GroupAdmin key={roomKey} initialGroup={room}
+                {page === 11 && <GroupAdmin key={roomKey} {...(joinInbox ? {initialTab:1,requestsOnly:true} : {})} initialGroup={room}
                   back={allowed(9) ? () => navigate(9) : undefined}
                   changeGroup={g => {
                     history.replaceState(null, '', groupRoute(g));
@@ -508,12 +497,14 @@ function ConsoleApp() {
                 {page === 12 && <Statistics />}
                 {page === 13 && <PluginSettings key={sessionId} />}
                 {page >= 8 && page <= 10 && <Social
-                  tabs={<div className="contact-tabs" role="group" aria-label="联系人分类">
-                    {allowed(10) && <Button variant="ghost" aria-label="新朋友与新群聊" aria-pressed={page===10} onClick={() => navigate(10)}>新朋友与新群聊</Button>}
+                  openChat={allowed(5) && can('view.chat') ? (key,room)=>navigate(5,'',undefined,{key,room}) : undefined}
+                  tabs={total => <div className="contact-tabs" role="group" aria-label="联系人分类">
+                    {allowed(10) && <Button variant="ghost" aria-label="新朋友" aria-pressed={page===10 && !joinInbox} onClick={() => navigate(10)}>新朋友</Button>}
+                    {allowed(11) && <Button variant="ghost" aria-label="新群聊" aria-pressed={page===10 && joinInbox} onClick={() => navigate(allowed(10) ? 10 : 11, 'join')}>新群聊</Button>}
                     <div>{['好友','群聊'].map((label,n) => allowed(n+8) &&
-                      <Button key={label} aria-pressed={page===n+8} variant="ghost" onClick={() => navigate(n+8)}>{label}</Button>)}</div>
+                      <Button key={label} aria-label={label} aria-pressed={directoryPage===n+8} variant="ghost" onClick={() => navigate(n+8)}>{label}{directoryPage===n+8 && total != null && <span className="directory-count">{total}</span>}</Button>)}</div>
                   </div>}
-                  manageGroup={page === 9 && allowed(11) ? g => navigate(11, '', g) : undefined} views={socialViews} key={page} mode={['friends', 'groups', 'requests'][page - 8]} />}
+                  manageGroup={directoryPage === 9 && allowed(11) ? g => navigate(11, '', g) : undefined} joinInbox={page===10 && allowed(11) && joinInbox ? (platform, botId) => <Suspense fallback={<Loading>正在读取入群申请…</Loading>}><GroupAdmin key={JSON.stringify([platform,botId])} inboxAccount={{platform,botId}} initialTab={1} requestsOnly /></Suspense> : undefined} views={socialViews} key={directoryPage} showRequests={page===10 && directoryPage!==10} returnDirectory={()=>navigate(directoryPage)} mode={['friends', 'groups', 'requests'][directoryPage - 8]} />}
                 {page === 7 && <EventReplies />}
                 {page === 6 && (
                   <SavingFields>

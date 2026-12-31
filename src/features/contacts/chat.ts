@@ -108,7 +108,7 @@ export async function previews(account: Pick<Address, 'platform' | 'botId'>, con
   return items;
 }
 
-export async function history(address: Address, before: string, query = '', sender = '', around = '') {
+export async function history(address: Address, before: string, query = '', sender = '', around = '', direction = '', category = '') {
   const { chatMessages } = await sql();
   const room = roomKey(address);
   const since = Date.now() - retention;
@@ -143,6 +143,14 @@ export async function history(address: Address, before: string, query = '', send
       scanned++;
       const message = decode(row);
       cursor = message.key;
+      if (direction && message.mine !== (direction==='mine')) continue;
+      if (category) {
+        const has=(...types:string[])=>message.media?.some((item:{label:string})=>types.includes(item.label));
+        if (category==='图片/视频' && !has('图片','视频','动图')) continue;
+        if (category==='表情' && !has('表情','动图') && !/\p{Extended_Pictographic}/u.test(message.text)) continue;
+        if (category==='链接' && !/https?:\/\//i.test(message.text)) continue;
+        if ((category==='文件'||category==='语音') && !has(category)) continue;
+      }
       if (sender && message.sender !== sender) continue;
       if (needle && ![message.text, message.name, message.sender].some(value => String(value).toLowerCase().includes(needle))) continue;
       matches.push(message);

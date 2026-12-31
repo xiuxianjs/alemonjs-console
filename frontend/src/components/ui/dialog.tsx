@@ -1,10 +1,20 @@
 import type { ComponentChildren, ComponentProps } from 'preact';
-import { useLayoutEffect, useRef } from 'preact/hooks';
+import { createContext } from 'preact';
+import { createPortal } from 'preact/compat';
+import { useContext, useLayoutEffect, useRef } from 'preact/hooks';
 import { X } from 'lucide-preact';
 import { Button } from './button';
 
 type DialogSurfaceProps = Omit<ComponentProps<'dialog'>, 'onCancel' | 'open' | 'ref'> & { close: () => void };
-export function DialogSurface({ close, ...props }: DialogSurfaceProps) {
+// A menu can become hidden as soon as its action opens a modal.
+export const DialogHost = createContext<HTMLElement | null>(null);
+export function DialogSurface(props: DialogSurfaceProps) {
+  const host = useContext(DialogHost);
+  const surface = <NativeDialog {...props} />;
+  return host ? createPortal(<DialogHost.Provider value={null}>{surface}</DialogHost.Provider>, host) : surface;
+}
+
+function NativeDialog({ close, ...props }: DialogSurfaceProps) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const el = ref.current!;
@@ -38,6 +48,29 @@ export function DialogSurface({ close, ...props }: DialogSurfaceProps) {
     />
   );
 }
+type PanelHeaderProps = {
+  title: string;
+  close: () => void;
+  closeLabel?: string;
+  disabled?: boolean;
+  className?: string;
+  before?: ComponentChildren;
+  children?: ComponentChildren;
+};
+
+export function PanelHeader({ title, close, closeLabel = '关闭', disabled, before, children, className }: PanelHeaderProps) {
+  return (
+    <header data-slot="panel-header" className={className}>
+      {before}
+      <h2>{title}</h2>
+      {children}
+      <Button variant="ghost" size="icon" type="button" aria-label={closeLabel} disabled={disabled} onClick={close}>
+        <X aria-hidden="true" />
+      </Button>
+    </header>
+  );
+}
+
 export function DialogContent({ title, close, children, locked = false }: { locked?: boolean; title: string; close: () => void; children: ComponentChildren }) {
   return (
     <DialogSurface
@@ -45,12 +78,7 @@ export function DialogContent({ title, close, children, locked = false }: { lock
       aria-label={title}
       close={() => !locked && close()}
     >
-      <div className='row'>
-        <h2>{title}</h2>
-        <Button disabled={locked} type='button' variant='ghost' size='icon' aria-label='关闭' onClick={close}>
-          <X aria-hidden='true' />
-        </Button>
-      </div>
+      <PanelHeader className="row" title={title} close={close} disabled={locked} />
       {children}
     </DialogSurface>
   );
