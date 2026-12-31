@@ -55,8 +55,9 @@ async function verify(page, secret, entryUrl) {
   {
     const pluginUrl = page.url();
     await page.goto(new URL('/', pluginUrl).href);
-    await page.locator('#credential').fill(secret);
-    await text('登录').click();
+    // 框架 2.2.2 会恢复刚才登录的会话，直接验证宿主入口。
+    await page.locator('nav .links').waitFor();
+    check(!await page.locator('#credential').count(), 'framework session not restored');
     await navigate('运营控制台');
     const frame = page.frameLocator('iframe[title="运营控制台"]');
     await frame.getByRole('heading', { name: '运营概览', exact: true }).waitFor();
