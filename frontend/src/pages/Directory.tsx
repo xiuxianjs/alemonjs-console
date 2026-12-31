@@ -122,22 +122,28 @@ export default function Recent({ allow }: { allow: (title: string) => boolean | 
   const offline = !bot || bot.routingBlocked || !['ready', 'observed'].includes(bot.state);
 
   const heading = useRef<HTMLHeadingElement>(null);
+  const panel = useRef<HTMLElement>(null);
   const returnTo = useRef('');
+  const entering = useRef(false);
   const backToList = () => {
     if (room) returnTo.current = roomId(room);
     setListOnly(true);
     choose(undefined);
   };
   useLayoutEffect(() => {
+    if (room && entering.current) {
+      entering.current = false;
+      heading.current?.focus();
+    }
     if (room || !returnTo.current) return;
     const index = data?.items.findIndex(row => roomId(row) === returnTo.current);
-    const button = heading.current?.closest('[data-slot="card"]')?.querySelector<HTMLButtonElement>(`[data-room-index="${index}"]`);
+    const button = panel.current?.querySelector<HTMLButtonElement>(`[data-room-index="${index}"]`);
     returnTo.current = '';
     (button ?? heading.current)?.focus();
   }, [room, data]);
   const delivery = useDelivery({ bot, kind, query, pageRows: [], busy, wait, message, notify });
   return (
-    <Card className={room ? 'live-chat-card' : ''}>
+    <Card ref={panel} className={room ? 'live-chat-card' : ''}>
       <div className='row toolbar'>
         {room && bot ? <>
           <span className="qq-account-avatar">
@@ -242,8 +248,8 @@ export default function Recent({ allow }: { allow: (title: string) => boolean | 
                 aria-label={'打开聊天 · ' + (row.name || row.id) + ' · ' + row.id}
                 disabled={busy}
                 onClick={() => {
+                  entering.current = true;
                   choose(row);
-                  requestAnimationFrame(() => heading.current?.focus());
                 }}
               >打开聊天</Button>}
               {!row.destination && <small>缺少明确的发送目标，仅供查看</small>}
