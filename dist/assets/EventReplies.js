@@ -1,4 +1,4 @@
-import{c as e,d as a,k as s,B as l}from"./input.js";import{R as t,G as n}from"./ReplyWarnings.js";import{R as o,E as r}from"./CommandTransfer.js";import{u as i,B as c,A as m,C as p,c as d,D as v,q as u}from"./index.js";import{s as b,B as f,p as k}from"./BlockList.js";import{I as g,a as h,b as y}from"./item.js";import{E as j}from"./empty.js";import{F as w,S as N,a as C}from"./form-controls.js";import{T as x}from"./toggle-group.js";import"./bubbles.js";import"./textarea.js";import"./collection-navigation.js";
+import{c as e,d as a,k as s,B as l}from"./input.js";import{R as t,G as n}from"./ReplyWarnings.js";import{R as o,E as r}from"./CommandTransfer.js";import{u as i,B as c,A as m,C as p,c as d,D as v,s as u}from"./index.js";import{s as b,B as f,p as k}from"./BlockList.js";import{I as g,a as h,b as y}from"./item.js";import{E as j}from"./empty.js";import{F as w,S as N,a as C}from"./form-controls.js";import{T as x}from"./toggle-group.js";import"./bubbles.js";import"./textarea.js";import"./collection-navigation.js";
 /**
  * @license lucide-preact v0.468.0 - ISC
  *

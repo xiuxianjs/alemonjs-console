@@ -37,6 +37,7 @@ export type ContactTable = {
     unsafeIds: Set<string>;
     format: TableReadOptions['format'];
 };
+export declare function qqExportKind(headers: string[]): ContactBundle['kind'] | undefined;
 export declare function readContactTable(data: Uint8Array, options: TableReadOptions): Promise<ContactTable>;
 export declare const scientificId: (id: string) => boolean;
 export type ContactIssue = {
