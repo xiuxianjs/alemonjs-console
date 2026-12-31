@@ -1,0 +1,301 @@
+import { Sequelize, DataTypes as D, type Model, type ModelStatic } from 'sequelize';
+import { getSequelize } from '@alemonjs/db';
+import { createHash } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { config } from '../app/config.js';
+
+export const importCaller = (app?: string) => createHash('sha256').update(JSON.stringify([app ? 'plugin' : 'panel',app])).digest('hex');
+const primary = { type: D.STRING(64), primaryKey: true };
+const required = { allowNull: false, type: D.STRING(256) };
+const settings = { freezeTableName: true, timestamps: false, charset: 'utf8mb4', collate: 'utf8mb4_bin' };
+let startup: ReturnType<typeof open> | undefined;
+async function open() {
+  const instance = config().database?.trim();
+  // The unnamed @alemonjs/db pool belongs to the host and may already point at another database.
+  if (!instance) mkdirSync(resolve('data/alemonjs-console'), { recursive: true });
+  const dialectModule = instance ? undefined : await import('sqlite3').then((m) => m.default).catch(() => import('./local-driver.js'));
+  const db = instance
+    ? getSequelize(instance)
+    : new Sequelize({ dialect: 'sqlite', dialectModule, storage: resolve('data/alemonjs-console/console.sqlite'), logging: false });
+  function model(name: string, fields: Parameters<Sequelize['define']>[1], indexes: string[][] = []): ModelStatic<Model> {
+    return db.models[name] ?? db.define(name, fields, { ...settings, indexes: indexes.map((fields) => ({ fields })) });
+  }
+  try {
+    const sets = model(
+      'ac_directories',
+      {
+        id: { ...primary },
+        owner: D.STRING(64),
+        platform: { ...required },
+        botId: { ...required },
+        kind: D.STRING(16),
+        groupId: { ...required },
+        updatedAt: D.BIGINT,
+        partial: D.BOOLEAN,
+        digest: D.STRING(64)
+      },
+      [['owner', 'kind']]
+    );
+    const entries = model(
+      'ac_contacts',
+      {
+        pk: { ...primary },
+        directory: D.STRING(64),
+        position: D.INTEGER,
+        id: { ...required },
+        name: D.TEXT,
+        note: D.TEXT,
+        scope: D.STRING(16),
+        lastSeen: D.BIGINT,
+        count: D.BIGINT,
+        role: D.TEXT
+      },
+      [['directory', 'position']]
+    );
+    const pushSettings = model('ac_push_settings', { id: { ...primary }, payload: D.TEXT('long') });
+    const campaigns = model(
+      'ac_push_jobs',
+      {
+        id: { ...primary },
+        owner: D.STRING(64),
+        caller: D.STRING(64),
+        fingerprint: D.STRING(64),
+        state: D.STRING(20),
+        revision: D.INTEGER,
+        dueAt: D.BIGINT,
+        createdAt: D.BIGINT,
+        payload: D.TEXT('long')
+      },
+      [
+        ['state', 'dueAt'],
+        ['owner', 'createdAt'],
+        ['caller', 'createdAt']
+      ]
+    );
+    const pushes = model(
+      'ac_pushes',
+      {
+        id: { ...primary },
+        owner: D.STRING(64),
+        caller: { ...required },
+        fingerprint: D.STRING(64),
+        state: D.STRING(20),
+        createdAt: D.BIGINT
+      },
+      [['owner', 'createdAt']]
+    );
+    const events = model(
+      'ac_moderation',
+      {
+        id: { ...primary },
+        owner: D.STRING(64),
+        groupId: { ...required },
+        userId: { ...required },
+        operation: D.STRING(32),
+        caller: { ...required },
+        state: D.STRING(20),
+        createdAt: D.BIGINT,
+        seconds: D.INTEGER
+      },
+      [['owner', 'createdAt']]
+    );
+    const activity = model(
+      'ac_activity',
+      { id: { ...primary }, owner: D.STRING(64), groupKey: D.STRING(64), userId: { ...required }, name: D.TEXT, lastSeen: D.BIGINT },
+      [['groupKey', 'lastSeen']]
+    );
+    const speakers = model(
+      'ac_speakers',
+      {
+        id: { ...primary },
+        directory: D.STRING(64),
+        userId: { ...required },
+        name: D.TEXT,
+        history: D.TEXT,
+        seen: D.TEXT,
+        messages: D.BIGINT,
+        lastSeen: D.BIGINT
+      },
+      [
+        ['directory', 'lastSeen'],
+        ['directory', 'messages']
+      ]
+    );
+    const imports = model('ac_qq_imports', {
+      id: { ...primary },
+      platform: { ...required },
+      botId: { ...required },
+      groupId: { ...required },
+      actor: D.TEXT,
+      at: D.BIGINT,
+      stats: D.TEXT,
+      report: D.TEXT
+    });
+    const coverage = model('ac_activity_since', { id: { ...primary }, since: D.BIGINT });
+    const rooms = model('ac_group_index', {
+      id: { ...primary },
+      platform: { ...required },
+      botId: { ...required },
+      groupId: { ...required },
+      name: D.TEXT
+    });
+    const rules = model('ac_group_rules', {
+      id: { ...primary },
+      platform: { ...required },
+      botId: { ...required },
+      groupId: { ...required },
+      revision: D.INTEGER,
+      body: D.TEXT
+    });
+    const record = () => ({
+      id: { ...primary },
+      directory: D.STRING(64),
+      platform: { ...required },
+      botId: { ...required },
+      groupId: { ...required },
+      userId: { ...required },
+      name: D.TEXT,
+      state: D.STRING(24),
+      createdAt: D.BIGINT,
+      expiresAt: D.BIGINT,
+      updatedAt: D.BIGINT,
+      actor: { ...required },
+      detail: D.TEXT
+    });
+    const requests = model('ac_join_requests', { ...record(), flag: D.TEXT, subtype: D.STRING(16), reason: D.TEXT, filtered: D.BOOLEAN }, [
+      ['directory', 'createdAt'],
+      ['state', 'expiresAt']
+    ]);
+    const challenges = model(
+      'ac_verifications',
+      {
+        ...record(),
+        answer: D.STRING(32),
+        seen: D.TEXT,
+        progress: D.INTEGER,
+        attempts: D.INTEGER,
+        remaining: D.INTEGER,
+        remindAt: D.BIGINT,
+        penalty: D.STRING(16)
+      },
+      [
+        ['directory', 'userId', 'state'],
+        ['state', 'expiresAt']
+      ]
+    );
+    const contactJobs = model(
+      'ac_contact_jobs',
+      {
+        id: { ...primary },
+        directory: D.STRING(64),
+        caller: D.STRING(64),
+        state: D.STRING(16),
+        createdAt: D.BIGINT,
+        updatedAt: D.BIGINT,
+        processed: D.INTEGER,
+        total: D.INTEGER,
+        receipt: D.TEXT('long'),
+        payload: D.TEXT('long'),
+        fingerprint: D.STRING(64)
+      },
+      [
+        ['state', 'createdAt'],
+        ['directory', 'createdAt']
+      ]
+    );
+    const contactImports = model(
+      'ac_contact_imports',
+      {
+        caller: D.STRING(64),
+        id: { ...primary },
+        directory: D.STRING(64),
+        createdAt: D.BIGINT,
+        summary: D.TEXT('long'),
+        issues: D.TEXT('long'),
+        undo: D.TEXT('long')
+      },
+      [['directory', 'createdAt']]
+    );
+    const logs = model('ac_guard_log', { ...record(), action: D.STRING(24), seconds: D.INTEGER }, [['directory', 'createdAt']]);
+    for (const table of [
+      sets,
+      entries,
+      pushSettings,
+      contactJobs,
+      contactImports,
+      campaigns,
+      pushes,
+      events,
+      activity,
+      speakers,
+      imports,
+      coverage,
+      rooms,
+      rules,
+      requests,
+      challenges,
+      logs
+    ])
+      await table.sync();
+    // Older databases only recorded the actor inside the summary.
+    const qi = db.getQueryInterface();
+    const name = contactImports.getTableName();
+    if (!(await qi.describeTable(name)).caller) await qi.addColumn(name, 'caller', D.STRING(64));
+    for (;;) {
+      const legacy = await contactImports.findAll({where:{caller:null}, attributes:['id','summary'],limit:250});
+      if (!legacy.length) break;
+      await db.transaction(async transaction => {
+        for (const row of legacy) {
+          const { actor } = JSON.parse(String(row.get('summary')));
+          await row.update({caller:importCaller(typeof actor === 'string' && actor !== '控制台' ? actor : undefined)}, {transaction});
+        }
+      });
+    }
+    return {
+      db,
+      sets,
+      entries,
+      pushSettings,
+      contactJobs,
+      contactImports,
+      campaigns,
+      pushes,
+      events,
+      activity,
+      speakers,
+      imports,
+      coverage,
+      rooms,
+      rules,
+      requests,
+      challenges,
+      logs,
+      owned: !instance
+    };
+  } catch (e) {
+    if (!instance) await db.close();
+    throw e;
+  }
+}
+export function sql() {
+  return (startup ??= open().catch((e) => {
+    startup = undefined;
+    throw e;
+  }));
+}
+let chain = Promise.resolve();
+export function write<T>(fn: () => Promise<T>) {
+  const task = chain.then(fn);
+  chain = task.then(
+    () => {},
+    () => {}
+  );
+  return task;
+}
+export async function close() {
+  await chain;
+  const pool = await startup;
+  startup = undefined;
+  if (pool?.owned) await pool.db.close();
+}

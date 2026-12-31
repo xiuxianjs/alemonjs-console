@@ -1,0 +1,37 @@
+// ALemonX workbench surfaces and semantic colors. Illustration and user canvases keep their own palettes.
+:root {
+  color-scheme: light;
+  --page: #f8f8f6;
+  --card: #ffffff;
+  --rail: #e9e7e2;
+  --field: #f6f5f2;
+  --hover: #d8d5ce;
+  --ink: #27231e;
+  --dim: #665e51;
+  --accent: #8e4b13;
+  --active: #f8ecde;
+  --on: #fff;
+  --good: #2c7a4b;
+  --ok: #edf7f0;
+  --bad: #b23a3a;
+  --err: #fdefef;
+  --link: #215ed8;
+}
+[data-theme='dark'] {
+  color-scheme: dark;
+  --page: #191917;
+  --card: #232321;
+  --rail: #363632;
+  --field: #373128;
+  --hover: #4a4033;
+  --ink: #f3ede1;
+  --dim: #b4a795;
+  --accent: #edb77e;
+  --active: #463325;
+  --on: #2d2015;
+  --good: #7cc99b;
+  --ok: #16271c;
+  --bad: #e89487;
+  --err: #331b18;
+  --link: #94baff;
+}

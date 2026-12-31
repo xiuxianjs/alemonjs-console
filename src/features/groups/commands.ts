@@ -1,0 +1,435 @@
+import { support } from '../groups/support.js';
+import { canUndo } from './mutes.js';
+import { takeButton, transport, getGroupCard, type Card } from './cards.js';
+import { getNicknameHistory } from './stats.js';
+import { getJoinPolicy, setJoinPolicy } from './policy.js';
+import { restartVerification, bypassVerification } from './engine.js';
+import { getGroupInfo, getGroupBotInfo, recallGroupReply } from './details.js';
+import { groupStats } from './legacy.js';
+import { update, type Rules } from './rules.js';
+import { randomUUID } from 'node:crypto';
+import { useMention } from 'alemonjs';
+import { hash, validId } from '../../infrastructure/storage.js';
+import { available, refreshGroup } from '../contacts/worker.js';
+import { platform } from '../../infrastructure/platform.js';
+import { groupPlatform, type Event } from './platform.js';
+import { directory, settings, type Group } from './rules.js';
+import { apply, exempt } from './guard.js';
+import { getGroupMuteState, checkGroupPermission, setGroupAccess, platformAction, listPlatformBlacklist } from './access.js';
+import { previewCleanup, resolveCleanup } from './cleanup.js';
+import { records, decide } from './records.js';
+const indexes = new Map<string, { until: number; ids: Map<number, string> }>();
+function saveIndex(key: string, offset: number, ids: string[]) {
+  if (indexes.size >= 1000) indexes.delete(indexes.keys().next().value!);
+  indexes.set(key, { until: Date.now() + 300000, ids: new Map(ids.map((id, i) => [offset + i + 1, id])) });
+}
+function lookup(key: string, n: number) {
+  const entry = indexes.get(key),
+    id = entry?.ids.get(n);
+  if (!entry || entry.until <= Date.now() || !id) throw Error('编号无效，请先重新查看本群列表');
+  return id;
+}
+const seen = new Map<string, number>();
+export function resetChat() {
+  indexes.clear();
+  clearWords.clear();
+  seen.clear();
+}
+const clearWords = new Map<string, { revision: number; until: number; code: string }>();
+export function getGroupHelp(g: Group) {
+  return {
+    text:
+      !support(g.platform).managed && support(g.platform).events
+        ? [
+            '群管统计' + (support(g.platform).recall ? '、撤回' : '') + (support(g.platform).room ? '' : '、群信息、成员、刷新成员'),
+            ...(support(g.platform).joinEvents
+              ? ['进群验证、验证状态、绕过验证 ID' + (!support(g.platform).room || support(g.platform).memberInfo ? '、重新验证 ID' : '')]
+              : []),
+            '面板、发言榜、潜水榜、查昵称、违禁词、刷屏设置',
+            ...(support(g.platform).approval ? ['入群申请、同意 申请编号、拒绝 申请编号'] : [])
+          ].join('\n')
+        : support(g.platform).managed
+        ? help
+            .filter((line) => support(g.platform).official || !line.startsWith('平台黑名单'))
+            .map((line) => (support(g.platform).official ? line : line.replace('、自动审批 开启或关闭', '')))
+            .join('\n')
+        : '当前平台仅支持资料查询'
+  };
+}
+const help = [
+  '群信息、群管统计、撤回、开关 开/关、违禁词 添加/删除/清空、刷屏设置 10 8 600',
+  '进群验证 开/关、验证状态、重新验证 ID、绕过验证 ID',
+  '面板、发言榜 7、潜水榜 7、查昵称 ID、自动审批、自动审批 开启或关闭',
+  '群管帮助 · 管理指令请加 /群管 前缀',
+  '禁言 ID 10m、解禁 ID、踢人 ID、全员禁言、解除全员禁言、禁言状态',
+  '拉黑 ID、解除拉黑 ID、黑名单、管理员、授权 ID、撤权 ID',
+  '平台黑名单、平台拉黑 ID、平台解除拉黑 ID',
+  '成员、刷新成员、入群申请、同意 申请编号、拒绝 申请编号 理由',
+  '清理30天未发言的人、清理从未发言的人、确认清理 预览码、取消清理 预览码'
+];
+function seconds(value = '10m') {
+  const m = /^(\d+)(s|m|h|d|秒|分钟|小时|天)?$/.exec(value);
+  if (!m) throw Error('时长格式无效');
+  const n =
+    Number(m[1]) * ({ s: 1, m: 60, h: 3600, d: 86400, 秒: 1, 分钟: 60, 小时: 3600, 天: 86400 } as Record<string, number>)[m[2] || 's'];
+  if (n < 1 || n > 2592000) throw Error('时长应为 1 秒至 30 天');
+  return n;
+}
+async function resolve(g: Group, e: Event, args: string[], index: string) {
+  let id = args.shift() || '';
+  if (!id || id.startsWith('@') || id.startsWith('<@')) {
+    const ids = (await useMention(e as any)[0].find()).data?.map((x) => x.UserId).filter((x) => x !== g.botId);
+    if ((ids?.length || 0) > 1) throw Error('请只指定一名成员');
+    if (ids?.length === 1) return String(ids[0]);
+    if (!/^@[\w-]+$/.test(id)) throw Error('请指定一名成员');
+    id = id.slice(1);
+  }
+  if (/^#\d+$/.test(id)) return lookup(index, Number(id.slice(1)));
+  if (/[^\w-]/.test(id)) {
+    const { rows, partial } = await platform.fetchList(g, 'members', g.groupId, undefined, true);
+    const matches = rows.filter((x) => x.name === id);
+    if (partial || matches.length !== 1) throw Error('名称不唯一或不存在，请使用 ID');
+    id = matches[0].id;
+  }
+  if (!validId(id)) throw Error('请提供成员 ID');
+  return id;
+}
+export async function handleChat(g: Group, u: string, e: Event, buttonKey?: string) {
+  const raw = String(e.MessageText || '')
+    .trim()
+    .replace(/^[#/]群成员(?=\s|$)/, '/群管成员')
+    .replace(/^[#/](群信息|入群申请|进群验证|(?:查看|清理)(?:从未|\d+天未)发言的人)(?=\s|$)/, '/群管$1');
+  const match = /^[#/]?群管\s*(\S*)\s*(.*)$/u.exec(raw);
+  if (!match) return false;
+  const actor = 'chat:' + u,
+    cmd = match[1],
+    args = match[2] ? match[2].split(/\s+/) : [],
+    msg = String(buttonKey || e.MessageId || randomUUID());
+  const key = hash(directory(g), u, msg);
+  const memberIndex = hash(directory(g), u, 'members'),
+    requestIndex = hash(directory(g), u, 'requests');
+  if (seen.has(key)) return true;
+  seen.set(key, Date.now());
+  if (seen.size > 2000) seen.delete(seen.keys().next().value!);
+  const { revision, rules } = settings(g);
+  const current = () => settings(g).revision === revision && available(g);
+  const permission = async () => {
+    if (!current()) return '';
+    if (e.IsMaster === true) return 'owner';
+    const auth = await checkGroupPermission({ ...g, userId: u });
+    if (auth.canGrant) return 'owner';
+    if (auth.canManage) return 'admin';
+    return '';
+  };
+  let card: Card | undefined;
+  let muteId: string | undefined;
+  async function run() {
+    if (!cmd || cmd === '帮助') {
+      if (rules.cards && args[0] !== '文字') card = await getGroupCard({ ...g, view: 'help' });
+      return getGroupHelp(g).text;
+    }
+    if (cmd === '我的openid') return u;
+    const profile = support(g.platform);
+    if (!profile.managed && /^(禁言|解禁|踢人|全员禁言|解除全员禁言|平台|清理|确认清理|取消清理)/.test(cmd))
+      return '此操作未开放聊天指令，请查看群管中心的平台能力';
+    if (!profile.approval && ['入群申请', '同意', '通过', '拒绝', '自动审批', '黑名单', '拉黑', '解除拉黑'].includes(cmd))
+      return '当前平台不支持申请管理';
+    const auth = await permission();
+    if (!auth || !current()) return '没有本群管理权限';
+    if (buttonKey) {
+      const shortcut = takeButton(g, u, buttonKey, true);
+      if (!shortcut) return '按钮已失效';
+      muteId = shortcut.muteId;
+    }
+    if (rules.ownerApproval && auth !== 'owner' && ['入群申请', '同意', '通过', '拒绝'].includes(cmd))
+      return '本群仅群主或机器人主人可以审批';
+    const save = async (patch: Partial<Rules>) => update({ ...g, revision, patch, confirm: true }, actor);
+    if (cmd === '撤回') return (await recallGroupReply({ ...g, confirm: true }, actor)).state;
+    if (cmd === '统计' || cmd === '群管统计') {
+      const s = await groupStats(g);
+      return (
+        '禁言 ' +
+        s.muted +
+        ' · 移出 ' +
+        s.kicked +
+        ' · 撤回 ' +
+        s.recalled +
+        ' · 通过 ' +
+        s.approved +
+        ' · 拒绝 ' +
+        s.rejected +
+        ' · 验证成功 ' +
+        s.verified
+      );
+    }
+    if (cmd === '群信息') {
+      const [info, bot, stats] = await Promise.all([
+        getGroupInfo(g).catch(() => null),
+        getGroupBotInfo(g).catch(() => null),
+        groupStats(g)
+      ]);
+      card = {
+        title: info?.name || '群信息',
+        subtitle: '群 ' + g.groupId,
+        rows: [
+          { label: '成员人数', value: info && info.memberCount >= 0 ? String(info.memberCount) : '平台未提供' },
+          { label: '我的权限', value: auth === 'owner' ? '群主或主人' : '管理员' },
+          { label: '机器人角色', value: bot?.role || '未知' },
+          { label: '自动群管', value: rules.guard ? '已开启' : '已关闭' },
+          { label: '累计禁言 / 移出', value: stats.muted + ' / ' + stats.kicked }
+        ],
+        buttons: [
+          { title: '群管面板', command: '面板' },
+          { title: '查看成员', command: '成员' }
+        ]
+      };
+      return [card.title, card.subtitle, ...card.rows.map((r) => r.label + ' ' + r.value)].join('\n');
+    }
+    if (['开关', '进群验证', '开启验证', '关闭验证'].includes(cmd)) {
+      const flag = cmd === '开关' ? 'guard' : 'verify';
+      const val = cmd === '开启验证' ? '开' : cmd === '关闭验证' ? '关' : args[0];
+      if (!val)
+        return flag === 'guard'
+          ? '自动群管' + (rules.guard ? '已开启' : '已关闭') + ' · 违禁词 ' + rules.words.length + ' 条'
+          : '入群验证' + (rules.verify ? '已开启' : '已关闭') + ' · ' + rules.timeout + ' 秒 · ' + rules.attempts + ' 次';
+      if (!['开启', '关闭', '开', '关'].includes(val)) return '请指定开或关';
+      await save({ [flag]: val.startsWith('开') });
+      return (flag === 'guard' ? '自动群管' : '入群验证') + (val.startsWith('开') ? '已开启' : '已关闭');
+    }
+    if (cmd === '违禁词') {
+      const [operation, ...parts] = args,
+        word = parts.join(' '),
+        key = hash(directory(g), u);
+      if (!operation) return rules.words.join('、') || '未设置违禁词';
+      if (operation === '清空') {
+        const code = randomUUID().slice(0, 8);
+        if (clearWords.size >= 500) clearWords.delete(clearWords.keys().next().value!);
+        clearWords.set(key, { revision, until: Date.now() + 300000, code });
+        return '五分钟内发送 /群管违禁词 确认清空 ' + code;
+      }
+      if (operation === '确认清空') {
+        const saved = clearWords.get(key);
+        if (!saved || saved.until <= Date.now() || saved.revision !== revision || word !== saved.code) return '确认码无效或列表已变更';
+        clearWords.delete(key);
+        await save({ words: [] });
+        return '本群违禁词已清空';
+      }
+      if (!word || !['添加', '删除'].includes(operation)) return '请指定添加或删除及词条';
+      await save({ words: operation === '添加' ? [...rules.words, word] : rules.words.filter((w) => w !== word) });
+      return '本群违禁词已更新';
+    }
+    if (cmd === '刷屏设置') {
+      if (!args.length) return rules.floodSeconds + ' 秒内允许 ' + rules.floodCount + ' 条，禁言 ' + rules.floodMute + ' 秒';
+      if (args.length !== 3 || !args.every((x) => /^\d+$/.test(x))) return '格式为 /群管刷屏设置 10 8 600';
+      const [floodSeconds, floodCount, floodMute] = args.map(Number);
+      await save({ floodSeconds, floodCount, floodMute });
+      return '本群刷屏设置已更新';
+    }
+    if (cmd === '验证状态') {
+      const [pending, review, scheduled] = await Promise.all(
+        ['pending', 'review', 'scheduled'].map((state) => records('challenges', { ...g, state, limit: 10 }))
+      );
+      return (
+        [...pending.items, ...review.items, ...scheduled.items]
+          .map(
+            (x) =>
+              x.name +
+              ' ' +
+              x.userId +
+              ' ' +
+              (x.state === 'review'
+                ? '需人工复核'
+                : '剩余 ' + Math.max(0, Math.ceil((x.expiresAt - Date.now()) / 1000)) + ' 秒 / ' + x.remaining + ' 次')
+          )
+          .join('\n') || '没有待验证成员'
+      );
+    }
+    if (cmd === '重新验证' || cmd === '绕过验证') {
+      const userId = await resolve(g, e, args, memberIndex);
+      if (userId === u || !current()) return '不可操作此成员';
+      const r = await (cmd === '重新验证' ? restartVerification : bypassVerification)({ ...g, userId, confirm: true }, actor);
+      return r.state === 'passed' ? '已人工放行' : r.state === 'pending' ? '已重新发送验证题' : '发题未确认，请人工复核';
+    }
+    if (cmd === '自动审批' && args.length) {
+      if (auth !== 'owner') return '仅群主或机器人主人可调整平台自动审批';
+      if (!['开启', '关闭', '开', '关'].includes(args[0])) return '请使用 /群管自动审批 开启 或 关闭';
+      const old = await getJoinPolicy(g);
+      if (!current()) return '权限已变更';
+      await setJoinPolicy({ ...g, id: old.id, enabled: args[0].startsWith('开'), confirm: true });
+    }
+    if (['面板', '发言榜', '潜水榜', '自动审批'].includes(cmd)) {
+      const view = cmd === '面板' || cmd === '群信息' ? 'panel' : cmd === '自动审批' ? 'policy' : cmd === '发言榜' ? 'ranking' : 'inactive';
+      card = await getGroupCard({ ...g, view, days: view === 'panel' || view === 'policy' ? 7 : Number(args[0] || 7) });
+      return [card.title, card.subtitle, ...card.rows.map((x, i) => i + 1 + '. ' + x.label + ' ' + x.value)].join('\n');
+    }
+    if (cmd === '查昵称') {
+      const userId = await resolve(g, e, args, memberIndex);
+      const history = await getNicknameHistory({ ...g, userId });
+      if (!history.items.length) return history.enabled ? '尚未记录该成员昵称' : '发言与昵称统计未开启';
+      return [
+        userId,
+        ...history.items.slice(0, 10).map((x) => (x.at ? new Date(x.at).toLocaleString('zh-CN') : '旧版导入') + ' ' + x.name)
+      ].join('\n');
+    }
+    const page = Math.max(1, Number(args[0]) || 1),
+      offset = (page - 1) * 20;
+    if (cmd === '管理员' || cmd === '黑名单')
+      return (
+        cmd +
+        ' · 第 ' +
+        page +
+        ' 页\n' +
+        ((cmd === '管理员' ? rules.admins : rules.blacklist).slice(offset, offset + 20).join('\n') || '空')
+      );
+    if (cmd === '平台黑名单')
+      return (
+        (await listPlatformBlacklist({ ...g, after: args[0] })).items.map((x) => x.name + ' ' + x.userId).join('\n') || '平台黑名单为空'
+      );
+    if (cmd === '禁言状态') {
+      const state = await getGroupMuteState(g);
+      return [
+        '全员禁言 ' + ({ none: '关闭', always: '开启', schedule: '定时' }[state.mode] || '未知'),
+        ...state.members.slice(offset, offset + 20).map((x) => x.name + ' ' + x.userId + ' ' + x.expiresAt)
+      ].join('\n');
+    }
+    if (cmd === '刷新成员') {
+      indexes.delete(memberIndex);
+      refreshGroup(g, g.groupId);
+      return '已请求刷新成员';
+    }
+    if (cmd === '成员') {
+      const { rows } = await platform.fetchList(g, 'members', g.groupId, undefined, true);
+      saveIndex(
+        memberIndex,
+        offset,
+        rows.slice(offset, offset + 20).map((x) => x.id)
+      );
+      return (
+        rows
+          .slice(offset, offset + 20)
+          .map((x, i) => '#' + (offset + i + 1) + ' ' + x.name + ' ' + x.id)
+          .join('\n') || '暂无成员'
+      );
+    }
+    if (cmd === '入群申请') {
+      const r = await records('requests', { ...g, state: 'pending', limit: 10, offset: (page - 1) * 10 });
+      saveIndex(
+        requestIndex,
+        (page - 1) * 10,
+        r.items.map((x) => x.id)
+      );
+      if (page === 1 && r.items.length)
+        card = {
+          title: '入群申请',
+          subtitle: '待审批 ' + r.total + ' 人 · 操作前请核对申请人',
+          rows: r.items.map((x) => ({ label: x.name, value: x.userId })),
+          buttons: !rules.requestButtons
+            ? []
+            : r.items.slice(0, 5).flatMap((x, i) => [
+                { title: '同意 ' + (i + 1), command: '同意 ' + x.id },
+                { title: '拒绝 ' + (i + 1), command: '拒绝 ' + x.id }
+              ])
+        };
+      return r.items.map((x, i) => String((page - 1) * 10 + i + 1) + ' ' + x.name + ' ' + x.userId).join('\n') || '暂无待审批申请';
+    }
+    if (['同意', '通过', '拒绝'].includes(cmd))
+      return (
+        await decide(
+          {
+            ...g,
+            id: /^\d{1,8}$/.test(args[0]) ? lookup(requestIndex, Number(args[0])) : args[0],
+            approve: cmd !== '拒绝',
+            reason: args.slice(1).join(' '),
+            confirm: true
+          },
+          actor
+        )
+      ).state;
+    const clean = /^(?:查看|清理)(从未|\d+天未)发言的人$/.exec(cmd);
+    if (clean) {
+      const plan = await previewCleanup({ ...g, days: clean[1] === '从未' ? 0 : parseInt(clean[1]) || -1 }, actor);
+      return [
+        '符合条件 ' + plan.total + ' 人，本批 ' + plan.items.length + ' 人',
+        ...plan.items.map((x) => x.name + ' ' + x.userId),
+        plan.items.length ? '/群管确认清理 ' + plan.id + '\n五分钟内有效，取消请发 /群管取消清理 ' + plan.id : ''
+      ].join('\n');
+    }
+    if (cmd === '确认清理' || cmd === '取消清理') {
+      const result = await resolveCleanup(
+        { ...g, id: args[0], execute: cmd === '确认清理', confirm: true },
+        actor,
+        async () => !!(await permission())
+      );
+      return result.cancelled ? '已取消清理' : result.items.map((x) => x.userId + ' ' + x.state).join('\n');
+    }
+    if (cmd === '全员禁言' || cmd === '解除全员禁言')
+      return (await platformAction({ ...g, action: cmd === '全员禁言' ? 'muteAll' : 'unmuteAll', requestId: key, confirm: true }, actor))
+        .state;
+    if (!['授权', '撤权', '拉黑', '解除拉黑', '平台拉黑', '平台解除拉黑', '禁言', '解禁', '踢人'].includes(cmd))
+      return getGroupHelp(g).text;
+    const target = await resolve(g, e, args, memberIndex);
+    if (target === u || target === g.botId || !current()) throw Error('无法操作此成员');
+    if (cmd === '授权' || cmd === '撤权') {
+      if (auth !== 'owner') return '仅群主或机器人主人可授权';
+      await setGroupAccess({ ...g, list: 'admins', userId: target, enabled: cmd === '授权', revision, confirm: true }, actor);
+      return '本群管理员已更新';
+    }
+    if (cmd.startsWith('平台'))
+      return (
+        await platformAction({ ...g, action: cmd === '平台拉黑' ? 'ban' : 'unban', userId: target, requestId: key, confirm: true }, actor)
+      ).state;
+    if (cmd === '解除拉黑') {
+      await setGroupAccess({ ...g, list: 'blacklist', userId: target, enabled: false, revision, confirm: true }, actor);
+      return '已解除本群拉黑';
+    }
+    if (exempt(g, target)) return '受保护成员';
+    if (cmd === '拉黑') {
+      if (!['member', 'normal', 'ordinary', '成员'].includes(await groupPlatform.role(g, target))) return '无法确认普通成员身份';
+      await setGroupAccess({ ...g, list: 'blacklist', userId: target, enabled: true, revision, confirm: true }, actor);
+    }
+    const action = cmd === '禁言' ? 'mute' : cmd === '解禁' ? 'unmute' : 'kick';
+    const state = await apply(
+      g,
+      target,
+      target,
+      cmd,
+      action,
+      action === 'mute' ? seconds(args[0]) : 0,
+      key,
+      e,
+      () => (cmd === '拉黑' ? settings(g).rules.blacklist.includes(target) : current() && (!muteId || canUndo(g, target, muteId))),
+      actor
+    );
+    if ((state === 'confirmed' && cmd === '禁言') || cmd === '拉黑') {
+      const undo = cmd === '禁言' ? '解禁' : '解除拉黑';
+      card = {
+        title: cmd === '禁言' ? '已禁言' : '已加入本地黑名单',
+        subtitle: '群 ' + g.groupId,
+        rows: [
+          { label: '成员', value: target },
+          { label: cmd === '禁言' ? '禁言结果' : '移出结果', value: state === 'confirmed' ? '已确认' : '请核实' }
+        ],
+        buttons: [{ title: undo, command: undo + ' ' + target, muteId: cmd === '禁言' ? key : undefined }]
+      };
+    }
+    return (cmd === '拉黑' ? '已加入本群黑名单，移出结果 ' : cmd + ' ') + state;
+  }
+  let reply: string;
+  try {
+    reply = await run();
+    const states: Record<string, string> = {
+      confirmed: '平台已确认',
+      unconfirmed: '结果未确认，请核实平台',
+      skipped: '已跳过',
+      duplicate: '已处理',
+      approved: '已同意',
+      rejected: '已拒绝'
+    };
+    reply = reply.replace(/\b(confirmed|unconfirmed|skipped|duplicate|approved|rejected)\b/g, (x) => states[x]);
+  } catch (err) {
+    reply = err instanceof Error && /^[\u4e00-\u9fa5]/.test(err.message) ? err.message : '操作失败，请检查权限和处置记录';
+  }
+  if (card && rules.cards && settings(g).rules.cards) await transport.send(g, card, e, u);
+  else await groupPlatform.say(g, reply, e);
+  return true;
+}

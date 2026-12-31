@@ -1,0 +1,41 @@
+export type Bot = { Platform: string; BotId: string; key: string; features: string[]; state: string };
+export type Row = {
+  server?: boolean;
+  manual?: boolean;
+  id: string;
+  name: string;
+  note: string;
+  scope?: 'group' | 'user';
+  lastSeen?: number;
+  count?: number;
+};
+export type Snapshot = { updatedAt: number; partial?: boolean; items: Row[]; total: number; recentEnabled: boolean };
+export async function contacts<T>(
+  sessionId: string,
+  kind: string,
+  bot?: Bot,
+  sync = false,
+  search = '',
+  page = 0,
+  groupId = '',
+  all = false
+): Promise<T> {
+  const query = new URLSearchParams({
+    kind,
+    groupId,
+    all: all ? '1' : '0',
+    platform: bot?.Platform ?? '',
+    botId: bot?.BotId ?? '',
+    search,
+    offset: String(page * 30),
+    limit: '30'
+  });
+  const res = await fetch('./api/contacts?' + query, {
+    method: sync ? 'POST' : 'GET',
+    headers: { 'X-Panel-Session': sessionId },
+    signal: AbortSignal.timeout(45000)
+  });
+  const result = await res.json();
+  if (!res.ok) throw Error(result.message || '通讯录加载失败');
+  return result.data;
+}

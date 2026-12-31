@@ -1,0 +1,187 @@
+import { createFileStore } from '@alemonjs/db';
+import { createHash } from 'node:crypto';
+import { Op, fn, col, where, type Transaction } from 'sequelize';
+import { sql, write } from './sql.js';
+
+export type Account = { platform: string; botId: string };
+export type Kind = 'friends' | 'groups' | 'recent' | 'members';
+export type Contact = {
+  id: string;
+  name: string;
+  note: string;
+  server?: boolean;
+  manual?: boolean;
+  role?: string;
+  joinedAt?: number;
+  protected?: boolean;
+  scope?: 'user' | 'group';
+  lastSeen?: number;
+  count?: number;
+};
+export type Snapshot = Account & { kind: Kind; groupId?: string; partial?: boolean; updatedAt: number; items: Contact[] };
+export function validId(v: unknown): v is string {
+  return typeof v === 'string' && !!v && v.trim() === v && v.length <= 256 && !v.includes('\0');
+}
+export function account(value: unknown): Account {
+  const { platform, botId } = (value ?? {}) as Account;
+  if (!validId(platform) || !validId(botId)) throw Error('缺少平台或机器人 ID');
+  return { platform, botId };
+}
+export function hash(...values: unknown[]) {
+  return createHash('sha256').update(JSON.stringify(values)).digest('hex');
+}
+export const owner = (a: Account) => hash(a.platform, a.botId);
+export function key(a: Account, kind: Kind, groupId = '') {
+  if (kind === 'members' && !validId(groupId)) throw Error('缺少群 ID');
+  return hash(a.platform, a.botId, kind, kind === 'members' ? groupId : '');
+}
+function contact(row: Record<string, unknown>): Contact {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    note: String(row.note),
+    ...(row.role ? { role: String(row.role) } : {}),
+    ...(row.scope ? { scope: row.scope as Contact['scope'] } : {}),
+    ...(row.lastSeen != null ? { lastSeen: Number(row.lastSeen) } : {}),
+    ...(row.count != null ? { count: Number(row.count) } : {})
+  };
+}
+export async function read(a: Account, kind: Kind, groupId = '', transaction?: Transaction): Promise<Snapshot> {
+  const { sets, entries } = await sql(),
+    id = key(a, kind, groupId);
+  const meta = await sets.findByPk(id, { transaction });
+  const items = meta
+    ? (await entries.findAll({ where: { directory: id }, order: [['position', 'ASC']], transaction })).map((m) => contact(m.get()))
+    : [];
+  return {
+    ...account(a),
+    kind,
+    ...(kind === 'members' ? { groupId } : {}),
+    updatedAt: Number(meta?.get('updatedAt') ?? 0),
+    partial: !!meta?.get('partial'),
+    items
+  };
+}
+
+export async function withActivity(a: Account, groupId: string, items: Contact[]) {
+  if (!items.length) return items;
+  const { activity } = await sql();
+  const map = new Map<string, number>();
+  for (let i = 0; i < items.length; i += 400) {
+    const rows = await activity.findAll({
+      where: { groupKey: key(a, 'members', groupId), userId: { [Op.in]: items.slice(i, i + 400).map((x) => x.id) } }
+    });
+    for (const row of rows) map.set(String(row.get('userId')), Number(row.get('lastSeen')));
+  }
+  return items.map((r) => (map.has(r.id) ? { ...r, lastSeen: map.get(r.id) } : r));
+}
+export async function page(a: Account, kind: Kind, groupId: string, search: string, offset: number, limit: number) {
+  const { sets, entries, db } = await sql(),
+    directory = key(a, kind, groupId);
+  const q = search.trim().toLowerCase();
+  // Avoid treating % and _ in a nickname as SQL wildcards.
+  const matches = q
+    ? {
+        [Op.or]: ['id', 'name', 'note'].map((field) =>
+          where(fn(db.getDialect() === 'postgres' ? 'strpos' : 'instr', fn('lower', col(field)), q), Op.gt, 0)
+        )
+      }
+    : {};
+  const meta = await sets.findByPk(directory);
+  const { rows, count } = await entries.findAndCountAll({ where: { directory, ...matches }, order: [['position', 'ASC']], offset, limit });
+  const items = rows.map((row) => contact(row.get()));
+  return {
+    ...a,
+    kind,
+    ...(kind === 'members' ? { groupId } : {}),
+    total: count,
+    offset,
+    limit,
+    updatedAt: Number(meta?.get('updatedAt') ?? 0),
+    partial: !!meta?.get('partial'),
+    items: kind === 'members' ? await withActivity(a, groupId, items) : items
+  };
+}
+export async function getMember(a: Account, groupId: string, userId: string) {
+  const { sets, entries } = await sql(),
+    directory = key(a, 'members', groupId);
+  const meta = await sets.findByPk(directory);
+  const row = await entries.findByPk(hash(directory, undefined, userId));
+  return { updatedAt: Number(meta?.get('updatedAt') ?? 0), partial: !!meta?.get('partial'), target: row ? contact(row.get()) : undefined };
+}
+export async function save(data: Snapshot, onlyMissing = false) {
+  const { db, sets, entries, activity } = await sql();
+  const a = account(data),
+    { kind, groupId = '', updatedAt, partial = false } = data,
+    id = key(a, kind, groupId);
+  return write(() =>
+    db.transaction(async (transaction) => {
+      const prior = await sets.findByPk(id, { transaction });
+      if (onlyMissing && prior) return data;
+      if (partial) {
+        const seen = new Set(data.items.map((x) => x.id));
+        const previous = await read(a, kind, groupId, transaction);
+        data = { ...data, items: [...data.items, ...previous.items.filter((x) => !seen.has(x.id))] };
+      }
+      const digest = hash(data.items);
+      await sets.upsert({ id, owner: owner(a), ...a, kind, groupId, updatedAt, partial, digest }, { transaction });
+      if (prior?.get('digest') !== digest) {
+        await entries.destroy({ where: { directory: id }, transaction });
+        const values = data.items.map((r, position) => ({
+          pk: hash(id, r.scope, r.id),
+          directory: id,
+          position,
+          id: r.id,
+          name: r.name,
+          note: r.note,
+          role: r.role,
+          scope: r.scope,
+          lastSeen: r.lastSeen,
+          count: r.count
+        }));
+        for (let i = 0; i < values.length; i += 250) await entries.bulkCreate(values.slice(i, i + 250), { transaction });
+      }
+      if (kind === 'groups' && !partial) {
+        const active = new Set(data.items.map((x) => x.id));
+        const stale = (await sets.findAll({ where: { owner: owner(a), kind: 'members' }, transaction }))
+          .filter((m) => !active.has(String(m.get('groupId'))))
+          .map((m) => m.get('id') as string);
+        for (let i = 0; i < stale.length; i += 200) {
+          const ids = stale.slice(i, i + 200);
+          await entries.destroy({ where: { directory: { [Op.in]: ids } }, transaction });
+          await sets.destroy({ where: { id: { [Op.in]: ids } }, transaction });
+          await activity.destroy({ where: { groupKey: { [Op.in]: ids } }, transaction });
+        }
+      }
+      return data;
+    })
+  );
+}
+export async function savedAccounts() {
+  const { sets } = await sql();
+  const rows = await sets.findAll({ attributes: ['platform', 'botId'], group: ['platform', 'botId'] });
+  return rows.map((row) => account(row.get()));
+}
+export async function migrateLegacy() {
+  const store = createFileStore('alemonjs-console');
+  if (!(await store.exists('accounts'))) return;
+  const { sets } = await sql();
+  for (const file of await store.readdir('accounts')) {
+    if (!/^[a-f0-9]{64}\.json$/.test(file)) continue;
+    const a = account(JSON.parse(await store.readFile('accounts/' + file, 'utf8')));
+    for (const kind of ['friends', 'groups', 'recent'] as const) {
+      const path = hash(a.platform, a.botId, kind) + '.json';
+      if ((await sets.findByPk(key(a, kind))) || !(await store.exists(path))) continue;
+      const old = JSON.parse(await store.readFile(path, 'utf8'));
+      if (
+        old.kind !== kind ||
+        old.platform !== a.platform ||
+        old.botId !== a.botId ||
+        !Array.isArray(old.items) ||
+        !old.items.every((x: Contact) => validId(x.id))
+      )
+        throw Error('旧版快照格式异常');
+      await save(old, true);
+    }
+  }
+}

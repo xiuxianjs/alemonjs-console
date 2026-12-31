@@ -1,0 +1,446 @@
+import {
+  listCommunityMembers,
+  communityAction,
+  communityActions,
+  listGroupChannels,
+  listGroupRoles,
+  searchGroupMembers
+} from './community.js';
+import { support, isChannel } from './support.js';
+import { config } from '../../app/config.js';
+import { mayManage } from '../moderation/index.js';
+import { group, settings, update, defaults, type Group } from './rules.js';
+import { syncJoinRequests, records, decide, knownGroups, type Filter } from './records.js';
+import { review } from './engine.js';
+
+import {
+  getGroupMuteState,
+  checkGroupPermission,
+  getGroupAccess,
+  setGroupAccess,
+  listPlatformBlacklist,
+  platformAction
+} from './access.js';
+import { previewCleanup, resolveCleanup } from './cleanup.js';
+import { listSpeakers, getNicknameHistory } from './stats.js';
+import { getGroupCard, sendGroupCard } from './cards.js';
+import { getJoinPolicy, setJoinPolicy } from './policy.js';
+import { getGroupCapabilities } from './capabilities.js';
+import { getGroupHelp } from './commands.js';
+import { getGroupInfo, getGroupBotInfo, getGroupMember, refreshGroupMembers, recallGroupReply } from './details.js';
+import { groupStats, listLegacyGroups, previewLegacyGroup, importLegacyGroup } from './legacy.js';
+import { restartVerification, bypassVerification } from './engine.js';
+export const operations = {
+  listCommunityMembers,
+  communityAction,
+  listGroupRoles,
+  listGroupChannels,
+  searchGroupMembers,
+  syncJoinRequests,
+  getGroupCapabilities,
+  getGroupHelp,
+  getGroupInfo,
+  getGroupBotInfo,
+  getGroupMember,
+  groupStats,
+  refreshGroupMembers,
+  recallGroupReply,
+  restartVerification,
+  bypassVerification,
+  listLegacyGroups,
+  previewLegacyGroup,
+  importLegacyGroup,
+  listSpeakers,
+  getNicknameHistory,
+  getGroupCard,
+  sendGroupCard,
+  getJoinPolicy,
+  setJoinPolicy,
+  getGroupMuteState,
+  checkGroupPermission,
+  getGroupAccess,
+  setGroupAccess,
+  listPlatformBlacklist,
+  platformAction,
+  previewCleanup,
+  resolveCleanup,
+  listManagedGroups: async ({
+    platform,
+    botId,
+    offset = 0,
+    limit = 30
+  }: {
+    platform: string;
+    botId: string;
+    offset?: number;
+    limit?: number;
+  }) => {
+    if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 100) throw Error('分页参数无效');
+    const all = (await knownGroups()).filter((g) => g.platform === platform && g.botId === botId);
+    return { total: all.length, items: all.slice(offset, offset + limit) };
+  },
+  getGroupRules: (g: Group) => structuredClone(settings(g)),
+  updateGroupRules: update,
+  listJoinRequests: (q: Filter) => records('requests', q),
+  decideJoinRequest: decide,
+  listVerifications: (q: Filter) => records('challenges', q),
+  reviewVerification: review,
+  listGuardLogs: (q: Filter) => records('logs', q)
+};
+type Method = keyof typeof operations;
+const jobs = new Set<Promise<unknown>>();
+let accepting = false;
+export function enableApi() {
+  accepting = true;
+}
+export async function drainApi() {
+  accepting = false;
+  await Promise.allSettled([...jobs]);
+}
+export async function call(method: Method, input: unknown, caller: string, authorize: () => void = () => {}) {
+  if (!accepting || !Object.hasOwn(operations, method)) throw Error('群管服务不可用');
+  const task = Promise.resolve().then<unknown>(async () => {
+    if (method !== 'getGroupCapabilities' && method !== 'listLegacyGroups' && method !== 'listManagedGroups') {
+      const g = group(input as Group);
+      const p = support(g.platform);
+      if (await isChannel(g)) throw Error('QQ 频道请使用群聊管理中的频道接口');
+      if (!p.approval && ['listJoinRequests', 'decideJoinRequest'].includes(method)) throw Error('平台未接入申请事件');
+      if (
+        !p.managed &&
+        !(p.v12 && method === 'platformAction' && (input as { action?: string }).action === 'rename') &&
+        ['importLegacyGroup', 'previewLegacyGroup', 'previewCleanup', 'resolveCleanup', 'getGroupMuteState', 'platformAction'].includes(
+          method
+        )
+      )
+        throw Error('平台未开放该操作');
+      if (
+        p.room &&
+        (method === 'refreshGroupMembers' ||
+          (!p.memberInfo && method === 'restartVerification') ||
+          (!p.groupInfo && method === 'getGroupInfo') ||
+          (!p.memberInfo && ['getGroupMember', 'getGroupBotInfo'].includes(method)) ||
+          (!p.joinEvents && ['restartVerification', 'bypassVerification'].includes(method)) ||
+          (!p.recall && method === 'recallGroupReply'))
+      )
+        throw Error('当前平台未接入此功能');
+      if (!p.events && !(p.directory && ['getGroupInfo', 'getGroupMember', 'refreshGroupMembers'].includes(method)))
+        throw Error('该平台未接入此群管功能');
+    }
+    authorize();
+    return operations[method](input as never, caller);
+  });
+  jobs.add(task);
+  try {
+    return await task;
+  } finally {
+    jobs.delete(task);
+  }
+}
+const text = { type: 'string' as const },
+  id = { ...text, minLength: 1, maxLength: 256 },
+  number = { type: 'integer' as const },
+  bool = { type: 'boolean' as const };
+const obj = <T extends Record<string, any>>(properties: T, required = Object.keys(properties)) => ({
+  type: 'object' as const,
+  properties,
+  required,
+  additionalProperties: false as const
+});
+const rules = {
+  channelId: text,
+  muteDuring: bool,
+  choiceCount: number,
+  choiceTargets: number,
+  choiceSets: { type: 'array' as const, items: id, maxItems: 4 },
+  delaySeconds: number,
+  choicePrompt: text,
+  successText: text,
+  timeoutText: text,
+  failKickText: text,
+  remindText: text,
+  ownerApproval: bool,
+  requestButtons: bool,
+  cards: bool,
+  autoApprove: bool,
+  allow: { type: 'array' as const, items: id, maxItems: 200 },
+  chat: bool,
+  admins: { type: 'array' as const, items: id, maxItems: 200 },
+  blacklist: { type: 'array' as const, items: id, maxItems: 200 },
+  notify: bool,
+  welcome: text,
+  leave: text,
+  verify: bool,
+  timeout: number,
+  attempts: number,
+  reminder: number,
+  penalty: { ...text, enum: ['review', 'kick'] },
+  guard: bool,
+  words: { type: 'array' as const, items: id, maxItems: 200 },
+  wordMute: number,
+  floodCount: number,
+  floodSeconds: number,
+  floodMute: number,
+  exempt: { type: 'array' as const, items: id, maxItems: 200 }
+} satisfies Record<keyof typeof defaults, unknown>;
+const scope = { platform: id, botId: id, groupId: id };
+const filter = obj({ ...scope, state: text, offset: number, limit: number }, Object.keys(scope));
+const record = obj({
+  id,
+  userId: id,
+  name: text,
+  state: text,
+  detail: text,
+  actor: text,
+  createdAt: number,
+  updatedAt: number,
+  expiresAt: number,
+  remaining: number,
+  action: text,
+  seconds: number,
+  reason: text
+});
+const page = obj({ total: number, items: { type: 'array' as const, items: record } });
+const result = obj({ id, state: text });
+const snapshot = obj({ rules: obj(rules), revision: number });
+const access = obj({ revision: number, chat: bool, admins: rules.admins, blacklist: rules.blacklist });
+const policy = obj({ id: text, enabled: bool, shared: bool, remark: text, expiresAt: text, whitelistCount: number });
+const view = { ...text, enum: ['help', 'panel', 'ranking', 'inactive', 'requests', 'policy'] };
+const totals = obj({ muted: number, kicked: number, recalled: number, approved: number, rejected: number, verified: number });
+const migration = obj({
+  fingerprint: id,
+  at: number,
+  imported: bool,
+  preserveRules: bool,
+  stats: totals,
+  rules: obj(rules),
+  ignoredRoles: number,
+  conflicts: number,
+  speakers: number,
+  names: number
+});
+const specs = {
+  listCommunityMembers: [
+    '读取频道成员或 Telegram 管理员样本',
+    obj(scope),
+    obj({ partial: bool, items: { type: 'array', items: obj({ id, name: text }) } }),
+    false
+  ],
+  listGroupChannels: [
+    '读取服务器频道',
+    obj(scope),
+    obj({ partial: bool, items: { type: 'array', items: obj({ id, name: text, text: bool }) } }),
+    false
+  ],
+  listGroupRoles: [
+    '读取服务器身份组',
+    obj(scope),
+    obj({ partial: bool, items: { type: 'array', items: obj({ id, name: text, locked: bool }) } }),
+    false
+  ],
+  searchGroupMembers: [
+    '按关键词实时查询成员',
+    obj({ ...scope, keyword: id }),
+    obj({ partial: bool, items: { type: 'array', items: obj({ id, name: text }) } }),
+    false
+  ],
+  communityAction: [
+    '服务器成员、身份组、频道及抖音群名管理',
+    obj(
+      {
+        ...scope,
+        action: { ...text, enum: [...communityActions] },
+        userId: id,
+        resourceId: id,
+        messageId: id,
+        value: text,
+        seconds: number,
+        requestId: id,
+        confirm: bool
+      },
+      [...Object.keys(scope), 'action', 'requestId', 'confirm']
+    ),
+    result,
+    true
+  ],
+
+  syncJoinRequests: ['补录 QQ 官方群入群申请，不触发自动审批', obj(scope), obj({ total: number, inserted: number }), true],
+  getGroupCapabilities: [
+    '查询本群平台能力与机器人身份',
+    obj(scope),
+    obj({
+      ...scope,
+      online: bool,
+      protocol: text,
+      role: text,
+      items: { type: 'array', items: obj({ key: text, label: text, source: text, status: text, reason: text }) }
+    }),
+    false
+  ],
+  getGroupHelp: ['读取群管指令说明', obj(scope), obj({ text }), false],
+  getGroupInfo: [
+    '实时读取群资料',
+    obj(scope),
+    obj({ groupId: id, name: text, description: text, memberCount: number, ownerId: text }),
+    false
+  ],
+  getGroupBotInfo: [
+    '读取本群机器人身份和权限',
+    obj(scope),
+    obj({ role: text, receiveMode: text, proactive: text, permissions: { type: 'array', items: text } }),
+    false
+  ],
+  getGroupMember: [
+    '读取单个群成员实时资料',
+    obj({ ...scope, userId: id }),
+    obj({ userId: id, name: text, role: text, protected: bool, master: bool, joinedAt: number }),
+    false
+  ],
+  groupStats: ['累计处置和审批统计', obj(scope), totals, false],
+  refreshGroupMembers: ['调度刷新成员列表', obj(scope), obj({ queued: bool }), true],
+  recallGroupReply: ['撤回本插件最近两分钟的最后一条群管回复', obj({ ...scope, confirm: bool }), result, true],
+  restartVerification: ['为指定普通成员重新出题', obj({ ...scope, userId: id, confirm: bool }), result, true],
+  bypassVerification: ['放行指定成员的当前验证', obj({ ...scope, userId: id, confirm: bool }), result, true],
+  listLegacyGroups: [
+    '发现旧群管数据中的群',
+    obj({ platform: id, botId: id }),
+    obj({ items: { type: 'array', items: obj({ groupId: id, imported: bool }) } }),
+    true
+  ],
+  previewLegacyGroup: ['预览旧群数据与冲突', obj(scope), migration, true],
+  importLegacyGroup: ['按预览导入旧群数据', obj({ ...scope, fingerprint: id, confirm: bool }), migration, true],
+
+  listSpeakers: [
+    '发言榜和潜水榜',
+    obj({ ...scope, days: number, inactive: bool, offset: number, limit: number }, Object.keys(scope)),
+    obj({
+      enabled: bool,
+      total: number,
+      items: { type: 'array', items: obj({ userId: id, name: text, messages: number, lastSeen: number }) }
+    }),
+    false
+  ],
+  getNicknameHistory: [
+    '读取成员最近 50 条昵称记录',
+    obj({ ...scope, userId: id }),
+    obj({ enabled: bool, userId: id, items: { type: 'array', items: obj({ name: text, at: number }) } }),
+    false
+  ],
+  getJoinPolicy: ['查询 QQ 官方审批策略', obj(scope), policy, false],
+  setJoinPolicy: ['修改当前群独占的 QQ 官方审批策略', obj({ ...scope, id: text, enabled: bool, confirm: bool }), policy, true],
+  getGroupCard: [
+    '读取群管卡片内容与操作',
+    obj({ ...scope, view, days: number }, [...Object.keys(scope), 'view']),
+    obj({
+      title: text,
+      subtitle: text,
+      rows: { type: 'array', items: obj({ label: text, value: text }) },
+      buttons: { type: 'array', items: obj({ title: text, command: text }) }
+    }),
+    false
+  ],
+  sendGroupCard: [
+    '发送带可用快捷操作的群管卡片',
+    obj({ ...scope, view, days: number, confirm: bool }, [...Object.keys(scope), 'view', 'confirm']),
+    obj({ state: text, mode: text }),
+    true
+  ],
+
+  getGroupMuteState: [
+    '读取平台全员和成员禁言状态',
+    obj(scope),
+    obj({ mode: text, members: { type: 'array', items: obj({ userId: id, name: text, expiresAt: text }) } }),
+    false
+  ],
+  checkGroupPermission: [
+    '核对本群成员的管理与授权权限',
+    obj({ ...scope, userId: id }),
+    obj({ role: text, delegated: bool, canManage: bool, canGrant: bool }),
+    false
+  ],
+  getGroupAccess: ['读取本群授权和本地黑名单', obj(scope), access, false],
+  setGroupAccess: [
+    '修改本群授权或本地黑名单',
+    obj({ ...scope, list: { ...text, enum: ['admins', 'blacklist'] }, userId: id, enabled: bool, revision: number, confirm: bool }),
+    access,
+    true
+  ],
+  listPlatformBlacklist: [
+    '读取 QQ 官方黑名单',
+    obj({ ...scope, after: text }, Object.keys(scope)),
+    obj({ next: text, items: { type: 'array', items: obj({ userId: id, name: text, bannedAt: text }) } }),
+    false
+  ],
+  platformAction: [
+    '平台黑名单、全员禁言、群名、名片、头衔及管理员',
+    obj(
+      {
+        ...scope,
+        action: { ...text, enum: ['ban', 'unban', 'muteAll', 'unmuteAll', 'rename', 'card', 'title', 'grantAdmin', 'revokeAdmin'] },
+        value: text,
+        requestId: id,
+        confirm: bool,
+        userId: id
+      },
+      [...Object.keys(scope), 'action', 'requestId', 'confirm']
+    ),
+    result,
+    true
+  ],
+  previewCleanup: [
+    '生成五分钟有效的清理预览',
+    obj({ ...scope, days: number }),
+    obj({
+      id,
+      expiresAt: number,
+      since: number,
+      days: number,
+      total: number,
+      items: { type: 'array', items: obj({ userId: id, name: text, joinedAt: number, lastSeen: number }) }
+    }),
+    true
+  ],
+  resolveCleanup: [
+    '确认或取消清理预览',
+    obj({ ...scope, id, execute: bool, confirm: bool }),
+    obj({ cancelled: bool, items: { type: 'array', items: obj({ userId: id, state: text }) } }),
+    true
+  ],
+
+  listManagedGroups: [
+    '列出本账号已知群聊和待审批数',
+    obj({ platform: id, botId: id, offset: number, limit: number }, ['platform', 'botId']),
+    obj({ total: number, items: { type: 'array' as const, items: obj({ ...scope, name: text, pending: number }) } }),
+    false
+  ],
+  getGroupRules: ['读取分群规则和版本', obj(scope), snapshot, false],
+  updateGroupRules: ['按版本合并分群配置', obj({ ...scope, revision: number, patch: obj(rules, []), confirm: bool }), snapshot, true],
+  listJoinRequests: ['分页读取群申请，不返回审批凭据', filter, page, false],
+  decideJoinRequest: [
+    '同意或拒绝一条待处理入群申请',
+    obj({ ...scope, id, approve: bool, confirm: bool, reason: text }, [...Object.keys(scope), 'id', 'approve', 'confirm']),
+    result,
+    true
+  ],
+  listVerifications: ['查询验证状态，不公开验证答案', filter, page, false],
+  reviewVerification: ['人工放行或取消验证，不移出成员', obj({ ...scope, id, accept: bool, confirm: bool }), result, true],
+  listGuardLogs: ['分页读取自动群管处置记录', filter, page, false]
+} as const;
+export const groupActions = Object.fromEntries(
+  (Object.keys(specs) as Method[]).map((method) => {
+    const [description, inputSchema, outputSchema, write] = specs[method];
+    return [
+      method,
+      {
+        description,
+        inputSchema,
+        outputSchema,
+        effect: write ? ('write' as const) : ('read' as const),
+        authorize: (_: unknown, { callerApp }: { callerApp?: string }) => {
+          const readers = config().groupReaders;
+          return mayManage(callerApp) || (!write && !!callerApp && Array.isArray(readers) && readers.includes(callerApp));
+        },
+        handler: (input: unknown, { callerApp }: { callerApp?: string }) => call(method, input, callerApp!)
+      }
+    ];
+  })
+);

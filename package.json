@@ -1,0 +1,109 @@
+{
+  "name": "alemonjs-console",
+  "version": "0.21.0",
+  "description": "ALemonJS 机器人运营控制台",
+  "license": "MIT",
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package": "./package.json",
+    "./client": {
+      "types": "./lib/client.d.ts",
+      "import": "./lib/client.js"
+    }
+  },
+  "files": [
+    "lib",
+    "dist",
+    "README.md",
+    "LICENSE",
+    "docs"
+  ],
+  "alemonjs": {
+    "web": {
+      "root": "dist"
+    },
+    "config": [
+      {
+        "name": "recent",
+        "description": "记录最近会话（重载生效，不保存正文）",
+        "type": "boolean",
+        "default": false,
+        "required": false
+      },
+      {
+        "name": "activity",
+        "type": "boolean",
+        "default": false,
+        "description": "记录成员最后发言时间，不保存正文",
+        "required": false
+      },
+      {
+        "name": "syncSeconds",
+        "type": "number",
+        "default": 1800,
+        "description": "后台全量同步间隔（秒，60–86400）",
+        "required": false
+      },
+      {
+        "name": "database",
+        "type": "string",
+        "default": "",
+        "description": "@alemonjs/db 具名 SQL 实例，留空使用插件本地 SQLite",
+        "required": false
+      }
+    ]
+  },
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "build": "tsc && npm run build-fe",
+    "build-fe": "tsc -p frontend/tsconfig.app.json && cd frontend && vite build",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepack": "npm run build",
+    "test:browser": "node test/browser.mjs && node test/permissions-browser.mjs",
+    "test:operations": "node test/operations-browser.mjs",
+    "test:postgres": "sh test/postgres.sh",
+    "test:local": "node --import ./test/no-addon.mjs --test test/worker.test.mjs"
+  },
+  "dependencies": {
+    "@alemonjs/db": "0.0.25",
+    "csv-parse": "6.1.0",
+    "koa-router": "^14.0.0",
+    "mysql2": "^3.27.0",
+    "pg": "^8.23.1",
+    "pg-hstore": "^2.3.4",
+    "sequelize": "^6.37.8",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+    "yaml": "2.9.1"
+  },
+  "peerDependencies": {
+    "alemonjs": "^2.1.150"
+  },
+  "devDependencies": {
+    "@playwright/cli": "^0.1.27",
+    "@types/koa": "^3.0.6",
+    "@types/koa-router": "^7.4.10",
+    "@types/node": "^22",
+    "alemonjs": "file:releases/framework-events-0.13.0/alemonjs-2.1.150.tgz",
+    "autoprefixer": "^10.4.19",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "koa": "^2.16.0",
+    "lucide-preact": "0.468.0",
+    "postcss": "^8.4.38",
+    "preact": "10.29.8",
+    "sass": "^1.75.0",
+    "tailwindcss": "3.4.19",
+    "terser": "^5.30.4",
+    "typescript": "^5.7.2",
+    "vite": "^5.2.0"
+  },
+  "optionalDependencies": {
+    "@napi-rs/canvas": "0.1.80",
+    "sqlite3": "^6.0.1"
+  }
+}

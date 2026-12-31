@@ -1,0 +1,270 @@
+import { mergedDirectory } from './features/contacts/manual.js';
+import { cardSources } from './panel-access.js';
+import Router from 'koa-router';
+import { requirePanelSession, registerPanelRoutes } from 'alemonjs/panel';
+import { directoryAccess, registerOperations, panelEndpoints } from './operations.js';
+import { list, sync } from './features/contacts/index.js';
+import { platform as adapter, restricted } from './infrastructure/platform.js';
+import { read, validId, withActivity, savedAccounts, account, type Contact } from './infrastructure/storage.js';
+import { recentEnabled } from './app/lifecycle.js';
+
+type Bot = { Platform: string; BotId: string; key: string; features: string[]; state: string };
+export const koaRouter = new Router();
+
+const actionLabels: Record<string, string> = {
+  ban: '拉黑',
+  unban: '解除拉黑',
+  muteAll: '全员禁言',
+  unmuteAll: '解除全员禁言',
+  rename: '修改名称',
+  card: '修改名片',
+  title: '设置头衔',
+  grantAdmin: '授予管理员',
+  revokeAdmin: '撤销管理员',
+  promote: '设为管理员',
+  demote: '撤销管理员',
+  adminTitle: '管理员头衔',
+  kick: '移出成员',
+  timeout: '限时禁言',
+  clearTimeout: '解除禁言',
+  voiceMute: '关闭麦克风',
+  voiceUnmute: '解除麦克风禁言',
+  createRole: '创建身份组',
+  renameRole: '修改身份组',
+  deleteRole: '删除身份组',
+  assignRole: '分配身份组',
+  removeRole: '移除身份组',
+  createChannel: '创建频道',
+  renameChannel: '修改频道',
+  deleteChannel: '删除频道',
+  pin: '置顶消息',
+  unpin: '取消置顶',
+  deleteMessage: '删除消息'
+};
+const multiplexed = new Set(['platformAction', 'communityAction']);
+const groupRoutes: Record<string, string> = {
+  'POST /api/groups/knownGroups': 'view.moderation',
+  'POST /api/groups/previewCard': 'groups.getGroupCard'
+};
+for (const method of Object.keys(groupActions)) {
+  groupRoutes['POST /api/groups/' + method] =
+    method === 'getGroupCapabilities' || multiplexed.has(method) ? 'view.moderation' : 'groups.' + method;
+}
+const permissions: Record<string, { label: string; group: string }> = {};
+function declare(group: string, labels: Record<string, string>) {
+  for (const [id, label] of Object.entries(labels)) permissions[id] = { label, group };
+}
+declare('页面与数据', {
+  'view.push': '推送中心',
+  'view.commands': '自定义指令',
+  'view.app-commands': '应用指令与权限',
+  'view.assets': '素材与画布预览',
+  'view.recent': '最近会话',
+  'view.workflows': '工作流',
+  'view.events': '事件响应',
+  'view.friends': '好友列表',
+  'view.groups': '群组与成员',
+  'view.requests': '申请列表',
+  'view.moderation': '群管中心与群列表'
+});
+declare('自动化', { 'flow-history': '查看执行记录', 'flow-preview': '试运行工作流' });
+declare('推送', {
+  'push.manageLists': '管理推送分组和标签',
+  'push.manageRate': '管理账号推送频率',
+  'push.history': '查看推送记录',
+  'push.createDirectoryPush': '全量推送（需创建推送和对应通讯录读取权限）'
+});
+declare('指令与素材', {
+  rules: '编辑指令',
+  'rules-import': '导入指令（同时选择编辑指令，包含素材时还需上传素材）',
+  'rules-export': '导出指令',
+  permission: '设置指令权限',
+  upload: '上传素材'
+});
+declare('自动化', {
+  'event-reply': '编辑事件响应',
+  'events-import': '导入事件响应（需查看和编辑事件响应，新增素材需上传权限）',
+  'events-export': '导出事件响应（需查看事件响应）',
+  workflows: '编辑工作流',
+  'rotate-hook': '重置回调令牌'
+});
+declare('通讯录与申请', {
+  'contacts.export': '导出通讯录、分组与标签',
+  'contacts.import': '批量识别 ID、导入通讯录和管理人工名单',
+  'contacts.sync': '同步通讯录',
+  'social.decide': '审批申请',
+  'social.deleteFriend': '删除好友'
+});
+declare('推送', { 'push.createPush': '创建推送', 'push.cancelPush': '取消推送', 'push.retryPush': '重试推送' });
+declare('群聊操作', {
+  'social.rename': '修改群名',
+  'social.kick': '移出成员',
+  'social.leave': '退出群聊',
+  'social.mute': '禁言成员',
+  'social.admin': '设置管理员',
+  'social.card': '修改群名片'
+});
+for (const [key, spec] of Object.entries(groupActions))
+  if (key !== 'getGroupCapabilities')
+    permissions['groups.' + key] = { group: spec.effect === 'write' ? '群管理' : '群管数据', label: spec.description };
+for (const method of multiplexed) {
+  const group = method === 'platformAction' ? '平台群操作' : '社区操作';
+  permissions['groups.' + method] = { group, label: '全部' + group };
+  const schema = groupActions[method].inputSchema as { properties: { action: { enum: string[] } } };
+  for (const action of schema.properties.action.enum)
+    permissions['groups.' + method + '.' + action] = { group, label: actionLabels[action] ?? action };
+}
+registerPanelRoutes(koaRouter, { ...panelEndpoints, ...groupRoutes, 'GET /api/assets/:id': 'view.assets' }, permissions);
+registerOperations(koaRouter);
+
+// Preserve upstream status codes and distinguish an adapter failure from a storage outage.
+async function remote<T>(task: Promise<T>): Promise<T> {
+  try {
+    return await task;
+  } catch (error) {
+    if ((error as { status?: number })?.status) throw error;
+    throw Object.assign(new Error('平台通讯录查询失败'), { status: 502 });
+  }
+}
+
+koaRouter.all('/api/contacts', async (ctx) => {
+  ctx.set('Cache-Control', 'no-store');
+  try {
+    if (ctx.method === 'GET' && ctx.query.kind === 'accounts') {
+      directoryAccess(ctx, true);
+      ctx.body = { data: await savedAccounts() };
+      return;
+    }
+    const { kind, groupId = '', platform, botId, search = '', offset = '0', limit = '50' } = ctx.query;
+    if (typeof groupId !== 'string' || (kind === 'members' && !validId(groupId))) return ctx.throw(400);
+    if (kind !== 'members' && kind !== 'friends' && kind !== 'groups' && kind !== 'recent') return ctx.throw(400);
+    if (
+      typeof search !== 'string' ||
+      typeof platform !== 'string' ||
+      typeof botId !== 'string' ||
+      !botId ||
+      !platform ||
+      platform.length > 256 ||
+      botId.length > 256 ||
+      search.length > 256 ||
+      !/^\d+$/.test(String(offset)) ||
+      !Number.isSafeInteger(Number(offset)) ||
+      !Number.isInteger(Number(limit)) ||
+      Number(limit) < 1 ||
+      Number(limit) > 200
+    )
+      return ctx.throw(400);
+    requirePanelSession(ctx, kind === 'members' ? 'view.groups' : 'view.' + kind);
+    const a = account({ platform, botId });
+    if (ctx.method === 'POST') {
+      if (kind === 'recent') return ctx.throw(405);
+      const authorize = () => requirePanelSession(ctx, 'contacts.sync');
+      authorize();
+      const bots = (await remote(adapter.social({ op: 'bots' }))) as Bot[];
+      const bot = bots.find((b) => b.Platform === a.platform && String(b.BotId) === a.botId);
+      if (!bot || !bot.features.includes(kind) || ['offline', 'stopped'].includes(bot.state)) return ctx.throw(409);
+      if (['onebot', 'milky'].includes(platform) && bots.filter((b) => b.Platform === platform).length !== 1) return ctx.throw(409);
+      authorize();
+      const synced = await sync({ ...a, groupId }, kind, async () => {
+        const batch =
+          kind === 'members'
+            ? await remote(adapter.fetchList(a, kind, groupId, authorize))
+            : {
+                rows: (await remote(adapter.social({ op: kind, bot: bot.key }, authorize))) as Contact[],
+                partial: restricted(platform, kind)
+              };
+        authorize();
+        return batch;
+      });
+      const snapshot = kind === 'members' ? synced : await mergedDirectory(a, kind);
+      ctx.body = { data: kind === 'members' ? { ...snapshot, items: await withActivity(a, groupId, snapshot.items) } : snapshot };
+    } else if (ctx.method === 'GET' && ctx.query.all === '1') {
+      const snapshot = kind === 'friends' || kind === 'groups' ? await mergedDirectory(a, kind) : await read(a, kind, groupId);
+      ctx.body = { data: kind === 'members' ? { ...snapshot, items: await withActivity(a, groupId, snapshot.items) } : snapshot };
+    } else if (ctx.method === 'GET') {
+      ctx.body = {
+        data: {
+          ...(await list(kind, { ...a, groupId, search, offset: Number(offset), limit: Number(limit) })),
+          recentEnabled: recentEnabled()
+        }
+      };
+    } else ctx.throw(405);
+  } catch (error) {
+    const status = (error as { status?: number }).status || 503;
+    ctx.status = status;
+    ctx.body = {
+      message:
+        status === 401
+          ? '登录已失效'
+          : status === 409
+          ? '账号离线、能力不支持或无法区分多个账号'
+          : status === 400
+          ? '参数无效'
+          : '读取失败，请检查平台连接及存储配置'
+    };
+  }
+});
+
+import { renderCard, type Card } from './features/groups/cards.js';
+import { call, operations, groupActions } from './features/groups/api.js';
+
+import { knownGroups } from './features/groups/records.js';
+koaRouter.post('/api/groups/:method', async (ctx) => {
+  ctx.set('Cache-Control', 'no-store');
+  try {
+    const method = ctx.params.method;
+    requirePanelSession(ctx, 'view.moderation');
+    if (method === 'knownGroups') {
+      ctx.body = { data: await knownGroups() };
+      return;
+    }
+    if (method !== 'previewCard' && !Object.hasOwn(operations, method)) return ctx.throw(404);
+    if (!ctx.is('application/json')) return ctx.throw(400);
+    const body = (ctx.request as { body?: unknown }).body;
+    let value = body;
+    if (value === undefined) {
+      let size = 0;
+      const chunks: Buffer[] = [];
+      for await (const chunk of ctx.req) {
+        size += chunk.length;
+        if (size > 524288) return ctx.throw(413);
+        chunks.push(Buffer.from(chunk));
+      }
+      value = JSON.parse(Buffer.concat(chunks).toString());
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return ctx.throw(400);
+    const authorize = () => {
+      const actor = requirePanelSession(ctx, groupRoutes['POST /api/groups/' + method] ?? 'groups.' + method);
+      if (['getGroupCard', 'previewCard', 'sendGroupCard'].includes(method)) {
+        requirePanelSession(ctx, 'groups.getGroupCard');
+        const view = (value as { view?: unknown }).view;
+        if (typeof view !== 'string' || !Object.hasOwn(cardSources, view)) return ctx.throw(400);
+        for (const key of cardSources[view]) requirePanelSession(ctx, 'groups.' + key);
+      }
+      if (!multiplexed.has(method) || actor.administrator || actor.actions.includes('groups.' + method)) return actor;
+      const action = (value as { action?: unknown }).action;
+      if (typeof action !== 'string') return ctx.throw(403);
+      return requirePanelSession(ctx, 'groups.' + method + '.' + action);
+    };
+    const actor = authorize();
+    if (method === 'previewCard') {
+      const card = (await call('getGroupCard', value, 'console')) as Card;
+      ctx.set('Cache-Control', 'no-store');
+      ctx.type = 'image/png';
+      ctx.body = await renderCard(card);
+      return;
+    }
+    ctx.body = { data: await call(method as keyof typeof operations, value, 'console:' + actor.id.slice(0, 24), authorize) };
+  } catch (error) {
+    const e = error as Error & { status?: number };
+    ctx.status = e.status ?? 400;
+    ctx.body = {
+      message:
+        ctx.status === 401
+          ? '请重新登录'
+          : e.name === 'Error' && /^[\u4e00-\u9fff]/.test(e.message)
+          ? e.message
+          : '操作未完成，请核对参数及服务状态'
+    };
+  }
+});
