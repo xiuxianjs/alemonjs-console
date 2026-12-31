@@ -60,6 +60,7 @@
     "node": ">=22.15"
   },
   "scripts": {
+    "release": "npx --yes --package=alemonjs@2.1.154 alemonc publish --no-tag",
     "build": "tsc && npm run build-fe",
     "build-fe": "tsc -p frontend/tsconfig.app.json && cd frontend && vite build",
     "test": "npm run build && node --test test/*.test.mjs",
