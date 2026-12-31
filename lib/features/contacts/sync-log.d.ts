@@ -46,9 +46,9 @@ export type SyncRecord = {
 };
 export declare function recordSync(q: ListScope, source: SyncSource, app: string | undefined, changes: SyncDetail[], transaction: Transaction, meta?: Partial<Pick<SyncRecord, 'automatic' | 'partial' | 'previousPartial' | 'beforeDigest' | 'afterDigest' | 'error'>>): Promise<{
     total: number;
-    partial?: boolean;
     automatic?: boolean;
     error?: string;
+    partial?: boolean;
     previousPartial?: boolean;
     beforeDigest?: string;
     afterDigest?: string;

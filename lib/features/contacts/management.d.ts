@@ -1,5 +1,8 @@
 export { observeRequest } from './social-requests.js';
 export declare function social(input: Record<string, any>, authorize?: () => void, actor?: string): Promise<{
+    id: string;
+    state: "accepted" | "rejected";
+} | {
     routingBlocked: boolean;
     requiresMemberRole: boolean;
     features: string[];
@@ -19,9 +22,6 @@ export declare function social(input: Record<string, any>, authorize?: () => voi
     name: string;
     note: string;
 }[] | {
-    id: string;
-    state: "accepted" | "rejected";
-} | {
     accounts: {
         key: string;
         id: string;

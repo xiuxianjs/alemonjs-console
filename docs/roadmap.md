@@ -37,7 +37,7 @@
 - 申请阶段证据为框架 Hook 和适配器 13 项、npm test 101 项、SQLite 63 项、隔离 MySQL 及 PostgreSQL 各 62 项、浏览器权限和 72 种布局。平台请求使用模拟回执，真机验收仍需各适配器测试账号。
 - 数据分析阶段开始。现有框架 metrics.ts 是分钟级运行指标，sendReply、DSL 路由和普通响应链的执行结果在不同位置产生。先补公开的事件与执行结果观察接口，不采集消息正文或调用参数。
 - 框架已有 onEventFinished 生命周期，且 dispatchEventFinished 会跳过被屏蔽的事件和未授权的插件。消息与活跃用户统计优先沿用这条路径。指令部分需补实际执行信号，区分自定义回复、普通响应路由和 DSL，避免把路由枚举、帮助目录生成或试运行当作执行。
-- 数据分析首轮已接入 onEventFinished 和 ac_message_stats。统计默认关闭，启用 statistics 后按账号采集，原始正文、昵称和消息 ID 不落表。getMessageStatistics 目前限 moderators，传 platform、botId、from、until（毫秒，左闭右开），可选 scope 为 group 或 private。UTC 日趋势与全区间用户分别去重，后台每小时清理超过 90 天的记录。无消息 ID 时无法判别重复投递。test/statistics.mjs 随后台测试通过，默认 SQLite 与兼容驱动各 64 项，临时 PostgreSQL、MySQL 各 63 项。下一步补只读面板、统计入口、指令结果与真实生命周期集成验证。
+- 数据分析首轮已接入 onEventFinished 和 ac_message_stats。统计默认开启，按账号采集，原始正文、昵称和消息 ID 不落表。getMessageStatistics 目前限 moderators，传 platform、botId、from、until（毫秒，左闭右开），可选 scope 为 group 或 private。UTC 日趋势与全区间用户分别去重，后台每小时清理超过 90 天的记录。无消息 ID 时无法判别重复投递。test/statistics.mjs 随后台测试通过，默认 SQLite 与兼容驱动各 64 项，临时 PostgreSQL、MySQL 各 63 项。下一步补只读面板、统计入口、指令结果与真实生命周期集成验证。
 - 数据分析页面已接入账号、会话、UTC 周期筛选和趋势。主测试 102 项通过。单独复跑角色测试，验证统计与好友名单权限双向隔离。浏览器实际切换用户统计、私聊和 360 像素视口。下一步进入框架命令执行信号和真实生命周期集成。统计数据表新增账号字段后还需重新验证三种数据库。
 - 统计与工作流联测核心更新到 releases/framework-analysis-0.34.0，保留申请 Hook。框架 tests/command-statistics.test.mjs 验证无关消息、参数错误与执行异常。test/runtime.test.mjs 真实处理五种指令定义和两类工作流触发，验证预览隔离、关库恢复和执行 ID。test/contacts.test.mjs 强制最近会话写入失败，重试保留次数和最新名称。test/browser.mjs 验证同号好友和群聊的模拟发送目标。
 - 群管对照复查 src/router.ts 的 34 个 reg 入口和 src/expose.ts 的 16 个动作，对照清单见 [迁移说明](upgrade.md)。补齐旧版 features/join-request/notify.ts 的模板字段、空行规则、分群配置及提示。旧报告补空模板，不覆盖当前配置。黑名单和审批白名单在 SQL 排队后检查当前策略，变更时不调用平台。test/groups.mjs、test/legacy.mjs 回归通过，含模板去重、审批撤销和旧报告兼容。本地 SQLite 65 项，隔离 MySQL、PostgreSQL 各 64 项。平台回执为模拟。

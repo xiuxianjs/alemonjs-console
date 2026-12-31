@@ -7,6 +7,9 @@ type Candidate = {
 };
 export declare function clearCleanup(): void;
 export declare function expirePlans(now: number): void;
+export declare function listInactive(input: Group & {
+    days: number;
+}): Promise<Candidate[]>;
 export declare function previewCleanup(input: Group & {
     days: number;
 }, caller: string): Promise<{

@@ -13,6 +13,9 @@ type Row = {
 type Button = ReturnType<typeof action> | ReturnType<typeof callback>;
 export type Card = {
     layout?: 'navigation' | 'list' | 'result' | 'words' | 'cleanup';
+    text?: string;
+    manualText?: string;
+    caption?: string;
     offset?: number;
     title: string;
     subtitle: string;

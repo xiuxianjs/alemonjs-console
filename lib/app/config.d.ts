@@ -11,4 +11,10 @@ export type Options = {
     statistics?: boolean;
     activity?: boolean;
 };
+export declare const collectionDefaults: {
+    recent: boolean;
+    statistics: boolean;
+    activity: boolean;
+};
 export declare function config(): Options;
+export declare function collecting(key: keyof typeof collectionDefaults): boolean;

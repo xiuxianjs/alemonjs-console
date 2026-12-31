@@ -3,6 +3,7 @@ export declare const managementRoutes: {
     cmd: string;
     description: string;
 }[];
+export declare const shortGroupRoute: RegExp;
 export declare const cleanupCommand: RegExp;
 export declare const cleanupRoute: RegExp;
 export declare const helpCommand: RegExp;

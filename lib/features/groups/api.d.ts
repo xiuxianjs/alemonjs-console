@@ -295,7 +295,7 @@ export declare const groupActions: {
                     type: "string";
                 };
                 state: {
-                    enum: ("failed" | "pending" | "confirmed" | "unconfirmed")[];
+                    enum: ("failed" | "pending" | "unconfirmed" | "confirmed")[];
                     type: "string";
                 };
                 from: {
@@ -2345,7 +2345,7 @@ export declare const groupActions: {
                     type: "string";
                 };
                 state: {
-                    enum: ("failed" | "pending" | "confirmed" | "unconfirmed")[];
+                    enum: ("failed" | "pending" | "unconfirmed" | "confirmed")[];
                     type: "string";
                 };
                 source: {
@@ -2584,7 +2584,7 @@ export declare const groupActions: {
                                 type: "string";
                             };
                             state: {
-                                enum: ("failed" | "pending" | "confirmed" | "unconfirmed")[];
+                                enum: ("failed" | "pending" | "unconfirmed" | "confirmed")[];
                                 type: "string";
                             };
                             source: {

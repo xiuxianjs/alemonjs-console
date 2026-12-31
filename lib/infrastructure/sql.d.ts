@@ -28,6 +28,7 @@ export declare function sql(): Promise<{
     speakers: ModelStatic<Model<any, any>>;
     imports: ModelStatic<Model<any, any>>;
     coverage: ModelStatic<Model<any, any>>;
+    chatMessages: ModelStatic<Model<any, any>>;
     rooms: ModelStatic<Model<any, any>>;
     rules: ModelStatic<Model<any, any>>;
     requests: ModelStatic<Model<any, any>>;

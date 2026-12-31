@@ -57,10 +57,11 @@ type Job = Account & {
         batches: number;
     };
     blocks?: ReplyBlock[];
+    savedMessage?: ReplyBlock[];
     revision: number;
     items: Delivery[];
 };
-export type PushRecord = Omit<Job, 'blocks'> & {
+export type PushRecord = Omit<Job, 'blocks' | 'savedMessage'> & {
     state: string;
 };
 type Method = 'listContactTemplates' | 'changeContactTemplate' | 'listContactImports' | 'pauseContactImportJob' | 'resumeContactImportJob' | 'previewContactJobRetry' | 'retryContactImportJob' | 'previewContactCorrections' | 'importContactCorrections' | 'createContactImportJob' | 'listContactImportJobs' | 'getContactImportJob' | 'cancelContactImportJob' | 'getContactFailures' | 'reportContactFailures' | 'undoContactImport' | 'exportContactBundle' | 'inspectContactImport' | 'previewContactImport' | 'importContactBundle' | 'previewContactIds' | 'importContactIds' | 'exportContactSyncNotificationReport' | 'getContactSyncReportRetention' | 'setContactSyncReportRetention' | 'exportContactSyncReportArchive' | 'cleanContactSyncReports' | 'getContactSyncReportSchedule' | 'setContactSyncReportSchedule' | 'listContactSyncReports' | 'getContactSyncReport' | 'retryContactSyncReport' | 'getContactSyncNotificationStats' | 'exportContactSyncNotifications' | 'retryContactSyncNotifications' | 'getContactSyncNotificationRetention' | 'setContactSyncNotificationRetention' | 'listContactSyncNotifications' | 'getContactSyncNotification' | 'testContactSyncNotification' | 'retryContactSyncNotification' | 'listContactSyncSenders' | 'getContactSyncNotifications' | 'setContactSyncNotifications' | 'getContactSyncPolicy' | 'setContactSyncPolicy' | 'getContactSyncStatus' | 'retryContactSync' | 'acknowledgeContactSyncAlert' | 'listContactSyncAlerts' | 'resolveContactConflicts' | 'listContactSyncRecords' | 'getContactSyncDetails' | 'undoContactSync' | 'listContactConflicts' | 'getContactProfile' | 'updateContactProfile' | 'listManualContacts' | 'removeManualContacts' | 'listContactLists' | 'changeContactList' | 'getPushRate' | 'setPushRate' | 'previewDirectoryPush' | 'createDirectoryPush' | 'getPushCapabilities' | 'createPush' | 'getPush' | 'listPushes' | 'retryPush' | 'cancelPush';
@@ -96,6 +97,37 @@ export type DirectoryReceipt = {
     batchIds: string[];
     duplicate: boolean;
 };
+export type PushMail = PushRecord & {
+    message?: ReplyBlock[];
+    batches: PushRecord[];
+};
+export declare function mailPage(input: PushList): Promise<{
+    total: number;
+    items: {
+        message: ReplyBlock[] | undefined;
+        batches: PushRecord[];
+        revision: number;
+        platform: string;
+        botId: string;
+        app?: string | undefined;
+        createdAt: number;
+        items: Delivery[];
+        requestId: string;
+        notice?: NoticeRef | undefined;
+        scheduleAt: number;
+        maxRetries: number;
+        types: string[];
+        audience?: {
+            kind: DirectoryQuery["kind"];
+            labels: string[];
+            excluded: number;
+            tagMode: "all" | "any";
+            batch: number;
+            batches: number;
+        } | undefined;
+        state: string;
+    }[];
+}>;
 export declare function pushPage(input: PushList, app?: string): Promise<{
     total: number;
     items: PushRecord[];
@@ -134,7 +166,7 @@ export declare function pushCall(method: Method, input: any, app?: string, verif
     revision: number;
     defaults: import("./policy.js").SyncPolicy;
     overrides: {
-        layer: "platform" | "kind" | "bot" | "global" | "platformKind" | "botKind";
+        layer: "bot" | "platform" | "kind" | "global" | "platformKind" | "botKind";
         values: Partial<import("./policy.js").SyncPolicy>;
     }[];
     effective: {
