@@ -25,9 +25,8 @@ node -p '"Testing installed alemonjs " + require("./node_modules/alemonjs/packag
 "$root/node_modules/.bin/tsc" --noEmit --strict --module NodeNext --target ES2022 --skipLibCheck package-consumer.mts
 node --input-type=module <<'JS'
 import { socialConversation } from 'alemonjs';
-import { registerPanelRuntime } from 'alemonjs/panel';
 import * as client from 'alemonjs-console/client';
-for (const fn of [socialConversation, registerPanelRuntime, client.getWorkflowHistory, client.listConsoleCatalog,
+for (const fn of [socialConversation, client.getWorkflowHistory, client.listConsoleCatalog,
   client.getRobotStatus, client.getMessageStatistics, client.listStatisticsAccounts, client.listRecent, client.previewLegacyGroup, client.getPushCapabilities]) {
   if (typeof fn !== 'function') throw Error('Missing installed export');
 }

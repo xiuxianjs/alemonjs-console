@@ -1,3 +1,4 @@
+import { groupCommand, helpCommand } from '../../command-patterns.js';
 import {runReports,pruneReports} from './reports.js';
 import { countInteraction, inScope, pruneInteraction } from './interaction.js';
 import { handleInteraction } from './interaction-chat.js';
@@ -264,14 +265,8 @@ export async function review(input: Group & { id: string; accept: boolean; confi
     return { id: input.id, state };
   });
 }
-export async function processEvent(e: Event) {
+function groupContext(e: Event) {
   if (stopped || !e.Platform || !e.BotId) return;
-
-  const subjects = guildMemberSubjects(e);
-  if (subjects[0] !== e) {
-    for (const member of subjects) await processEvent(member as Event);
-    return;
-  }
   const { request, guildId: groupId, userId, time, isBroadcast, isBot } = guildEventDetails(e);
   if (!request && !['member.add', 'member.remove', 'member.update', 'message.create', 'interaction.create'].includes(e.name)) return;
   if (!validId(groupId)) return;
@@ -281,6 +276,32 @@ export async function processEvent(e: Event) {
   if (isBroadcast) return;
   if (profile.guild && isBot) return;
   if (g.platform === 'qq-bot' && (e.Target?.scope === 'channel' || String(e.SpaceId || '').startsWith('GUILD:'))) return;
+  return { g, profile, request, userId, time, isBot };
+}
+
+export async function dispatchGroupCommand(e: Event) {
+  if (e.name !== 'message.create') return false;
+  const context = groupContext(e);
+  if (!context || context.request) return false;
+  const { g, userId, isBot } = context;
+  if (!validId(userId) || userId === g.botId || isBot || e.IsBot) return false;
+  return serial(g, userId, async () => {
+    if (stopped || (!settings(g).rules.chat && !helpCommand.test(String(e.MessageText || '')))) return false;
+    return handleChat(g, userId, e);
+  });
+}
+
+export async function processEvent(e: Event) {
+  if (stopped || !e.Platform || !e.BotId) return;
+
+  const subjects = guildMemberSubjects(e);
+  if (subjects[0] !== e) {
+    for (const member of subjects) await processEvent(member as Event);
+    return;
+  }
+  const context = groupContext(e);
+  if (!context) return;
+  const { g, profile, request, userId, time, isBot } = context;
   if (request) {
     if (profile.douyin) {
       try {
@@ -342,7 +363,7 @@ export async function processEvent(e: Event) {
       }
       if (rules.verify && !exempt(g, userId, e)) await start(g, userId, name, e);
       else if (rules.welcome) await groupPlatform.say(g, render(rules.welcome, name, userId), e, undefined, userId);
-    } else if (e.name === 'message.create' && rules.chat && (await handleChat(g, userId, e))) return;
+    } else if (e.name === 'message.create' && (helpCommand.test(e.MessageText) || (rules.chat && groupCommand(String(e.MessageText || ''))))) return;
     else if (rules.verify && (await answer(g, userId, e))) return;
     else if (e.name === 'message.create') {
       if(await guard(g, userId, name, e))return;

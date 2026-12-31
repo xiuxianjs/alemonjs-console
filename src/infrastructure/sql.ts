@@ -17,7 +17,7 @@ async function open() {
   const instance = config().database?.trim();
   // The unnamed @alemonjs/db pool belongs to the host and may already point at another database.
   if (!instance) mkdirSync(resolve('data/alemonjs-console'), { recursive: true });
-  const dialectModule = instance ? undefined : await import('sqlite3').then((m) => m.default).catch(() => import('./local-driver.js'));
+  const dialectModule = instance ? undefined : await import('./local-driver.js');
   const db = instance
     ? getSequelize(instance)
     : new Sequelize({ dialect: 'sqlite', dialectModule, storage: resolve('data/alemonjs-console/console.sqlite'), logging: false });

@@ -23,13 +23,16 @@ const { setDirectSend } = await import(new URL('cbp/processor/transport.js', run
 const { actionRequestResolves, actionRequestTimeouts } = await import(new URL('cbp/processor/request-registry.js', runtime));
 const core = await import('alemonjs');
 const {consoleCatalog}=await import('../lib/features/catalog.js');
-const name = 'management-fixture';
+const name = 'alemonjs-console';
 const rootDir = fileURLToPath(new URL('../', import.meta.url));
 const { koaRouter } = await import('../lib/api-router.js');
 const engine = await import('../lib/engine/index.js');
 engine.activate();
-const {registerPanelRuntime} = await import('alemonjs/panel');
-assert.throws(() => registerPanelRuntime({}), /已有控制台/);
+const { middlewareRouter } = await import('../lib/router.js');
+const { webhookRouter } = await import('../lib/engine/webhook.js');
+const rulesApp = new ChildrenApp(name);
+rulesApp.register({ middlewareRouter });
+rulesApp.on();
 core.registerRuntimeApp({
   name,
   kind: 'plugin',
@@ -39,11 +42,12 @@ core.registerRuntimeApp({
   mainPath: join(rootDir, 'lib/index.js'),
   capabilities: { httpApi: true, web: true }
 });
-core.setRuntimeAppKoaRouters(name, koaRouter);
+core.setRuntimeAppKoaRouters(name, [koaRouter, webhookRouter]);
 const server = new Koa().use(router.routes()).listen(0, '127.0.0.1');
 await once(server, 'listening');
 const base = 'http://127.0.0.1:' + server.address().port + '/';
 after(async () => {
+  rulesApp.un();
   engine.deactivate();
   setDirectSend(null);
   server.close();
@@ -932,6 +936,28 @@ test('legacy event isolation, ordered multi-condition branches, delay and scoped
   assert.equal(await post(first.secret, { nested: {} }), 400);
   const second = await request('rotate-hook', { id: 'notify' });
   assert.equal(await post(first.secret), 401);
+  assert.equal(await post(second.secret, { text: 'x'.repeat(16384) }), 413);
+  const safe = process.env.ALEMON_SAFE_MODE;
+  try {
+    process.env.ALEMON_SAFE_MODE = '1';
+    assert.equal(await post(second.secret), 403);
+  } finally {
+    if (safe === undefined) delete process.env.ALEMON_SAFE_MODE;
+    else process.env.ALEMON_SAFE_MODE = safe;
+  }
+  // The credential was valid at the start, but the request belongs to a retired instance.
+  const pending = {
+    params: { hookId: 'notify' },
+    get: () => 'Bearer ' + second.secret,
+    request: {},
+    req: { async *[Symbol.asyncIterator]() {
+      engine.deactivate();
+      engine.activate();
+      yield Buffer.from('{}');
+    } }
+  };
+  await webhookRouter.stack[0].stack[0](pending);
+  assert.equal(pending.status, 403);
   await request('workflows', [{ ...hook, steps: [delay, ...hook.steps] }]);
   assert.equal(await post(second.secret), 202);
   await wait(60);
@@ -951,7 +977,7 @@ test('legacy event isolation, ordered multi-condition branches, delay and scoped
   assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')).flows, legacy);
 });
 
-test('event replies run before plugins and support silent interception', async (t) => {
+test('event middleware runs after lifecycle start and supports silent interception', async (t) => {
   const calls = [];
   let success = true;
   const app = new ChildrenApp('welcome');
@@ -1005,15 +1031,15 @@ test('event replies run before plugins and support silent interception', async (
   await request('event-reply', rule);
   assert.deepEqual(consoleCatalog({kind:'events',search:'member.add'}).items,[{kind:'events',event:'member.add',enabled:true,forward:false}]);
   assert.deepEqual((await request()).responses, [rule]);
-  assert.deepEqual(await emit(), ['欢迎 青柠']);
+  assert.deepEqual(await emit(), ['start', '欢迎 青柠', 'finish']);
   assert.deepEqual(await emit('member.remove'), ['start', 'plugin', 'finish']);
   success = false;
-  assert.deepEqual(await emit(), ['欢迎 青柠']);
+  assert.deepEqual(await emit(), ['start', '欢迎 青柠', 'finish']);
   success = true;
   await request('event-reply', { ...rule, forward: true });
-  assert.deepEqual(await emit(), ['欢迎 青柠', 'start', 'plugin', 'finish']);
+  assert.deepEqual(await emit(), ['start', '欢迎 青柠', 'plugin', 'finish']);
   await request('event-reply', { ...rule, blocks: [] });
-  assert.deepEqual(await emit(), []);
+  assert.deepEqual(await emit(), ['start', 'finish']);
   await request('event-reply', { ...rule, enabled: false });
   assert.deepEqual(await emit(), ['start', 'plugin', 'finish']);
 });

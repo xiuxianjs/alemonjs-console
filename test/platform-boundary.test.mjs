@@ -5,7 +5,6 @@ import { resolve, sep } from 'node:path';
 import ts from 'typescript';
 
 const backend = new Set([
-  'sqlite3',
   'jsxp',
   'react',
   'image-size',
@@ -36,6 +35,8 @@ test('生产代码仅通过公开 API 访问机器人平台', () => {
       function dependency(node) {
         if (!node || !ts.isStringLiteralLike(node)) return report(node || source, '不支持动态路径');
         const id = node.text;
+        if (path === 'src/command-patterns.ts') return report(node, '共享指令规则必须无依赖');
+        if (path === 'src/reply-conflicts.ts' && id !== './command-patterns.js') return report(node, '共享规则检测只能引用纯指令规则');
         // The browser and plugin client share this pure converter. No server runtime imports.
         if (path === 'src/features/contacts/sheets.ts') {
           if (node.parent.importClause?.isTypeOnly && id === './transfer.js') return;
@@ -44,7 +45,6 @@ test('生产代码仅通过公开 API 访问机器人平台', () => {
         }
         if (id.startsWith('.') || (!server && id.startsWith('@/'))) {
           const target = id.startsWith('@/') ? resolve(root, id.slice(2)) : resolve(root, file, '..', id);
-          if (path === 'src/reply-conflicts.ts') report(node, '共享规则检测必须无依赖');
           const shared =
             !server &&
             ((node.parent.importClause?.isTypeOnly && target.startsWith(resolve('src') + sep)) ||

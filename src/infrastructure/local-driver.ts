@@ -1,6 +1,3 @@
-// The application market installs packages with --ignore-scripts, so the
-// sqlite3 native addon may not be built. Adapt Node's built-in SQLite only
-// for the Sequelize 6 calls used by this plugin.
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 type Params = SQLInputValue[] | Record<string, SQLInputValue>;
 type Callback = (error: unknown, rows?: unknown[]) => void;

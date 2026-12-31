@@ -77,12 +77,12 @@ test('diagnosis filters group permissions before reporting aliases and member ov
   );
   assert.match(result.warnings.join(''), /欢迎/);
 });
-test('master priority excludes shadowed commands from duplicate warnings', () => {
+test('custom middleware precedes status routes and follows forwarded event replies', () => {
   const group = { platform: 'onebot', botId: 'b', groupId: 'g', master: true };
   const status = { enabled: true, trigger: '/机器人状态' };
   const result = diagnoseGroup(group, [event], [status], {});
-  assert.equal(result.warnings.length, 0);
-  assert.match(result.hits[0].reasons.join(''), /优先级覆盖/);
+  assert.equal(result.warnings.length, 1);
+  assert.match(result.hits[0].reasons.join(''), /自定义指令先于主人状态查询/);
   assert.equal(diagnoseGroup({ ...group, master: false }, [event], [status], {}).warnings.length, 1);
   assert.equal(diagnoseGroup(group, [event], [{ ...status, aliases: ['/其他'] }], {}).warnings.length, 1);
 });

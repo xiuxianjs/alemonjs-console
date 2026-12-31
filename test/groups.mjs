@@ -42,14 +42,15 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     sent.push({ g, text });
     return delivered && runtimeScope.run(scope, () => actualSay(g, text, event, quiz, welcomeUser));
   };
+  const { responseRouter } = plugin.register();
   const event = async (name, user, extra = {}) => {
     let passed = 0;
-    await emit(
-      { name, UserId: user, UserName: '成员' + user, Platform: 'onebot', BotId: '42', GuildId: '901', MessageId: 'm' + ++count, ...extra },
-      async () => {
-        passed++;
-      }
-    );
+    const message = { name, UserId: user, UserName: '成员' + user, Platform: 'onebot', BotId: '42', GuildId: '901', MessageId: 'm' + ++count, ...extra };
+    await emit(message, async () => {
+      passed++;
+      const route = responseRouter.current.find(r => r.selects.includes(name) && r.regular.test(message.MessageText ?? ''));
+      if (route) await (await route.handler())(message, async () => {});
+    });
     assert.equal(passed, 1);
   };
   const patch = async (values) =>

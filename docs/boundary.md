@@ -4,7 +4,7 @@
 
 ## 本地安装
 
-安装 alemonjs ^2.2.0，使用框架公开的 useRuntimeStatus、socialConversation、alemonjs/panel 等接口。
+开发版使用配套的 ALemonJS 本地构建。先在框架包目录构建 lib 和 dist，再从插件目录执行 `ALEMONJS_CORE=/path/to/alemonjs/packages/alemonjs yarn test:paired`。脚本在临时目录安装并核验框架包，运行构建、回归和迁移页面检查，不改写本项目依赖。旧版框架不能转发新版 Webhook。
 
 本地候选包请按[配套安装和回退](independent-takeover.md)操作。框架正式发布后，源码构建可运行 `yarn install` 和 `npm pack`，打包会执行 `yarn bundle`。上线前请完成[发布检查](release-1.0.0.md)。
 

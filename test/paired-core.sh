@@ -7,9 +7,9 @@ core=${ALEMONJS_CORE:?Set ALEMONJS_CORE to the built alemonjs package directory}
 core=$(cd "$core" && pwd)
 test -f "$core/lib/panel.js"
 test -f "$core/dist/index.html"
-node -e 'const expected=require("./package.json").devDependencies.alemonjs;
+node -e 'const expected=require("./package.json").peerDependencies.alemonjs;
 const actual=require(process.argv[1]).version;
-if(actual!==expected)throw Error("Expected alemonjs "+expected+", received "+actual)' "$core/package.json"
+if(!require("semver").satisfies(actual,expected))throw Error("Expected alemonjs "+expected+", received "+actual)' "$core/package.json"
 dir=$(mktemp -d "${TMPDIR:-/tmp}/console-pair.XXXXXXXX")
 trap 'rm -rf -- "$dir"' EXIT
 archive=$(cd "$core" && npm pack --ignore-scripts --silent --pack-destination "$dir")
@@ -23,7 +23,7 @@ cd "$dir"
 tar -xf project.tar
 node -e 'const p=require("./package.json");p.devDependencies.alemonjs="file:./"+process.argv[1];require("node:fs").writeFileSync("package.json",JSON.stringify(p))' "$archive"
 yarn install --ignore-scripts --non-interactive
-for file in lib/panel.js lib/application/runtime/panel-runtime.js lib/application/runtime/panel-runtime.d.ts; do
+for file in lib/panel.js lib/application/runtime/event-processor.js lib/application/runtime/event-processor-cycle.js lib/application/runtime/http/routers/router.js; do
   tar -xOf "$archive" "package/$file" | cmp - "node_modules/alemonjs/$file"
 done
 # Keep the candidate manifest free of the temporary file: dependency.

@@ -33,6 +33,7 @@
     "test": "npm run typecheck && npm run bundle && node --test test/*.test.mjs",
     "prepack": "npm run bundle",
     "test:statistics": "node test/statistics-benchmark.mjs",
+    "test:paired": "sh test/paired-core.sh",
     "test:consumer": "sh test/package-consumer.sh",
     "test:browser": "node test/browser.mjs && node test/permissions-browser.mjs",
     "test:operations": "node test/operations-browser.mjs",
@@ -41,7 +42,7 @@
   },
   "packageManager": "yarn@1.22.22",
   "devDependencies": {
-    "@alemonjs/qq-bot": "2.1.64",
+    "@alemonjs/qq-bot": "2.1.66",
     "@playwright/cli": "^0.1.27",
     "@types/koa": "^3.0.6",
     "@types/koa-router": "^7.4.10",
@@ -90,7 +91,6 @@
     "alemonjs": "^2.2.0"
   },
   "optionalDependencies": {
-    "@napi-rs/canvas": "0.1.80",
-    "sqlite3": "^6.0.1"
+    "@napi-rs/canvas": "0.1.80"
   }
 }

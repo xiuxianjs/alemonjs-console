@@ -35,7 +35,7 @@ test('manual takeover sends once, stops on unload and resumes on remount', async
   });
   await once(server, 'listening');
   const auth = 'Bearer ' + (await consoleSession());
-  const cookie = appsCookie + '=' + appsSession(auth).value;
+  const cookie = appsCookie(server.address().port) + '=' + appsSession(auth).value;
   const url = 'http://127.0.0.1:' + server.address().port + '/apps/' + name + '/api/state';
   const state = (headers = { cookie }) => fetch(url, { headers });
   // Seed the on-disk v1 format directly, independently of the current save API.

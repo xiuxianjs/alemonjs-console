@@ -1,4 +1,4 @@
-import { groupCommand, cleanupCommand } from '../../reply-conflicts.js';
+import { groupCommand, cleanupCommand } from '../../command-patterns.js';
 import { action as shortcutButton, panel, field, pages, pageNumber, configCard, listCard, resultCard, stateText } from './management-cards.js';
 import { support } from '../groups/support.js';
 import { canUndo } from './mutes.js';
@@ -135,7 +135,13 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
   async function run() {
     if (!cmd || cmd === '帮助') {
       if (rules.cards && args[0] !== '文字') card = await getGroupCard({ ...g, view: 'help' });
-      return getGroupHelp(g).text;
+      const text = getGroupHelp(g).text;
+      if (rules.chat) return text;
+      if (card) {
+        card.subtitle = '本群未开启管理指令 · /管理帮助 文字 查看完整列表';
+        card.buttons = [];
+      }
+      return text + '\n本群未开启管理指令，请在控制台的本群设置中开启「聊天管理指令」。';
     }
     if (cmd === '我的openid') return u;
     const profile = support(g.platform);

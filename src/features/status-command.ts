@@ -1,4 +1,4 @@
-import { statusCommand } from '../reply-conflicts.js';
+import { statusCommand } from '../command-patterns.js';
 import { deliverCard, replyTarget } from './card-delivery.js';
 import { randomUUID } from 'node:crypto';
 import { Format, socialConversation, useMessage } from 'alemonjs';
