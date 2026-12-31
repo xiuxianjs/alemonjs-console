@@ -24,7 +24,7 @@ export const defaults = {
   cards: true,
   autoApprove: false,
   allow: [] as string[],
-  chat: false,
+  chat: true,
   daily:reportDefaults(),weekly:reportDefaults(),monthly:reportDefaults(),
   interaction: false,
   annualGroup:false,annualPersonal:false,interactionMenu:false, activityRanking:false, memberProfile:false,

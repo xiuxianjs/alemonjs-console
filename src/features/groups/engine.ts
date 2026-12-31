@@ -287,7 +287,7 @@ export async function dispatchGroupCommand(e: Event, parsed: ReturnType<typeof g
   const { g, userId, isBot } = context;
   if (!validId(userId) || userId === g.botId || isBot || e.IsBot) return false;
   return serial(g, userId, async () => {
-    if (stopped || (!settings(g).rules.chat && parsed.cmd !== '帮助' && parsed.cmd !== '总帮助')) return false;
+    if (stopped) return false;
     return handleChat(g, userId, e, undefined, parsed);
   });
 }
@@ -321,9 +321,9 @@ export async function dispatchGroupButton(e: Event) {
   await rememberGroup(g, e);
   return serial(g, userId, async () => {
     const { rules, revision } = settings(g);
-    if (stopped || !revision) return false;
+    if (stopped) return false;
     const key = raw.replace(/^notAutoConfirmation:/, '');
-    if (key.startsWith('acv:')) return rules.verify && answer(g, userId, e);
+    if (key.startsWith('acv:')) return !!revision && rules.verify && answer(g, userId, e);
     if (!rules.chat || !rules.cards) return false;
     const button = takeButton(g, userId, raw);
     return !!button && handleChat(g, userId, { ...e, MessageText: '/柠檬管理' + button.command }, raw);

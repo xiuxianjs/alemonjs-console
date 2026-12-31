@@ -130,7 +130,9 @@ export async function deliverCard(options: Options) {
   const caps = capabilities?.data?.combinations;
   const limits = caps?.buttonGroup;
   const native = actions && !limits?.asText && limits?.placement !== 'text';
-  const imageKeys = native && caps?.image?.buttonGroup === true && !limits?.textFor?.includes('image') && limits?.maxImages !== 0;
+  // Older QQ adapters can send a native image keyboard without reporting combinations.
+  const nativeImage = caps?.image?.buttonGroup === true || (source.Platform === 'qq-bot' && !caps);
+  const imageKeys = native && nativeImage && !limits?.textFor?.includes('image') && limits?.maxImages !== 0;
   const markdownKeys = native && !imageKeys && caps?.markdown?.buttonGroup === true;
   const message = useMessage(source)[0];
   const plainCommands = [...new Set(commands.map(commandText))];

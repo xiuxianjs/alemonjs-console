@@ -13,6 +13,7 @@ const kinds: Kind[] = ['friends', 'groups'];
 export type ContactField = 'name' | 'note';
 export type FieldOwners = Partial<Record<ContactField, 'manual' | 'import'>>;
 export type SavedContact = Contact & {
+  qqSyncedName?: string;
   archived?: boolean;
   origin?: 'manual' | 'import' | 'profile';
   fields?: FieldOwners;
@@ -89,6 +90,15 @@ export async function mergedDirectory(a: Account, kind: Kind, tx?: Transaction, 
 export async function knownDirectory(a: Account, kind: Kind, tx?: Transaction, book?: ManualBook, panel = false) {
   const local = book ?? (await listManualContacts(a, tx));
   const snapshot = socialContacts.enrich(await mergedDirectory(a, kind, tx, local), kind, panel);
+  if (a.platform === 'qq-bot' && kind === 'groups') {
+    const imported = new Map(local.groups.map(row => [row.id, row]));
+    for (const row of snapshot.items) {
+      const saved = imported.get(row.id);
+      const group = row.reach?.qqGroup;
+      if (group?.name && !row.server && !row.localName && !saved?.fields?.name && (!row.name || row.name === row.id || row.name === saved?.qqSyncedName))
+        row.name = group.name;
+    }
+  }
   const profiles = new Map(local[kind].filter(x => x.origin === 'profile').map(x => [x.id, x]));
   if (profiles.size) snapshot.items = snapshot.items.map(row => (row.server ? row : effective(row, profiles.get(row.id))!));
   return snapshot;

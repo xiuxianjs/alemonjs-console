@@ -1,3 +1,5 @@
+import { useConfirm } from '@/components/ui/alert-dialog';
+import { CopyReply, PasteReply, draftImport } from './SingleReply';
 import { GroupDiagnosis } from './GroupDiagnosis';
 import { ReplyWarnings } from './ReplyWarnings';
 import { ReplyMigration } from './ReplyMigration';
@@ -21,7 +23,11 @@ import { BlockList } from './BlockList';
 
 function Edit({ initial, close }: { initial: EventReply; close: () => void }) {
   const context = useConsole();
+  const ask = useConfirm();
   const { state, busy, save } = context;
+  const [pasting, togglePaste] = useState(false);
+  const [assets, setAssets] = useState<Record<string, string>>({});
+  const [generation, reset] = useState(0);
   const [enabled, enable] = useState(initial.enabled);
 
   const [forward, pass] = useState(initial.forward);
@@ -34,42 +40,57 @@ function Edit({ initial, close }: { initial: EventReply; close: () => void }) {
   const content = blocks.filter((b) => b.type !== 'text' || b.text.trim());
   const title = state.eventNames[initial.event];
   async function submit() {
-    if (await save('event-reply', { event: initial.event, enabled, forward, blocks: content })) close();
+    if (generation && state.responses.some(r => r.event === initial.event) &&
+        !(await ask({ title: '替换「' + title + '」的响应？', description: '将用当前草稿替换这个事件原有的回复、启用及传递设置。其他事件不变。', action: '确认替换', destructive: true }))) return;
+    const item = { event: initial.event, enabled, forward, blocks: content };
+    const saved = generation ? await save('events-import', draftImport(item, assets)) : await save('event-reply', item);
+    if (saved) close();
   }
   return (
     <ConsoleContext.Provider value={{ ...context, state: { ...state, variables } }}>
       <Dialog title={title} close={guard(close)}>
-        <div className='message-settings'>
-          <div className='stack'>
-            <div className='row'>
-              <label className='actions'>
-                <Switch checked={enabled} onCheckedChange={enable} />
-                启用响应
-              </label>
-              <ToggleGroup
-                label='事件传递'
-                value={forward ? 'pass' : 'stop'}
-                items={[
-                  { label: '继续传递', value: 'pass' },
-                  { label: '阻止传递', value: 'stop' }
-                ]}
-                onValueChange={(value) => pass(value === 'pass')}
-              />
+        <Allowed action='event-reply events-import'>
+          <PasteReply event={initial.event} open={pasting} toggle={togglePaste} apply={(item, files) => {
+            enable(item.enabled);
+            pass(item.forward);
+            setBlocks(item.blocks);
+            setAssets(files);
+            reset(n => n + 1);
+          }} />
+        </Allowed>
+        <fieldset className='saving-fields contents' disabled={pasting} key={generation}>
+          <div className='message-settings'>
+            <div className='stack'>
+              <div className='row'>
+                <label className='actions'>
+                  <Switch checked={enabled} onCheckedChange={enable} />
+                  启用响应
+                </label>
+                <ToggleGroup
+                  label='事件传递'
+                  value={forward ? 'pass' : 'stop'}
+                  items={[
+                    { label: '继续传递', value: 'pass' },
+                    { label: '阻止传递', value: 'stop' }
+                  ]}
+                  onValueChange={(value) => pass(value === 'pass')}
+                />
+              </div>
+              <p className={enabled && !forward ? 'warn' : ''}>
+                {!enabled ? '未启用时，事件按原流程处理。' : forward ? '回复后继续交给插件处理。' : '阻止后续插件和指令处理，即使回复发送失败。'}
+              </p>
+              <ReplyWarnings state={state} responses={[{event:initial.event,enabled,forward,blocks:content}]} />
+              <BlockList values={values} blocks={blocks} setBlocks={setBlocks} sample={sample} />
             </div>
-            <p className={enabled && !forward ? 'warn' : ''}>
-              {!enabled ? '未启用时，事件按原流程处理。' : forward ? '回复后继续交给插件处理。' : '阻止后续插件和指令处理，即使回复发送失败。'}
-            </p>
-            <ReplyWarnings state={state} responses={[{event:initial.event,enabled,forward,blocks:content}]} />
-            <BlockList values={values} blocks={blocks} setBlocks={setBlocks} sample={sample} />
+            {!content.length && enabled && !forward && <small>静默拦截，不发送消息。</small>}
           </div>
-          {!content.length && enabled && !forward && <small>静默拦截，不发送消息。</small>}
-        </div>
-        <div className='row footer saveBar'>
-          <small>适用于所有平台和机器人</small>
-          <Button variant='default' disabled={busy || content.some(problem)} onClick={submit}>
-            保存响应
-          </Button>
-        </div>
+          <div className='row footer saveBar'>
+            <small>适用于所有平台和机器人</small>
+            <Button variant='default' disabled={busy || content.some(problem)} onClick={submit}>
+              保存响应
+            </Button>
+          </div>
+        </fieldset>
       </Dialog>
     </ConsoleContext.Provider>
   );
@@ -129,6 +150,7 @@ export default function EventReplies() {
               <Badge variant={!rule.enabled ? 'outline' : rule.forward ? 'success' : 'secondary'}>
                 {!rule.enabled ? '未启用' : rule.forward ? '已启用 · 继续传递' : rule.blocks.length ? '已启用 · 阻止传递' : '静默拦截'}
               </Badge>
+              {byEvent.has(event) && <Allowed action='events-export'><CopyReply events id={event} /></Allowed>}
               <Allowed action='event-reply'>
                 <Button size='sm' aria-label={'编辑' + name} onClick={() => edit(rule)}>
                   <Pencil aria-hidden='true' /> 编辑

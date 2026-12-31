@@ -6,7 +6,7 @@ import { sql, write } from './sql.js';
 
 export type Account = { platform: string; botId: string };
 export type Kind = 'friends' | 'groups' | 'recent' | 'members';
-export type Reach = import('alemonjs').SocialContactReach;
+export type Reach = import('alemonjs').SocialContactReach & { qqGroup?: import('../features/contacts/qq-groups.js').QQGroup };
 export type Contact = {
   reach?: Reach;
   id: string;

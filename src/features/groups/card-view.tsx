@@ -32,6 +32,9 @@ const aliases = new Map(
     禁言: '成员禁言',
     解禁: '解除禁言',
     撤回消息: '群管面板',
+    柠檬帮助: '群管帮助',
+    返回帮助: '群管帮助',
+    指令列表: '群信息',
     管理帮助: '群管帮助',
     管理面板: '群管面板',
     群聊互动: '群管面板',
@@ -70,7 +73,7 @@ function Badge({ label, qq }: { label: string; qq: boolean }) {
 }
 
 function Tools({ card, qq }: { card: Card; qq: boolean }) {
-  const help = card.title === '管理帮助';
+  const help = card.title === '管理帮助' && card.layout !== 'navigation';
   const queries = [
     ['发言榜', '/柠檬管理发言榜 7'],
     ['潜水榜', '/柠檬管理潜水榜 7'],
@@ -92,7 +95,7 @@ function Tools({ card, qq }: { card: Card; qq: boolean }) {
           </div>
         </>
       )}
-      <h2>{help ? '管理指令' : card.title === '群聊互动' ? '互动指令' : '管理工具'}</h2>
+      <h2>{card.layout === 'navigation' ? '快捷入口' : help ? '管理指令' : card.title === '群聊互动' ? '互动指令' : '管理工具'}</h2>
       <section className='grid'>
         {card.rows.map(({ label, value }, i) => (
           <div className='tool' key={i}>
@@ -254,7 +257,7 @@ function Board({ card, qq }: { card: Card; qq: boolean }) {
         <div className='row'>暂无记录</div>
       </section>
     );
-  if (['管理帮助', '管理面板', '群聊互动'].includes(card.title)) return <Tools card={card} qq={qq} />;
+  if (card.layout === 'navigation' || ['管理帮助', '管理面板', '群聊互动'].includes(card.title)) return <Tools card={card} qq={qq} />;
   if (card.title === '发言排行榜' || /(群活跃榜|发言榜)$/.test(card.title)) return <Ranking card={card} />;
   if (card.layout === 'list' || card.title === '入群申请' || card.title === '潜水榜')
     return (

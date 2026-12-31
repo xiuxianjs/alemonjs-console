@@ -151,7 +151,7 @@ export function QQ({ title, heading = title, subtitle, children }: { title: stri
         </div>
         <article>
           <div className="brand">
-            <QQIcon name="logo-qq" size={34} /> QQ 群管 <i />
+            <QQIcon name="logo-qq" size={34} /> {heading === '柠檬帮助' ? 'ALemonJS Console' : 'QQ 群管'} <i />
             {label}
           </div>
           <h1>{heading}</h1>

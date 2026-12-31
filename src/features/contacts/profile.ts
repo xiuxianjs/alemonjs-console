@@ -65,6 +65,14 @@ async function loadProfile(q: ContactProfileQuery) {
   const current = effective(synced ?? observed, local);
   check(current, '联系人已不在当前目录，请刷新', 404);
   const fields = owners(local);
+  let qqSyncedName: string | undefined;
+  if (a.platform === 'qq-bot' && q.kind === 'groups' && !local?.server && !synced && !fields.name && (current.name === q.id || current.name === local?.qqSyncedName)) {
+    const reach = socialContacts.get(a, {scope:'group',id:q.id})?.reach as import('../../infrastructure/storage.js').Reach | undefined;
+    if (reach?.qqGroup?.name) {
+      qqSyncedName = reach.qqGroup.name;
+      current.name = qqSyncedName;
+    }
+  }
   const memberships = lists.lists.map(({ id, type, name, members }) => ({ id, type, name, selected: members.includes(q.id) }));
   const conflicts = synced && local ? differences(synced, local) : [];
   const profile = {
@@ -78,16 +86,16 @@ async function loadProfile(q: ContactProfileQuery) {
     conflicts,
     origin: local?.origin ?? ((local?.archived ? 'import' : local ? 'manual' : 'platform') as 'import' | 'manual' | 'platform'),
     lists: memberships,
-    digest: hash(a, q.kind, q.id, synced ?? observed, local, lists.revision, memberships)
+    digest: hash(a, q.kind, q.id, synced ?? observed, local, qqSyncedName, lists.revision, memberships)
   };
-  return { profile, book, lists, local };
+  return { profile, book, lists, local, qqSyncedName };
 }
 export type ContactProfile = Awaited<ReturnType<typeof loadProfile>>['profile'];
 export const getContactProfile = (q: ContactProfileQuery) => write(async () => (await loadProfile(q)).profile);
 export const updateContactProfile = (q: ContactProfileChange, authorize: () => void) =>
   write(async () => {
     check(q.confirm === true, '请确认保存联系人资料');
-    const { profile, book, lists, local } = await loadProfile(q);
+    const { profile, book, lists, local, qqSyncedName } = await loadProfile(q);
     check(q.digest === profile.digest, '平台资料、人工资料或分组标签已变化，请刷新核对', 409);
     const { fields, synced } = profile;
     const row: SavedContact = {
@@ -96,6 +104,7 @@ export const updateContactProfile = (q: ContactProfileChange, authorize: () => v
       origin: local?.origin ?? (local?.archived ? 'import' : local ? 'manual' : 'profile'),
       fields,
       ...(local?.accepted ? { accepted: { ...local.accepted } } : {}),
+      ...(qqSyncedName && q.name === undefined ? { qqSyncedName } : {}),
       name: profile.name,
       note: profile.note,
       ...(local?.server || (synced && q.kind === 'groups' && serverPlatforms.includes(q.platform)) ? { server: true } : {})

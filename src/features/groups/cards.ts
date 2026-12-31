@@ -15,7 +15,7 @@ export type CardQuery = Group & { view: 'help' | 'panel' | 'ranking' | 'inactive
 type Row = { label: string; value: string };
 type Button = ReturnType<typeof action> | ReturnType<typeof callback>;
 export type Card = {
-  layout?: 'list' | 'result' | 'words' | 'cleanup';
+  layout?: 'navigation' | 'list' | 'result' | 'words' | 'cleanup';
   offset?: number;
   title: string;
   subtitle: string;
@@ -47,7 +47,7 @@ export async function getGroupCard(input: CardQuery): Promise<Card> {
   if (view === 'help')
     return {
       title: '管理帮助',
-      subtitle: '指令以 /柠檬管理 开头 · 发送 /柠檬管理帮助 文字 查看完整列表',
+      subtitle: '完整列表：/柠檬管理帮助 文字',
       rows: [
         { label: '查看群状态', value: '/柠檬管理面板' },
         ...(support(g.platform).managed ? [{ label: '按成员管理', value: '/柠檬管理禁言 ID 10m' }] : []),
@@ -65,13 +65,15 @@ export async function getGroupCard(input: CardQuery): Promise<Card> {
       ...(offset ? { offset } : {}),
       title: inactive ? '潜水榜' : '发言排行榜',
       subtitle:
-        (result.enabled ? '' : '统计暂停 · ') +
-        (inactive ? days + ' 天未发言' : '近 ' + days + ' 天活跃 · 按累计发言排序') +
-        ' · ' +
-        result.total +
-        ' 人 · 第 ' +
-        page +
-        ' 页',
+        !result.enabled && !result.total
+          ? '统计暂停 · 请在插件设置开启「成员活跃度」并重载插件'
+          : (result.enabled ? '' : '统计暂停 · ') +
+            (inactive ? days + ' 天未发言' : '近 ' + days + ' 天活跃 · 按累计发言排序') +
+            ' · ' +
+            result.total +
+            ' 人 · 第 ' +
+            page +
+            ' 页',
       rows: result.items.map(x => ({
         label: x.name,
         value: inactive ? new Date(x.lastSeen).toLocaleDateString('zh-CN') : x.messages + ' 次'
@@ -155,7 +157,9 @@ export const transport = {
     const rules = settings(g).rules;
     const showCard = interactive ? rules.interactionCards : rules.cards;
     const cleanup = card.layout === 'cleanup' && !!card.rows.length;
-    const command = (b: Button) => interactive ? b.command : '/柠檬管理' + b.command;
+    // Help navigation only emits public command strings, never moderation tickets.
+    const navigationOnly = card.layout === 'navigation';
+    const command = (b: Button) => interactive || navigationOnly ? b.command : '/柠檬管理' + b.command;
     // Cleanup plans have a separate, actor-bound confirmation code for clients without buttons.
     const commands = card.buttons
       .filter(b => cleanup || (b.type === 'command' && !card.rows.some(row => row.label === b.command)))
@@ -165,23 +169,23 @@ export const transport = {
       card.subtitle,
       ...card.rows.map((x, i) => (interactive ? '' : (card.offset ?? 0) + i + 1 + '. ') + x.label + '  ' + x.value),
       ...(card.trend ? [card.trend.label + '：' + card.trend.counts.join(' · ')] : []),
-      ...commands.map(commandText)
+      ...(navigationOnly ? [] : commands.map(commandText))
     ].join('\n');
     if (showCard || (!event && !interactive)) {
       const platform = support(g.platform);
-      const enabled = showCard && (interactive ? rules.interaction : rules.chat);
+      const enabled = showCard && (interactive ? rules.interaction : rules.chat || navigationOnly);
       const result = await deliverCard({
         source,
         card,
         actor,
         authorize,
         commands,
-        footer: interactive ? '群聊互动' : '群聊管理',
+        footer: navigationOnly ? '指令帮助' : interactive ? '群聊互动' : '群聊管理',
         fallback,
         keyboard: enabled ? {
           command,
           // Only adapters with a matching interaction route may receive opaque tickets.
-          issue: platformCallbacks(g.platform) ? b => issueButton(g, actor, b.command, b.muteId) : undefined
+          issue: !navigationOnly && platformCallbacks(g.platform) ? b => issueButton(g, actor, b.command, b.muteId) : undefined
         } : undefined,
         direct:
           platform.room || platform.guild || platform.v12

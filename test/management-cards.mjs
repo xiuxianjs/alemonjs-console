@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 export async function checkCards({ admin, event, runAdapter, scope, sent, db, observe, groupPlatform }) {
+  const { groupCommand } = await import('../lib/command-patterns.js');
   const { handleChat } = await import('../lib/features/groups/commands.js');
   const { transport, takeButton } = await import('../lib/features/groups/cards.js');
   const { platform } = await import('../lib/infrastructure/platform.js');
@@ -99,6 +100,9 @@ export async function checkCards({ admin, event, runAdapter, scope, sent, db, ob
       if (['我的openid', '帮助 文字', '违禁词 清空'].includes(command)) {
         assert.ok(reply);
         return reply;
+      }
+      for (const button of card?.buttons ?? []) {
+        assert.ok(groupCommand('/柠檬管理' + button.command), command + ' → ' + button.command);
       }
       const keys = format?.[1]?.value?.flatMap(row => row.value.map(b => b.options.data)) ?? [];
       if (!card || !keys.length || keys.length !== card.buttons.length)

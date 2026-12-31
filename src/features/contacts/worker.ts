@@ -1,3 +1,4 @@
+import { scheduleQQGroups, stopQQGroups } from './qq-groups.js';
 import { pruneMessages } from '../statistics/messages.js';
 import { pruneRequests } from './social-requests.js';
 import { pruneReports } from './report-schedule.js';
@@ -119,6 +120,7 @@ export async function queueDue(signal: AbortSignal, now = Date.now()) {
   if (signal.aborted) return;
   for (const [id, a] of known) {
     if (blocked(a)) continue;
+    scheduleQQGroups(a, book, () => available(a) && !blocked(a), signal);
     const due = (['friends', 'groups'] as const).some((kind) => {
       if (!(kind === 'friends' ? friends : groups).has(a.platform)) return false;
       const p = policyFor({ ...a, kind }, book).effective;
@@ -257,6 +259,7 @@ export async function stopWorker() {
   clearInterval(polling);
   clearInterval(retry);
   await Promise.allSettled([running, scanning, ticking, housekeeping]);
+  await stopQQGroups();
   lastSweep = 0;
   forceFriend.clear();
   pending.clear();

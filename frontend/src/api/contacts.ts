@@ -1,6 +1,6 @@
 export type Bot = { requiresMemberRole?: boolean; routingBlocked?: boolean; Platform: string; BotId: string; key: string; features: string[]; state: string };
 export type Row = {
-  reach?: import('alemonjs').SocialContactReach;
+  reach?: import('alemonjs').SocialContactReach & { qqGroup?: import('../../../src/features/contacts/qq-groups').QQGroup };
   server?: boolean;
   manual?: boolean;
   id: string;

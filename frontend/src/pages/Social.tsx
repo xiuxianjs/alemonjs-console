@@ -28,6 +28,7 @@ import { useConsole, Dialog } from './shared';
 const DirectMessage = lazy(() => import('./DirectMessage'));
 type Bot = { requiresMemberRole?: boolean; routingBlocked?: boolean; Platform: string; BotId: string; key: string; features: string[]; state: string; seen: number };
 type Item = {
+  reach?: import('@/api/contacts').Row['reach'];
   state?: string;
   localName?: boolean;
   localNote?: boolean;
@@ -439,9 +440,12 @@ export default function Social({
                 {rows.slice(current * 30, current * 30 + 30).map((x) => (
                   <ListItem key={x.id}>
                     <ItemContent className='flex items-center gap-3'>
-                      <Avatar name={x.name || x.id} />
+                      <Avatar name={x.name || x.id} openId={x.id}
+                        groupId={kind === 'groups' && bot?.Platform === 'qq-bot' && !x.server ? x.id : undefined}
+                        appId={kind === 'friends' && bot?.Platform === 'qq-bot' ? String(bot.BotId) : undefined} />
                       <div className='min-w-0'>
                         <b>{x.name || x.id}</b>
+                        {kind === 'groups' && !x.server && x.reach?.qqGroup && <GroupSummary reach={x.reach} />}
                         <p>
                           {kind === 'requests'
                             ? x.note
@@ -547,5 +551,31 @@ export default function Social({
         </Dialog>
       )}
     </Card>
+  );
+}
+
+function GroupSummary({ reach }: { reach: NonNullable<Item['reach']> }) {
+  const { can } = useConsole();
+  const group = reach.qqGroup;
+  if (!group) return null;
+  const permission = reach.relation === 'removed' ? '已退群' : '主动消息 ' + ({ yes: '允许', no: '禁止', unknown: '未知' }[reach.proactive] || '未知');
+  return (
+    <details className='text-sm'>
+      <summary className='cursor-pointer'>
+        {[group.members != null ? group.members + ' 人' : '', group.category, permission].filter(Boolean).join(' · ')}
+      </summary>
+      <div className='break-all'>
+        <p>群名称 {group.name || '平台未返回有效名称'}</p>
+        {can('groups.getGroupInfo') && (
+          <>
+            {group.owner && <p>群主 OpenID {group.owner}</p>}
+            {Array.isArray(group.tags) && group.tags.length > 0 && <p>标签 {group.tags.join(' · ')}</p>}
+            {group.memo && <p>群介绍 {group.memo}</p>}
+          </>
+        )}
+        {can('groups.getGroupBotInfo') && group.joinedAt && <p>机器人入群时间 {group.joinedAt}</p>}
+        <p>资料更新 {new Date(group.at).toLocaleString()}</p>
+      </div>
+    </details>
   );
 }

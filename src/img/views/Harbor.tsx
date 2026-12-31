@@ -218,7 +218,7 @@ export function Harbor({ title, heading = title, subtitle, children }: { title: 
         <Coast title={title} night={tone === 'night' || tone === 'dusk'} />
         <article>
           <div className="brand">
-            <Icon name={icon} size={32} /> 群管助手 <i /> {label}
+            <Icon name={icon} size={32} /> {heading === '柠檬帮助' ? 'ALemonJS Console' : '群管助手'} <i /> {label}
           </div>
           <h1>{heading}</h1>
           <div className="sub">{subtitle}</div>

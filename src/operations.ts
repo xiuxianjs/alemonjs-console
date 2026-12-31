@@ -1,3 +1,4 @@
+import { pluginSettings } from './app/settings.js';
 import {panelWriter} from './engine/writer.js';
 import {recentFlows, previewFlow,timerPanel} from './engine/workflow.js';
 import {capabilities, flows, hookFile} from './engine/workflow-store.js';
@@ -163,6 +164,7 @@ export const panelEndpoints: Record<string, string> = {
   'GET /api/contacts': 'read',
   'POST /api/contacts': 'contacts.sync',
   'POST /api/flow-preview': 'flow-preview',
+  'POST /api/plugin-settings': 'read',
   'POST /api/runtime-status': 'view.runtime',
   'POST /api/statistics': 'view.statistics',
   'POST /api/reply-diagnose': 'groups.getGroupRules',
@@ -196,6 +198,19 @@ async function change(ctx: Context, action: string) {
   if (action === 'rules' || action.startsWith('rules-')) check(!view.migration.commands.pending, '请先由管理员识别并迁移历史指令', 409);
   if (action === 'event-reply' || action.startsWith('events-')) check(!view.migration.events.pending, '请先由管理员识别并迁移历史事件', 409);
   const data = action === 'upload' ? {} : parse(input);
+  if (data?.single === true && action === 'events-preview') {
+    const bundle = data.bundle;
+    check(Array.isArray(bundle?.responses) && bundle.responses.length === 1 && !('rules' in bundle), '请粘贴单条事件响应');
+    const { responses, files } = planEvents(view.responses, {
+      ...bundle, responses: [{ ...bundle.responses[0], event: data.event }]
+    });
+    return { item: responses[0], missing: [...files.keys()] };
+  }
+  if (data?.single === true && action === 'rules-preview') {
+    check(Array.isArray(data.bundle?.rules) && data.bundle.rules.length === 1 && !('responses' in data.bundle), '请粘贴单条指令');
+    const { rules, files } = planImport(view.rules, data.bundle);
+    return { item: rules[0], missing: [...files.keys()] };
+  }
   if (action === 'events-preview') return planEvents(view.responses, data.bundle).entries;
   if (action === 'rules-preview') return planImport(view.rules, data.bundle).entries;
 
@@ -338,7 +353,7 @@ export function registerOperations(router: Router) {
   for (const action of mutations) {
     router.post('/api/' + action, async (ctx) => ok(ctx, await change(ctx, action)));
   }
-  for (const action of ['runtime-status', 'statistics', 'push', 'social', 'flow-preview', 'flow-history', 'preview']) {
+  for (const action of ['plugin-settings', 'runtime-status', 'statistics', 'push', 'social', 'flow-preview', 'flow-history', 'preview']) {
     router.post('/api/' + action, async (ctx) => {
       const raw = await body(
         ctx,
@@ -490,6 +505,10 @@ export function registerOperations(router: Router) {
         return action === 'social' && data.op === 'bots' ? directoryAccess(ctx) : requirePanelSession(ctx, scope);
       };
       const actor = authorize();
+      if (action === 'plugin-settings') {
+        check(actor.administrator, '仅管理员可管理插件配置', 403);
+        return ok(ctx, pluginSettings(data, ctx.get('X-Console-Revision')));
+      }
       if (action === 'runtime-status') {
         const result = await robotStatus();
         authorize();

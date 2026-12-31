@@ -17,7 +17,7 @@ export function diagnoseSavedGroup(data: Args[0], events: Args[1], commands: Arg
   const active = profile.events && !!current.revision && member !== g.botId;
   const scoped = {
     ...rules,
-    chat: active && rules.chat,
+    chat: profile.events && member !== g.botId && rules.chat,
     interaction:
       active &&
       interactive &&

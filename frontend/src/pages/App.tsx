@@ -24,7 +24,7 @@ import {
   UserRoundCheck,
   RefreshCw,
   ShieldCheck,
-  ChartColumn,
+  Settings, ChartColumn,
   X,
   ArrowUpRight
 } from 'lucide-preact';
@@ -43,6 +43,7 @@ import { ConsoleContext, SavingFields } from './shared';
 const Directory = lazy(() => import('./Directory'));
 const Commands = lazy(() => import('./Commands'));
 const AppCommands = lazy(() => import('./AppCommands'));
+const PluginSettings = lazy(() => import('./PluginSettings'));
 const Statistics = lazy(() => import('./Statistics'));
 const GroupAdmin = lazy(() => import('./GroupAdmin'));
 const Social = lazy(() => import('./Social'));
@@ -64,7 +65,7 @@ const routes = [
   'groups',
   'requests',
   'moderation',
-  'statistics'
+  'statistics', 'settings'
 ];
 const routeIndex = () => Math.max(0, routes.indexOf(location.hash.slice(2)));
 const pages = [
@@ -80,9 +81,9 @@ const pages = [
   '群聊管理',
   '申请管理',
   '群管中心',
-  '数据分析'
+  '数据分析', '插件配置'
 ];
-const groups = { 工作台: [0], 社交管理: [11, 8, 9, 10, 5], 消息与内容: [1, 2, 7, 4, 3], 自动化: [6], 统计: [12] };
+const groups = { 工作台: [0], 社交管理: [11, 8, 9, 10, 5], 消息与内容: [1, 2, 7, 4, 3], 自动化: [6], 统计: [12], 系统: [13] };
 const icons = [
   LayoutDashboard,
   Send,
@@ -96,7 +97,7 @@ const icons = [
   MessagesSquare,
   UserRoundCheck,
   ShieldCheck,
-  ChartColumn
+  ChartColumn, Settings
 ];
 function Icon({ i }: { i: number }) {
   const Glyph = icons[i];
@@ -139,7 +140,7 @@ function ConsoleApp() {
   const [online, status] = useState(false);
   const [session, setSession] = useState<Session>();
   const can = (action: string) => session?.administrator === true || session?.actions?.includes(action) === true;
-  const allowed = (i: number) => i === 0 || can('view.' + routes[i]);
+  const allowed = (i: number) => i === 13 ? session?.administrator === true : i === 0 || can('view.' + routes[i]);
   const page = allowed(requested) ? requested : 0;
   const availablePages = destinations.filter((item) => allowed(item.id));
   useEffect(() => {
@@ -451,6 +452,7 @@ function ConsoleApp() {
                 {(page === 1 || page === 5) && <Directory key={page} recent={page === 5} />}
                 {page === 11 && <GroupAdmin />}
                 {page === 12 && <Statistics />}
+                {page === 13 && <PluginSettings key={sessionId} />}
                 {page >= 8 && page <= 10 && <Social views={socialViews} key={page} mode={['friends', 'groups', 'requests'][page - 8]} />}
                 {page === 7 && <EventReplies />}
                 {page === 6 && (

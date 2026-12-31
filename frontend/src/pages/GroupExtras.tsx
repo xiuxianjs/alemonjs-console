@@ -258,7 +258,7 @@ export function GroupExtras({ caps, group: g, migrate, request, wait, busy, move
                     <p>离群语 · {data.rules.leave || '关闭'}</p>
                     <p>验证题 · {data.rules.choicePrompt || '使用默认题目'}</p>
                     <p>验证成功 · {data.rules.successText || '使用欢迎语'}</p>
-                    <p>新建规则默认关闭聊天指令、验证临时禁言和自动审批。</p>
+                    <p>新建规则默认开启聊天管理指令，管理操作仍需授权。验证临时禁言和自动审批默认关闭。</p>
                     <p>
                       聊天审批 · {data.rules.ownerApproval ? '仅群主及机器人主人' : '管理员'} · 按钮 {on(data.rules.requestButtons)}
                     </p>

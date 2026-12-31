@@ -303,6 +303,8 @@ test('manual takeover sends once, stops on unload and resumes on remount', async
   assert.equal((await post('runtime-status', observer, {})).status, 200);
   assert.equal((await post('statistics', observer, {accounts:true})).status, 403);
   assert.equal((await post('runtime-status', member, {})).status, 403);
+  assert.equal((await post('plugin-settings', member, { op: 'read' })).status, 403);
+  assert.equal((await post('plugin-settings', observer, { op: 'save', patch: { moderators: ['test'] } })).status, 403);
   const analyst = await grant(['view.statistics']);
   assert.equal((await post('statistics', analyst, {accounts:true})).status,200);
   assert.equal((await post('statistics', analyst, {platform:'onebot',botId:'42',from:0,until:100})).status,200);

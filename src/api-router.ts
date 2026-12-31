@@ -1,7 +1,7 @@
 import { routable, type BotRoute } from './infrastructure/routing.js';
 import { requestAccounts } from './features/contacts/social-requests.js';
 import { socialCapabilities } from 'alemonjs';
-import { mergedDirectory } from './features/contacts/manual.js';
+import { mergedDirectory, knownDirectory } from './features/contacts/manual.js';
 import { cardSources } from './panel-access.js';
 import Router from 'koa-router';
 import { requirePanelSession, registerPanelRoutes } from 'alemonjs/panel';
@@ -10,6 +10,10 @@ import { list, sync } from './features/contacts/index.js';
 import { platform as adapter } from './infrastructure/platform.js';
 import { read, validId, withActivity, savedAccounts, account } from './infrastructure/storage.js';
 import { recentEnabled } from './app/lifecycle.js';
+
+function panelDirectory(a: ReturnType<typeof account>, kind: 'groups' | 'friends') {
+  return kind === 'groups' && a.platform === 'qq-bot' ? knownDirectory(a, kind, undefined, undefined, true) : mergedDirectory(a, kind);
+}
 
 type Bot = BotRoute & { key: string; features: string[] };
 export const koaRouter = new Router();
@@ -175,8 +179,9 @@ koaRouter.all('/api/contacts', async (ctx) => {
     )
       return ctx.throw(400);
     const authorize = () => {
-      requirePanelSession(ctx, kind === 'members' ? 'view.groups' : 'view.' + kind);
+      const session = requirePanelSession(ctx, kind === 'members' ? 'view.groups' : 'view.' + kind);
       if (ctx.method === 'POST') requirePanelSession(ctx, 'contacts.sync');
+      return session;
     };
     authorize();
     const a = account({ platform, botId });
@@ -198,10 +203,10 @@ koaRouter.all('/api/contacts', async (ctx) => {
         authorize,
         'panel'
       );
-      const snapshot = kind === 'members' ? synced : await mergedDirectory(a, kind);
+      const snapshot = kind === 'members' ? synced : await panelDirectory(a, kind);
       ctx.body = { data: kind === 'members' ? { ...snapshot, items: await withActivity(a, groupId, snapshot.items) } : snapshot };
     } else if (ctx.method === 'GET' && ctx.query.all === '1') {
-      const snapshot = kind === 'friends' || kind === 'groups' ? await mergedDirectory(a, kind) : await read(a, kind, groupId);
+      const snapshot = kind === 'friends' || kind === 'groups' ? await panelDirectory(a, kind) : await read(a, kind, groupId);
       ctx.body = { data: kind === 'members' ? { ...snapshot, items: await withActivity(a, groupId, snapshot.items) } : snapshot };
     } else if (ctx.method === 'GET') {
       ctx.body = {
@@ -211,7 +216,23 @@ koaRouter.all('/api/contacts', async (ctx) => {
         }
       };
     } else ctx.throw(405);
-    authorize();
+    const session = authorize();
+    if (a.platform === 'qq-bot' && !session.administrator) {
+      const items = (ctx.body as { data: { items: import('./infrastructure/storage.js').Contact[] } }).data.items;
+      for (const item of items) {
+        const group = item.reach?.qqGroup;
+        if (!group) continue;
+        if (!session.actions.includes('groups.getGroupInfo')) {
+          delete group.owner;
+          delete group.tags;
+          delete group.memo;
+        }
+        if (!session.actions.includes('groups.getGroupBotInfo')) {
+          delete group.role;
+          delete group.joinedAt;
+        }
+      }
+    }
   } catch (error) {
     const status = (error as { status?: number }).status || 503;
     ctx.status = status;

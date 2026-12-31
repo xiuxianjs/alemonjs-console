@@ -178,7 +178,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('收到申请时在群内通知').click();
   await page.getByLabel(/申请通知模板/).fill('新申请：{name}');
   await text('启用自动群管').click();
-  await text('开启聊天管理指令').click();
+  assert.equal(await page.getByLabel('开启聊天管理指令').isChecked(), true);
   await page.getByLabel('本群管理员 ID（每行一个）').fill('1001');
   await page.getByLabel('本地黑名单 ID（每行一个）').fill('1002');
   await page.getByLabel('违禁词（每行一个）').fill('example');

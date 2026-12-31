@@ -196,9 +196,13 @@ function Editor({ scope, close }: { scope: ListScope; close: () => void }) {
         <strong className='break-all'>{names.botKind}</strong>
         {current && (
           <small>
-            当前生效 · {current.enabled ? '每 ' + current.intervalSeconds + ' 秒' : '已停用'} · 名称{policyNames[current.name]} · 备注
+            {platform === 'qq-bot' && kind === 'groups' ? '频道列表' : '当前生效'} · {current.enabled ? '每 ' + current.intervalSeconds + ' 秒' : '已停用'} · 名称{policyNames[current.name]} · 备注
             {policyNames[current.note]} · {current.retentionDays ? current.retentionDays + ' 天' : '长期保留'}
           </small>
+        )}
+        {scope.platform === 'qq-bot' && scope.kind === 'groups' && current && (
+          <small>普通群资料与主动权限 · {!current.enabled ? '已暂停' : policy?.overrides.some(x => x.values.intervalSeconds !== undefined)
+            ? '每 ' + current.intervalSeconds + ' 秒同步' : '默认每天同步一次'}。已退群跳过，保留本地别名与备注。</small>
         )}
         {status && (
           <>
@@ -206,7 +210,7 @@ function Editor({ scope, close }: { scope: ListScope; close: () => void }) {
               最近成功 {time(status.lastSuccessAt)}
               <br />
               {!status.supported
-                ? '平台未提供此列表'
+                ? platform === 'qq-bot' && kind === 'groups' ? '普通群按已知群 ID 更新，不自动发现新群' : '平台未提供此列表'
                 : !status.enabled
                 ? '自动同步已暂停'
                 : (status.retrying ? '下次重试 ' : '下次同步 ') + (status.nextAt ? time(status.nextAt) : '等待账号就绪')}

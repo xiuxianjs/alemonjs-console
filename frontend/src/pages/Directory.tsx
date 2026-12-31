@@ -1,3 +1,4 @@
+import { Avatar } from '@/components/ui/avatar';
 import SyncPolicyButton from './ContactSyncPolicy';
 import { useState, useEffect } from 'preact/hooks';
 import { Input } from '@/components/ui/input';
@@ -421,6 +422,12 @@ export default function Directory({ recent }: { recent: boolean }) {
                   disabled={busy || (selected.length >= 100 && !selected.some(x => x.id === row.id))}
                   onChange={e => choose(e.currentTarget.checked ? [...selected, row] : selected.filter(x => x.id !== row.id))}
                 />
+              )}
+              {bot?.Platform === 'qq-bot' && !row.server && (recent ? row.scope === 'group' : kind === 'groups') && (
+                <Avatar name={row.name || row.id} groupId={row.id} />
+              )}
+              {bot?.Platform === 'qq-bot' && (recent ? row.scope === 'user' : kind === 'friends') && (
+                <Avatar name={row.name || row.id} openId={row.id} appId={String(bot.BotId)} />
               )}
               <ItemContent>
                 <b>{row.name}</b>

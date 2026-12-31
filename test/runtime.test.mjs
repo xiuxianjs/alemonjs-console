@@ -1403,6 +1403,12 @@ test('custom command JSON migration previews without writing, restores assets an
   const assetPath = join(file + '.console', 'assets', uploaded);
   rmSync(assetPath);
   const before = await request();
+  await request('rules-preview', { bundle, single: true }, 400);
+  const single = { ...bundle, rules: [bundle.rules[0]] };
+  const draft = await request('rules-preview', { bundle: single, single: true });
+  assert.deepEqual(draft, { item: exported.rules[0], missing: [uploaded] });
+  assert.deepEqual((await request()).rules, before.rules);
+  await request('rules-preview', { bundle: { ...single, responses: [] }, single: true }, 400);
   const entries = await request('rules-preview', { bundle });
   assert.deepEqual(
     entries.map((e) => e.status),
@@ -1495,6 +1501,13 @@ test('事件迁移保留多气泡、内嵌画布、素材、静默拦截和启�
   assert.throws(()=>readFileSync(join(file+'.console','event-replies.json')),{code:'ENOENT'});
   rmSync(join(file+'.console','assets',uploaded));
   const before=await request();
+  const draftRequest = { single: true, event: 'member.add', bundle: { ...bundle, responses: [bundle.responses[0]] } };
+  await request('events-preview', { ...draftRequest, bundle }, 400);
+  await request('events-preview', { ...draftRequest, event: 'unknown' }, 400);
+  const draft = await request('events-preview', draftRequest);
+  assert.deepEqual(draft.item, { ...bundle.responses[0], event: 'member.add' });
+  assert.deepEqual(draft.missing, [uploaded]);
+  assert.deepEqual((await request()).responses, before.responses);
   const preview=await request('events-preview',{bundle});
   assert.deepEqual(preview.map(x=>[x.status,x.bubbles]),[['add',2],['replace',0]]);
   assert.deepEqual((await request()).assets,before.assets);
@@ -1518,4 +1531,17 @@ test('事件迁移保留多气泡、内嵌画布、素材、静默拦截和启�
   const result=await request('events-import',{bundle,replace:true});
   assert.deepEqual(result.responses.find(x=>x.event===silent.event),silent);
   assert.deepEqual(result.responses.filter(x=>!events.includes(x.event)),before.responses.filter(x=>!events.includes(x.event)));
+});
+
+test('administrator plugin settings persist only allowed fields and reject stale edits', async () => {
+  const before = YAML.parse(raw());
+  const settings = await request('plugin-settings', { op: 'read' });
+  const patch = { recent: !settings.values.recent, syncAccounts: [{ platform: 'icqq', botId: '001' }], pushers: ['@test/plugin'] };
+  await request('plugin-settings', { op: 'save', patch: { syncSeconds: 59 } }, 400);
+  await request('plugin-settings', { op: 'save', patch: { apps: {} } }, 400);
+  const saved = await request('plugin-settings', { op: 'save', patch });
+  assert.deepEqual(saved.values, { ...settings.values, ...patch });
+  version = settings.revision;
+  await request('plugin-settings', { op: 'save', patch: { activity: true } }, 409);
+  assert.deepEqual(YAML.parse(raw()), { ...before, 'alemonjs-console': { ...before['alemonjs-console'], ...patch } });
 });
