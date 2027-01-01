@@ -74,7 +74,7 @@ export function PanelHeader({ title, close, closeLabel = '关闭', disabled, bef
 export function DialogContent({ title, close, children, locked = false }: { locked?: boolean; title: string; close: () => void; children: ComponentChildren }) {
   return (
     <DialogSurface
-      className='dialog border border-solid border-border rounded-xl bg-card text-card-foreground shadow-lg'
+      className='dialog border border-solid border-border rounded-surface bg-card text-card-foreground shadow-[var(--menu-shadow)]'
       aria-label={title}
       close={() => !locked && close()}
     >

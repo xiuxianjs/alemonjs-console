@@ -475,10 +475,10 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
           )}
           {!requestsOnly && target && (
             <>
-              <Pane inline={!!chatClose}><div role='group' aria-label='群管理功能' className='grid grid-cols-2 gap-1 rounded-xl bg-muted p-1 sm:grid-cols-3 xl:grid-cols-6'>
+              <Pane inline={!!chatClose}><div role='group' aria-label='群管理功能' className='grid grid-cols-2 gap-1 rounded-surface bg-muted p-1 sm:grid-cols-3 xl:grid-cols-6'>
                 {navigation.map(({ title, ids, icon: Icon }) => (
                   <Button key={title} disabled={busy} className='px-1 text-sm' aria-pressed={ids.includes(tab)}
-                    variant={ids.includes(tab) ? 'default' : 'ghost'} onClick={() => { if (!ids.includes(tab)) move(target, ids[0]); }}>
+                    variant={ids.includes(tab) ? 'selected' : 'ghost'} onClick={() => { if (!ids.includes(tab)) move(target, ids[0]); }}>
                     <Icon />{ids.length === 1 && ids[0] === 2 ? '验证记录' : title}
                   </Button>
                 ))}
@@ -486,7 +486,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
               {currentSection && currentSection.ids.length > 1 && (
                 <div className='flex flex-wrap items-center gap-2'>
                   {currentSection.ids.filter(i => i !== 10).map(i => (
-                    <Button key={i} variant={tab === i ? 'secondary' : 'ghost'} aria-pressed={tab === i}
+                    <Button key={i} variant={tab === i ? 'selected' : 'ghost'} aria-pressed={tab === i}
                       onClick={() => move(target, i)}>{tabs[i]}</Button>
                   ))}
                   {currentSection.ids.includes(10) && (

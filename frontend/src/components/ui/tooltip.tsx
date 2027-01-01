@@ -1,9 +1,7 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useId, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Button } from './button';
 
-// The console's icon actions live in the upper right. Keep their tooltip
-// aligned to the end of the trigger, including on 320px screens.
 export function TooltipButton({
   label,
   children,
@@ -15,19 +13,47 @@ export function TooltipButton({
   onClick: () => void;
   className?: string;
 }) {
-  const id = useId();
+  const hint = useRef<HTMLSpanElement>(null);
   const [hovered, hover] = useState(false);
   const [focused, focus] = useState(false);
   const [dismissed, dismissHint] = useState(false);
   const open = (hovered || focused) && !dismissed;
-  useEffect(() => {
-    if (!open) return;
+  useLayoutEffect(() => {
+    const panel = hint.current;
+    const trigger = panel?.previousElementSibling;
+    if (!open || !panel || !trigger) return;
+    // Keep the hint in the dialog's focus scope, above scrolling rails.
+    panel.showPopover?.();
+    const viewport = window.visualViewport;
+    const position = () => {
+      const box = trigger.getBoundingClientRect();
+      const left = (viewport?.offsetLeft ?? 0) + 8;
+      const top = (viewport?.offsetTop ?? 0) + 8;
+      const width = (viewport?.width ?? innerWidth) - 16;
+      const bottom = top + (viewport?.height ?? innerHeight) - 16;
+      panel.style.maxWidth = width + 'px';
+      const x = Math.min(box.right, left + width) - panel.offsetWidth;
+      const y = box.bottom + 6 + panel.offsetHeight <= bottom ? box.bottom + 6 : box.top - 6 - panel.offsetHeight;
+      panel.style.left = Math.max(left, x) + 'px';
+      panel.style.top = Math.max(top, y) + 'px';
+    };
     const dismiss = (event: KeyboardEvent) => {
       if (event.key === 'Escape') dismissHint(true);
     };
+    position();
     document.addEventListener('keydown', dismiss);
-    return () => document.removeEventListener('keydown', dismiss);
-  }, [open]);
+    window.addEventListener('resize', position);
+    window.addEventListener('scroll', position, true);
+    viewport?.addEventListener('resize', position);
+    viewport?.addEventListener('scroll', position);
+    return () => {
+      document.removeEventListener('keydown', dismiss);
+      window.removeEventListener('resize', position);
+      window.removeEventListener('scroll', position, true);
+      viewport?.removeEventListener('resize', position);
+      viewport?.removeEventListener('scroll', position);
+    };
+  }, [open, label]);
   return (
     <span className={'relative inline-flex ' + (className ?? '')} onMouseEnter={() => {
       hover(true);
@@ -51,9 +77,9 @@ export function TooltipButton({
       </Button>
       {open && (
         <span
-          id={id}
+          ref={hint} popover='manual'
           role='tooltip'
-          className='absolute right-0 top-full z-50 w-max rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground shadow-md'
+          className='fixed inset-auto pointer-events-none m-0 z-50 w-max rounded-control border-0 bg-[var(--theme-surface-invert)] px-3 py-1.5 text-xs text-[var(--theme-text-invert)]'
         >
           {label}
         </span>

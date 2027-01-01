@@ -110,18 +110,18 @@
     width: 10px;
     height: 10px;
     border-radius: 3px;
-    background: #4383c2;
+    background: var(--theme-info);
   }
   .wfStart > .row strong:before {
     border-radius: 50%;
-    background: #1f896b;
+    background: var(--theme-success);
   }
   .wf-if > .row strong:before {
     transform: rotate(45deg);
-    background: #e4a73d;
+    background: var(--theme-warning);
   }
   .wf-call > .row strong:before {
-    background: #9276cd;
+    background: var(--theme-text-secondary);
   }
   .wfNode:not(.wfStart) > .row button {
     padding: 2px 7px;
@@ -193,7 +193,7 @@
     margin: 9px 0;
     padding: 8px 11px;
     background: var(--ok);
-    border-left: 3px solid #308968;
+    border-left: 3px solid var(--theme-success);
     border-radius: 6px;
   }
   .wfStep.skip {
@@ -203,7 +203,7 @@
   }
   .wfStep.error {
     background: var(--err);
-    border-color: #ce5a42;
+    border-color: var(--theme-danger);
   }
   .wfStep p {
     white-space: pre-wrap;
@@ -317,7 +317,7 @@
   grid-column: 1/-1;
 }
 .wf .wf-delay strong:before {
-  background: #c5864c;
+  background: var(--accent);
 }
 .wf .wfFork.multi > div {
   padding: 15px;

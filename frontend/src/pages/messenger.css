@@ -3,7 +3,7 @@
   --qq-head: clamp(49px,6.5dvh,56px);
   --qq-list: clamp(248px,29.25vw,360px);
   --qq-paper: color-mix(in srgb,var(--card) 75%,var(--rail));
-  --qq-blue: #519fe8;
+  --qq-blue: var(--accent);
 }
 :is(.live-chat-card .chat-room,.contact-layout .contact-entry) {
   min-height:62px;

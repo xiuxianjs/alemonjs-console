@@ -197,7 +197,7 @@ export function Gallery({
           key={id}
           title={choose ? '选择图片' : '查看素材'}
           aria-pressed={choose ? selected === id : undefined}
-          variant={selected === id ? 'default' : 'outline'}
+          variant={selected === id ? 'selected' : 'outline'}
           aria-label={(choose ? '选择图片 ' : '查看素材 ') + id}
           onClick={() => (choose ? choose(id) : show(id))}
         >

@@ -21,7 +21,7 @@ export function Tabs({
       <div
         role='tablist'
         aria-label={label}
-        className='grid grid-cols-2 sm:inline-flex sm:flex-wrap items-center gap-1 rounded-lg bg-muted p-1 text-muted-foreground'
+        className='grid grid-cols-2 sm:inline-flex sm:flex-wrap items-center gap-1 rounded-surface bg-muted p-1 text-muted-foreground'
       >
         {items.map((name, i) => (
           <button
@@ -33,7 +33,7 @@ export function Tabs({
             aria-selected={value === i}
             tabIndex={value === i ? 0 : -1}
             data-state={value === i ? 'active' : 'inactive'}
-            className='inline-flex items-center justify-center whitespace-nowrap rounded-md bg-transparent px-3 py-1.5 text-sm font-medium transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-sm'
+            className='inline-flex items-center justify-center whitespace-nowrap rounded-control bg-transparent px-3 py-1.5 text-sm font-medium transition-colors hover:bg-[var(--hover)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-selected:bg-[var(--active)] aria-selected:text-[var(--link)]'
             onClick={() => onValueChange(i)}
             onKeyDown={e => {
               const next = nextIndex(e.key, i, items.length);

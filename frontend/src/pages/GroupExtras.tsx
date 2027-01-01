@@ -205,7 +205,8 @@ export function GroupExtras({ compactAdmin, initialUser, caps, group: g, migrate
                   {matches.slice(0, 100).map((x) => (
                     <Button
                       className='truncate'
-                      variant={g.groupId === x.groupId ? 'secondary' : 'ghost'}
+                      aria-pressed={g.groupId === x.groupId}
+                      variant={g.groupId === x.groupId ? 'selected' : 'ghost'}
                       onClick={() => move({ platform: g.platform, botId: g.botId, groupId: x.groupId }, 10)}
                     >
                       {x.groupId} · {x.imported ? '已导入' : '未导入'}

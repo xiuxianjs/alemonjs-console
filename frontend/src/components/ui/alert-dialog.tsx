@@ -16,7 +16,7 @@ function AlertDialog({ options, finish }: { options: Options; finish: (accepted:
       role='alertdialog'
       aria-labelledby='confirm-title'
       aria-describedby='confirm-description'
-      className='w-full max-w-md rounded-xl border border-solid border-border bg-card p-6 text-card-foreground shadow-lg'
+      className='w-full max-w-md rounded-surface border border-solid border-border bg-card p-6 text-card-foreground shadow-[var(--menu-shadow)]'
       close={() => finish(false)}
     >
       <div className='flex items-center gap-2'>

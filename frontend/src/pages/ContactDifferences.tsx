@@ -256,10 +256,10 @@ export function ContactDifferences({
     >
       <fieldset disabled={busy} className='stack min-w-0'>
         <div className='actions flex-wrap'>
-          <Button variant={mode === 'diff' ? 'default' : 'outline'} onClick={() => change('diff')} disabled={mode === 'diff'}>
+          <Button aria-pressed={mode === 'diff'} variant={mode === 'diff' ? 'selected' : 'outline'} onClick={() => change('diff')} disabled={mode === 'diff'}>
             待核对
           </Button>
-          <Button variant={mode === 'history' ? 'default' : 'outline'} onClick={() => change('history')} disabled={mode === 'history'}>
+          <Button aria-pressed={mode === 'history'} variant={mode === 'history' ? 'selected' : 'outline'} onClick={() => change('history')} disabled={mode === 'history'}>
             {mode === 'details' ? '返回同步记录' : '同步记录'}
           </Button>
           <Button

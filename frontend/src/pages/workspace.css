@@ -1,19 +1,5 @@
-:root:not([data-theme='dark']) .client {
-  --blue: #1861cc;
-  --accent: #2767ef;
-  --active: #e6efff;
-  --link: #205be0;
-  --client-list: #f5f7fc;
-  --card: #fff;
-  --rail: #e6eaf2;
-  --field: #f4f6fa;
-  --dim: #697891;
-  --ink: #132441;
-  --text: #142540;
-  --primary: #2667f3;
-  --radius: 12px;
-  font-family: 'PingFang SC', system-ui, sans-serif;
-  color: var(--ink);
+.client {
+  font-family: Inter, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif;
   font-variant-numeric: tabular-nums;
 }
 body .client :is(button, input, textarea, select) {
@@ -29,24 +15,24 @@ body .client h2 {
   font-size: 18px;
 }
 body .client > nav {
-  background: linear-gradient(#14274a, #10203e) !important;
+  background: var(--client-nav) !important;
   border: 0 !important;
-  color: #cbd9f4;
+  color: var(--dim);
 }
 body .client > nav :is(button, summary):not(.client-more *) {
-  color: #c2d3ef !important;
+  color: var(--dim) !important;
   border: 0;
   border-radius: 13px;
   box-shadow: none;
 }
 body .client > nav .links button[aria-current],
 body .client > nav button[aria-current] {
-  background: #367aff !important;
-  color: white !important;
+  background: var(--active) !important;
+  color: var(--ink) !important;
   box-shadow: none;
 }
 .client > nav .client-more > summary {
-  color: #cbd9f4;
+  color: var(--dim);
 }
 .client .client-popup,
 .client dialog.qq-float,
@@ -58,19 +44,19 @@ body .client > nav button[aria-current] {
 .client .account-option {
   border-radius: 8px;
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .client-pane,
   .client .qq-live-sidebar,
   .client .contact-book,
   .client .tools {
-    background: #f5f7fc !important;
-    border-right: 1px solid #e6ebf4 !important;
+    background: var(--client-list) !important;
+    border-right: 1px solid var(--rail) !important;
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client :is(.client-find, .contact-finder .search-field, .component-search, .chat-search) {
-    background: white !important;
-    border: 1px solid #e0e6f1 !important;
+    background: var(--field) !important;
+    border: 1px solid transparent !important;
     box-shadow: none;
     border-radius: 8px !important;
   }
@@ -82,30 +68,33 @@ body .client > nav button[aria-current] {
 .client .client-label {
   font-size: 12px;
   letter-spacing: 0.045em;
-  color: #556987;
+  color: var(--dim);
 }
 .client button:not([role='switch']):not(.chat-room):not(.client-entry):not(.contact-entry)[data-slot='button'] {
-  border-radius: 6px;
+  border-radius: var(--radius-control);
 }
 .client button.bg-primary,
 .client .chat-editor button.bg-primary {
-  background: #185fce;
-  color: white;
+  background: var(--accent);
+  color: var(--on);
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   body
     .client
     :is(input:not([type='checkbox']):not([type='radio']):not([type='range']), textarea, select):not(.qq9-text-input):not(
       .chat-search input
     ):not(.client-find input):not(.search-field input) {
-    border-radius: 6px;
-    border: 1px solid #d5d9df;
-    background: #fff;
-    color: #162849;
+    border-radius: var(--radius-control);
+    border: 1px solid transparent;
+    background: var(--field);
+    color: var(--ink);
   }
 }
+body .client [role='switch'][aria-checked='false'] {
+  background: var(--theme-control-track);
+}
 body .client [role='switch'][aria-checked='true'] {
-  background: #2a71f2;
+  background: var(--accent);
 }
 .client :is(.dialog h3, .inspector > b, .inline-result > b, .client-settings fieldset h3, .group-workspace h3, .contact-detail h3) {
   display: flex;
@@ -113,7 +102,7 @@ body .client [role='switch'][aria-checked='true'] {
   gap: 9px;
   font-size: 15px !important;
   font-weight: 600;
-  color: #20365a;
+  color: var(--ink);
 }
 @media (min-width: 961px) {
   .runtime-metrics {
@@ -123,10 +112,10 @@ body .client [role='switch'][aria-checked='true'] {
     margin: 13px 0;
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   @media (min-width: 961px) {
     .runtime-metrics dt {
-      color: #516786;
+      color: var(--dim);
       font-size: 12px;
     }
     .runtime-metrics dd {
@@ -137,24 +126,24 @@ body .client [role='switch'][aria-checked='true'] {
     }
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .chat-thread,
   .client .chat-thread > .overflow-auto {
-    background: #f3f6fb !important;
+    background: var(--page) !important;
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .chat-heading {
-    background: #fff !important;
+    background: var(--card) !important;
     padding: 10px 20px !important;
     gap: 10px;
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .chat-editor {
-    background: white !important;
+    background: var(--card) !important;
     margin: 0 16px 15px;
-    border: 1px solid #e1e8f4 !important;
+    border: 1px solid var(--rail) !important;
     box-shadow: none;
     border-radius: 10px;
     padding: 10px 16px !important;
@@ -163,32 +152,32 @@ body .client [role='switch'][aria-checked='true'] {
 .client .chat-editor .qq9-text-input {
   background: transparent !important;
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .chat-bubble {
-    border: 1px solid #18264409;
+    border: 1px solid var(--rail);
     box-shadow: none;
-    border-radius: 4px 15px 15px 15px !important;
+    border-radius: 4px 15px 15px 15px;
     padding: 12px 16px !important;
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .chat-separator {
-    background: #e8edf6;
-    color: #66768c;
+    background: var(--field);
+    color: var(--dim);
     border-radius: 12px;
     padding: 3px 11px;
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .qq-room-drawer {
-    background: #f7f9fd !important;
+    background: var(--field) !important;
   }
 }
 .client .qq-float::backdrop {
-  background: #142b510c !important;
+  background: var(--overlay-light);
   backdrop-filter: none;
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .profile-banner {
     background: var(--field);
     border-radius: 10px;
@@ -196,15 +185,15 @@ body .client [role='switch'][aria-checked='true'] {
     width: 100%;
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .contact-facts {
-    background: white;
+    background: var(--card);
     border-radius: 10px;
-    border: 1px solid #e5ebf4;
+    border: 1px solid var(--rail);
     padding: 18px 22px;
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .group-workspace > section:first-of-type {
     padding: 16px 20px !important;
     background: var(--field) !important;
@@ -215,18 +204,18 @@ body .client [role='switch'][aria-checked='true'] {
 .client .grant-row {
   padding: 15px 14px !important;
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .client-settings fieldset > .card .settings-box,
   .client .plugin-access,
   .client .delivery-target,
   .client .delivery-options,
   .client .bubble-list {
     border-radius: 10px !important;
-    border: 1px solid #e0e8f4 !important;
+    border: 1px solid var(--rail) !important;
     box-shadow: none;
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .client-settings fieldset > .card .settings-product {
     background: var(--field);
     padding: 16px;
@@ -236,55 +225,55 @@ body .client [role='switch'][aria-checked='true'] {
 .client .client-settings fieldset > .card .settings-box {
   overflow: hidden;
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .grant-row {
-    background: #fff;
+    background: var(--card);
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .delivery-target {
-    background: #f3f8ff !important;
+    background: var(--theme-surface-section) !important;
   }
 }
 .client .push-shortcuts {
-  border-bottom: 1px solid #eef1f7;
+  border-bottom: 1px solid var(--rail);
   padding-bottom: 8px;
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .dialog .bubble-list textarea[aria-label='推送正文'] {
-    background: white !important;
+    background: var(--card) !important;
     border: none !important;
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .bubble-designer .inline-result .bubble {
-    background: #266bf1;
-    color: white;
+    background: var(--accent);
+    color: var(--on);
     box-shadow: none;
     border-radius: 15px 5px 15px 15px;
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .gallery > *,
   .client .wfNode,
   .client .receipt-metrics > * {
-    border: 1px solid #e3e9f2 !important;
+    border: 1px solid var(--rail) !important;
     border-radius: 10px !important;
-    background: white;
+    background: var(--card);
     box-shadow: none;
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .wfBoard {
     background:
-      radial-gradient(#dce5f5 0.85px, transparent 1px) 0 0/15px 15px,
-      #f4f7fd !important;
+      radial-gradient(var(--theme-control-track) 0.85px, transparent 1px) 0 0/15px 15px,
+      var(--page) !important;
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .client-chart {
     padding: 22px;
-    border: 1px solid #e2e9f2;
+    border: 1px solid var(--rail);
     border-radius: 10px;
     background: var(--card);
   }
@@ -301,7 +290,7 @@ body .client [role='switch'][aria-checked='true'] {
     padding: 16px;
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .chat-thread time.chat-separator {
     width: max-content;
     margin: 15px auto 24px;
@@ -310,29 +299,29 @@ body .client [role='switch'][aria-checked='true'] {
   }
 }
 body .client .live-chat-card.card > .toolbar select[aria-label] {
-  background: #ffffff1c !important;
-  color: white !important;
-  border: 1px solid #ffffff25 !important;
+  background: var(--field) !important;
+  color: var(--ink) !important;
+  border: 1px solid var(--rail) !important;
   width: 195px;
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .client-more > div,
   .client .client-more > div > * {
-    color: #1d3657 !important;
+    color: var(--ink) !important;
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .client-more > div > button {
-    background: #ebf2ff !important;
-    color: #215cd9 !important;
+    background: var(--active) !important;
+    color: var(--link) !important;
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .client-more > div > small {
-    color: #147962 !important;
+    color: var(--good) !important;
   }
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .stats > * {
     background: var(--field) !important;
     border-radius: 10px !important;
@@ -366,8 +355,8 @@ body .client [role='switch'] > span {
   min-width: 18px !important;
   width: 18px !important;
   height: 18px !important;
-  background: white !important;
-  box-shadow: 0 1px 4px #243d692b;
+  background: var(--card) !important;
+  box-shadow: none;
   border-radius: 50%;
   translate: 0;
   transform: none;
@@ -388,7 +377,7 @@ body .client [role='switch'][aria-checked='true'] > span {
 .client .grant-row small {
   display: block;
   font-size: 12px;
-  color: #6b7d96;
+  color: var(--dim);
   margin-top: 4px;
   font-weight: 400;
 }
@@ -409,7 +398,7 @@ body .client [role='switch'][aria-checked='true'] > span {
   width: 20px;
   height: 20px;
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .run-empty {
     display: flex;
     flex-direction: column;
@@ -417,7 +406,7 @@ body .client [role='switch'][aria-checked='true'] > span {
     justify-content: center;
     gap: 12px;
     padding: 44px 20px;
-    color: #6b7b96;
+    color: var(--dim);
     font-size: 14px;
     background: transparent;
   }
@@ -465,15 +454,15 @@ body .client [role='switch'][aria-checked='true'] > span {
   padding: 10px 14px;
   gap: 6px;
 }
-:root:not([data-theme='dark']) {
+:root[data-theme] {
   .client .bubble-designer .inline-result .delivery-preview {
     background:
-      radial-gradient(#dfe6f2 0.7px, transparent 0.75px) 0 0/15px 15px,
-      #f4f7fc;
+      radial-gradient(var(--theme-control-track) 0.7px, transparent 0.75px) 0 0/15px 15px,
+      var(--page);
   }
 }
 .client .bubble-designer .preview-sender {
-  color: #677896;
+  color: var(--dim);
   font-size: 12px;
 }
 .client .profile-banner {
@@ -482,7 +471,7 @@ body .client [role='switch'][aria-checked='true'] > span {
   min-height: 110px !important;
 }
 .client .group-workspace > section:first-of-type fieldset {
-  border-top: 1px solid #d6e4fc;
+  border-top: 1px solid var(--rail);
   padding-top: 12px;
 }
 .client .group-workspace > section:first-of-type h3 {
@@ -496,8 +485,8 @@ body .client [role='switch'][aria-checked='true'] > span {
   max-width: 18px;
 }
 .client .client-more[open] > summary {
-  background: #28477a !important;
-  color: white !important;
+  background: var(--active) !important;
+  color: var(--ink) !important;
 }
 .client .dialog:has(.delivery-target) .bubble-list {
   padding-block: 7px !important;
@@ -668,7 +657,7 @@ body .client [role='switch'][aria-checked='true'] > span {
     align-items: center;
     width: 36px;
     min-height: 28px;
-    color: white;
+    color: var(--ink);
   }
 
   .client .room-account-switch .client-popup {
@@ -689,15 +678,15 @@ body .client [role='switch'][aria-checked='true'] > span {
 }
 .client .client-head > details > summary:focus-visible,
 .client .room-account-switch > summary:focus-visible {
-  outline: 2px solid white;
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
   border-radius: 10px;
 }
 .client > nav .links button:not([aria-current]):hover {
-  background: #253e69;
+  background: var(--hover);
 }
 .client > nav[data-state='expanded'] :is(.account, small, [data-slot='sidebar-group'] > small) {
-  color: #c2d3ef;
+  color: var(--dim);
 }
 :root[data-theme='dark']
   .client
@@ -717,7 +706,7 @@ body .client [role='switch'][aria-checked='true'] > span {
   z-index: 17;
   gap: 7px;
   font-weight: 600;
-  color: #fff;
+  color: var(--ink);
 }
 .client:not(:has(.client-alarm)) > .client-health {
   right: 22px;
@@ -727,10 +716,10 @@ body .client [role='switch'][aria-checked='true'] > span {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #ffac90;
+  background: var(--theme-danger);
 }
 .client-health[data-online='true']::before {
-  background: #71ffe3;
+  background: var(--theme-success);
 }
 .client .client-alarm .alarm-sheet {
   color: var(--ink);
@@ -742,7 +731,7 @@ body .client [role='switch'][aria-checked='true'] > span {
 }
 .client .client-alarm summary:hover,
 .client .client-alarm details[open] summary {
-  background: #ffffff1a;
+  background: var(--hover);
   border-radius: 10px;
 }
 .client .account-sync {
@@ -771,7 +760,7 @@ body .client [role='switch'][aria-checked='true'] > span {
     gap: 9px;
     align-items: center;
     font-size: 14px;
-    color: white;
+    color: var(--ink);
     cursor: pointer;
   }
   .client .room-account-switch summary b,
@@ -790,9 +779,9 @@ body .client [role='switch'][aria-checked='true'] > span {
     width: 30px;
     height: 30px;
     flex-basis: 30px;
-    border: 2px solid #fff;
+    border: 2px solid var(--card);
     border-radius: 50%;
-    background: #ffffff24;
+    background: var(--field);
   }
   .client .room-account-switch .client-popup,
   .client .client-head .client-popup {
@@ -811,19 +800,19 @@ body .client [role='switch'][aria-checked='true'] > span {
     overflow: hidden;
   }
   .client .live-chat-card.card > .toolbar > select:focus {
-    outline: 2px solid white;
+    outline: 2px solid var(--accent);
   }
 }
 @media (max-width: 960px) {
   body .client > nav {
-    background: var(--blue) !important;
+    background: var(--bar-surface) !important;
     gap: 10px;
     padding-right: 66px;
     overflow: visible;
   }
   .client > nav .menu,
   .client > nav a.account {
-    color: white !important;
+    color: var(--ink) !important;
     flex: none;
     padding: 0 4px;
   }
@@ -852,7 +841,7 @@ body .client [role='switch'][aria-checked='true'] > span {
   .client .room-account-switch summary,
   .client .contact-identity {
     gap: 8px;
-    color: white;
+    color: var(--ink);
     align-items: center;
   }
   .client .client-head summary > b,
@@ -866,7 +855,7 @@ body .client [role='switch'][aria-checked='true'] > span {
     text-overflow: ellipsis;
   }
   .client .bot-avatar {
-    border: 1px solid #fff;
+    border: 1px solid var(--card);
     border-radius: 50%;
   }
   .client .live-chat-card.card > .toolbar:has(.room-account-switch) {
@@ -897,8 +886,8 @@ body .client [role='switch'][aria-checked='true'] > span {
 .client .contact-account {
   display: flex;
   align-items: center;
-  color: white;
-  background: var(--blue);
+  color: var(--ink);
+  background: var(--bar-surface);
 }
 .client .contact-account option {
   background: var(--card);
@@ -967,49 +956,38 @@ body .client [role='switch'][aria-checked='true'] > span {
     padding: 4px 8px;
   }
 }
-:root:not([data-theme='dark']) .shell.client {
-  --client-list: #f6f6f7;
-  --client-nav: #fafafa;
-  --page: #f6f7f9;
-  --rail: #e5e7eb;
-  --field: #f1f2f4;
-  --active: #e9f1ff;
-  --accent: #155cd2;
-  --ink: #1b1d21;
-  --dim: #626872;
-  --link: #175ed9;
-}
+
 @media (min-width: 961px) {
-  :root:not([data-theme='dark']) .shell.client {
+  :root[data-theme] .shell.client {
     --list: clamp(238px, 21vw, 263px);
   }
-  :root:not([data-theme='dark']) .shell.client > nav {
-    background: #f8faff !important;
+  :root[data-theme] .shell.client > nav {
+    background: var(--client-nav) !important;
     border-right: 1px solid var(--rail) !important;
   }
-  :root:not([data-theme='dark'])
+  :root[data-theme]
     .shell.client
     > nav
     :is(button, summary, .account, small):not([aria-current], .client-more[open] > summary, .client-more > div *) {
-    color: #5b7091 !important;
+    color: var(--dim) !important;
   }
-  :root:not([data-theme='dark']) .shell.client > nav .links button:not([aria-current]):hover {
+  :root[data-theme] .shell.client > nav .links button:not([aria-current]):hover {
     background: var(--row-hover);
     color: var(--ink) !important;
   }
-  :root:not([data-theme='dark']) .shell.client > nav .links button[aria-current] {
-    background: transparent !important;
-    color: var(--accent) !important;
+  :root[data-theme] .shell.client > nav .links button[aria-current] {
+    background: var(--active) !important;
+    color: var(--link) !important;
     box-shadow: none;
   }
-  :root:not([data-theme='dark']) .client > nav .links {
+  :root[data-theme] .client > nav .links {
     gap: 11px;
   }
-  :root:not([data-theme='dark']) .client :is(.client-pane, .qq-live-sidebar, .contact-book, .tools) {
+  :root[data-theme] .client :is(.client-pane, .qq-live-sidebar, .contact-book, .tools) {
     background: var(--client-list) !important;
   }
-  :root:not([data-theme='dark']) .client :is(.client-find, .contact-finder .search-field, .component-search, .chat-search) {
-    background: #ebebed !important;
+  :root[data-theme] .client :is(.client-find, .contact-finder .search-field, .component-search, .chat-search) {
+    background: var(--field) !important;
     border-color: transparent !important;
   }
   .client .client-entry {
@@ -1239,7 +1217,7 @@ body .client [role='switch'][aria-checked='true'] > span {
   outline-offset: 2px;
 }
 .client :is(.client-head, .room-account-switch, .client-alarm) > summary:focus-visible {
-  outline-color: white;
+  outline-color: var(--ink);
 }
 .client .grant-row [role='switch'],
 .client .client-head summary,
@@ -1271,10 +1249,7 @@ body .client [role='switch'][aria-checked='true'] > span {
 }
 
 /* One background per logical row, including the contact checkbox. */
-.shell.client {
-  --row-hover: color-mix(in srgb, var(--ink) 7%, var(--client-list));
-  --row-selected: color-mix(in srgb, var(--ink) 12%, var(--client-list));
-}
+
 .shell.client :is(.client-entry, .chat-room, .book-line-entry, .contact-entry) {
   border-radius: 8px;
   box-shadow: none;
@@ -1296,15 +1271,20 @@ body .client [role='switch'][aria-checked='true'] > span {
 .shell.client .qq-room-entry:hover .chat-room:not(:disabled, [aria-pressed='true']) {
   background: var(--row-hover);
 }
-.shell.client .client-entry small {
-  color: var(--dim);
+/* Secondary text needs more contrast against the selected row than the resting rail. */
+.shell.client :is(button[aria-pressed='true'], button[aria-current], [data-state='selected'], .task-entry:hover) {
+  --dim: var(--theme-text-secondary);
+}
+.shell.client button[data-variant='selected']:enabled:is(:hover, :focus-visible) {
+  background: var(--active);
+  color: var(--link);
 }
 
 /* Controls use one focus indicator. Composite searches own their focus ring. */
 .client :is(input:not([type]), input:is([type='text'], [type='number'], [type='password'], [type='url'], [type='email'], [type='date'], [type='datetime-local']), select, textarea):not(.qq9-text-input, .chat-search input, .client-find input, .search-field input):focus-visible {
   outline-offset: -1px;
 }
-.client [data-slot='button'].bg-background:not(:disabled):hover,
+.client [data-slot='button'][data-variant='outline']:not(:disabled):hover,
 .client [data-slot='panel-header'] button.bg-transparent:not(:disabled):hover {
   background: var(--row-hover);
   color: var(--ink);
@@ -1402,7 +1382,7 @@ body .client [role='switch'][aria-checked='true'] > span {
     display: block;
     height: 34px;
     margin: 14px;
-    border-radius: 6px;
+    border-radius: var(--radius-control);
     background: var(--rail);
     box-shadow: 0 60px var(--rail), 0 116px var(--rail), 0 172px var(--rail);
   }
@@ -1440,4 +1420,41 @@ body .client [role='switch'][aria-checked='true'] > span {
     overflow: hidden;
     scrollbar-gutter: auto;
   }
+}
+
+/* Keep the account bar and conversation surfaces consistent at both breakpoints. */
+.shell.client :is(.client-head, .contact-account, .live-chat-card.card > .toolbar) {
+  background: var(--bar-surface);
+  color: var(--ink);
+  box-shadow: inset 0 -1px var(--rail);
+}
+.shell.client :is(.client-head, .room-account-switch, .contact-identity) .bot-avatar {
+  border-color: var(--card);
+}
+.shell.client .client-alarm summary:hover,
+.shell.client .client-alarm details[open] summary {
+  background: var(--hover);
+}
+.shell.client :is(.chat-search, .client-find, .search-field):focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.shell.client [aria-invalid='true']:is(input, textarea, select) {
+  background: var(--err) !important;
+  border-color: var(--bad) !important;
+}
+.shell.client button.bg-primary:enabled:hover {
+  background: var(--theme-accent-hover);
+  filter: none;
+}
+.shell.client :is(button, input, textarea, select) {
+  transition-property: color, background-color, border-color;
+  transition-duration: 160ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell.client :is(button, input, textarea, select) { transition: none; }
+}
+@media (forced-colors: active) {
+  .shell.client :is(button, input, textarea, select) { border: 1px solid ButtonText; }
+  .shell.client :is([aria-current='page'], [aria-pressed='true']) { outline: 2px solid Highlight; }
 }

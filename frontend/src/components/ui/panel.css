@@ -5,12 +5,12 @@ dialog.console-panel[open] {
   background: var(--card);
   border: 1px solid var(--panel-line);
   border-radius: 10px;
-  box-shadow: 0 12px 36px rgb(0 0 0 / 14%);
+  box-shadow: var(--theme-shadow-pop);
   overscroll-behavior: contain;
   color-scheme: inherit;
 }
 html dialog.console-panel[open]::backdrop {
-  background: rgb(12 16 24 / 36%);
+  background: var(--theme-surface-overlay);
   backdrop-filter: none;
 }
 dialog.console-panel > [data-slot='panel-header'] {

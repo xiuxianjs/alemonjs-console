@@ -165,10 +165,10 @@ export function NotificationCharts({ stats: s }: { stats: Stats }) {
       <div className='grid gap-3 border-t pt-3 min-w-0'>
         <div className='flex items-center flex-wrap gap-2'>
           <strong className='mr-auto'>发送成功率</strong>
-          <Button variant={bots ? 'outline' : 'default'} onClick={() => showBots(false)}>
+          <Button aria-pressed={!bots} variant={bots ? 'outline' : 'selected'} onClick={() => showBots(false)}>
             按平台
           </Button>
-          <Button variant={bots ? 'default' : 'outline'} onClick={() => showBots(true)}>
+          <Button aria-pressed={bots} variant={bots ? 'selected' : 'outline'} onClick={() => showBots(true)}>
             按机器人
           </Button>
         </div>

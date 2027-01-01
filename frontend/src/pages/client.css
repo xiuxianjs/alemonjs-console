@@ -1,36 +1,7 @@
 /* Shared desktop client surfaces. The chat and contacts views supply their own account controls. */
-:root:has(.client) {
-  --page: #f6f8fb;
-  --card: #fff;
-  --ink: #1d2736;
-  --field: #f1f4f8;
-  --rail: #e6ebf1;
-  --dim: #67778d;
-  --accent: #237ce4;
-  --active: #e0edff;
-  --hover: #dae4f1;
-  --link: #2075d9;
-  --client-list: #f8f9fb;
-  --client-nav: #f0f4f9;
-}
-:root[data-theme='dark']:has(.client) {
-  --page: #131923;
-  --card: #1b2330;
-  --ink: #e7edf6;
-  --dim: #a2afc3;
-  --rail: #303d50;
-  --field: #283242;
-  --hover: #35445b;
-  --accent: #77b5ff;
-  --active: #233e61;
-  --link: #89bfff;
-  --client-list: #171f2b;
-  --client-nav: #141b26;
-}
 .client {
   --bar: 52px;
   --list: clamp(250px, 25.35vw, 294px);
-  --blue: linear-gradient(110deg, #398dee, #56a5f5);
   --radius: 10px;
   background: var(--card);
   color: var(--ink);
@@ -41,9 +12,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: var(--blue);
+  background: var(--bar-surface);
   padding: 0 16px;
-  color: white;
+  color: var(--ink);
   font-size: 13px;
   height: var(--bar);
   z-index: 10;
@@ -73,7 +44,7 @@
 }
 .client-health {
   font-size: 12px;
-  color: #f2f8ff;
+  color: var(--dim);
 }
 .client-popup {
   position: absolute;
@@ -306,7 +277,7 @@
   --qq-list: var(--list);
   --qq-head: 60px;
   --qq-bar: var(--bar);
-  --qq-blue: #4196f0;
+  --qq-blue: var(--accent);
   --qq-paper: var(--client-list);
   border: none;
   box-shadow: none;
@@ -337,15 +308,15 @@
 }
 .client .live-chat-card.card > .toolbar,
 .client .contact-layout.card > .contact-controls {
-  background: var(--blue);
-  color: white;
+  background: var(--bar-surface);
+  color: var(--ink);
   padding: 0 14px;
   min-height: 42px;
   height: auto;
   border: 0;
 }
 .client .live-chat-card.card > .toolbar :is(button, small, .qq-account-state, select) {
-  color: white;
+  color: var(--ink);
 }
 .client .live-chat-card.card > .toolbar select {
   background: transparent;
@@ -478,15 +449,15 @@
   }
   .client > nav {
     width: 100%;
-    background: var(--blue);
+    background: var(--bar-surface);
     height: 44px;
     padding: 4px 12px;
     flex: none;
-    color: white;
+    color: var(--ink);
   }
   .client > nav .menu,
   .client > nav .account {
-    color: white;
+    color: var(--ink);
     background: none;
     border: 0;
     box-shadow: none;
@@ -570,14 +541,14 @@
   z-index: 18;
   border: 0;
   background: none;
-  color: white;
+  color: var(--ink);
 }
 .client-alarm summary {
   position: relative;
   list-style: none;
   display: grid;
   place-items: center;
-  color: white;
+  color: var(--ink);
   cursor: pointer;
   height: 32px;
 }
@@ -593,8 +564,8 @@
 .client-alarm[data-unread='true'] summary:after {
   content: '';
   position: absolute;
-  background: #ff645b;
-  border: 1px solid white;
+  background: var(--theme-danger);
+  border: 1px solid var(--bar-surface);
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -649,7 +620,7 @@
 }
 .client-chart > div > div > div {
   width: 100%;
-  background: linear-gradient(#4099f6, #bcdcff);
+  background: var(--bar-surface);
   border-radius: 6px 6px 0 0;
 }
 .client-chart time {
@@ -681,7 +652,7 @@
 }
 .client-head summary > b,
 .client-head summary > span:last-child {
-  color: white;
+  color: var(--ink);
 }
 .client .client-settings fieldset .card > div {
   padding: 11px 0;
@@ -739,7 +710,7 @@
     padding: 10px;
     border: 1px solid var(--rail);
     border-radius: 14px;
-    box-shadow: 0 8px 34px #12284b23;
+    box-shadow: var(--menu-shadow);
     display: grid;
     gap: 5px;
     font-size: 14px;
@@ -767,7 +738,7 @@
 
 /* Console client: workspace details and editing surfaces */
 .client .client-head summary > b {
-  color: #fff;
+  color: var(--ink);
 }
 .client .client-popup {
   gap: 4px;
@@ -871,14 +842,14 @@
   height: 20px;
   min-width: 34px;
   border-radius: 14px;
-  background: radial-gradient(circle at 10px center, #fff 7px, transparent 8px) #a5b0c0;
+  background: radial-gradient(circle at 10px center, var(--card) 7px, transparent 8px) var(--theme-control-track);
   border: 0;
   cursor: pointer;
   box-shadow: none;
 }
 .client .rule-toggle input[type='checkbox']:checked,
 .client .qq-room-drawer .room-check input[type='checkbox']:checked {
-  background: radial-gradient(circle at 24px center, #fff 7px, transparent 8px) #408ff4;
+  background: radial-gradient(circle at 24px center, var(--card) 7px, transparent 8px) var(--accent);
 }
 .client .rule-toggle input:focus-visible {
   outline: 2px solid var(--accent);
@@ -1009,14 +980,14 @@
 }
 .receipt-line[data-status='confirmed'] > span,
 .client .person-role {
-  color: #119777;
-  background: #24bc941c;
+  color: var(--good);
+  background: var(--ok);
   padding: 3px 7px;
   border-radius: 5px;
 }
 .receipt-line[data-status='failed'] > span {
-  color: #d34748;
-  background: #f0525220;
+  color: var(--bad);
+  background: var(--err);
 }
 .client .client-push > details {
   border: 0;
@@ -1029,21 +1000,21 @@
   border-radius: 12px;
 }
 .client .wf .wfBar {
-  border-bottom: 1px solid var(--rail);
-  padding: 12px 0;
+  border-radius: var(--radius);
+  padding: 12px;
   background: var(--card);
 }
 .client .wf .wfBoard {
   border: 0;
   background: var(--client-list);
-  border-radius: 13px;
-  padding: 18px;
+  border-radius: var(--radius);
+  padding: clamp(8px, 2vw, 18px);
 }
 .client .wf .wfBoard .wfNode {
   background: var(--card);
   border: 1px solid var(--rail);
   border-radius: 12px;
-  box-shadow: 0 4px 10px #143e6c06;
+  box-shadow: none;
 }
 .client .wf .wfBody > aside {
   box-shadow: none;
@@ -1097,7 +1068,7 @@
   border-radius: 12px;
 }
 .client dialog:is(.qq-room-drawer, .qq-history, .qq-room-pop, [aria-label='成员操作'])::backdrop {
-  background: #21355512;
+  background: var(--overlay-light);
   backdrop-filter: none;
 }
 .client dialog[aria-label='成员操作'] .room-profile {
@@ -1241,7 +1212,7 @@
     border: 1px solid var(--rail);
     background: var(--client-list);
     border-radius: 13px;
-    box-shadow: 0 8px 25px #263e6520;
+    box-shadow: var(--menu-shadow);
   }
   .client dialog[aria-label='成员操作'] {
     width: 338px;
@@ -1292,7 +1263,7 @@
       [aria-label='发送私信'],
       :has(.command-fields, .event-fields)
     )::backdrop {
-    background: #20304c09;
+    background: var(--overlay-light);
     backdrop-filter: none;
   }
   .client
@@ -1320,7 +1291,7 @@
     margin: 0;
   }
   .client .studio[open]::backdrop {
-    background: #1231;
+    background: var(--overlay-light);
     backdrop-filter: none;
   }
   .client .studio .format-editor {
@@ -1349,7 +1320,7 @@
   }
 }
 html .client dialog.console-panel[open]:is(.qq-room-drawer, .qq-room-pop, .qq-history)::backdrop {
-  background: rgb(25 49 79 / 4%);
+  background: var(--overlay-light);
   backdrop-filter: none;
 }
 .client .room-account-switch summary {

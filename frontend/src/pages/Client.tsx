@@ -360,12 +360,12 @@ export function Trend({ account, go }: { account: string; go: Nav }) {
       <svg viewBox='0 0 700 100' preserveAspectRatio='none' aria-label='每日消息量'>
         <defs>
           <linearGradient id='area' x2='0' y2='1'>
-            <stop stop-color='#499dff' stop-opacity='.25' />
-            <stop offset='1' stop-color='#499dff' stop-opacity='0' />
+            <stop stop-color='var(--accent)' stop-opacity='.25' />
+            <stop offset='1' stop-color='var(--accent)' stop-opacity='0' />
           </linearGradient>
         </defs>
         <polygon points={'0,100 ' + pts + ' 700,100'} fill='url(#area)' />
-        <polyline points={pts} fill='none' stroke='#428ff2' stroke-width='2.5' />
+        <polyline points={pts} fill='none' stroke='var(--accent)' stroke-width='2.5' />
       </svg>
       <div className='row'>
         {data.trend.map(t => (

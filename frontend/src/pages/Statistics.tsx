@@ -101,7 +101,7 @@ export default function Statistics() {
         <div className="client-section">
           <h3>数据分析</h3>
           {['消息统计', '用户统计', '指令统计'].map((label, i) => (
-            <Button key={label} aria-pressed={tab === i} variant={tab === i ? 'default' : 'outline'} onClick={() => choose(i)}>
+            <Button key={label} aria-pressed={tab === i} variant={tab === i ? 'selected' : 'outline'} onClick={() => choose(i)}>
               {label}
             </Button>
           ))}

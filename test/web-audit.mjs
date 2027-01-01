@@ -49,11 +49,22 @@ try {
         if (section) {
           await sectionButtons.filter({hasText:section}).click();
           await page.waitForLoadState('networkidle');
-          await page.locator('main details:not([open]) > summary:visible').evaluateAll(nodes => nodes.forEach(node => node.click()));
+          await page.locator('main .group-workspace details:not([open]) > summary:visible').evaluateAll(nodes => nodes.forEach(node => node.click()));
         }
       for (const width of [1366, 320]) {
         await page.setViewportSize({width,height:800});
         await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))));
+        // The avatar is the pointer target. The native alternative appears on keyboard focus.
+        if (name === '聊天室') {
+          const switcher = page.locator('.room-account-switch > summary');
+          await switcher.waitFor();
+          const avatar = await switcher.boundingBox();
+          assert.ok(avatar.width >= 24 && avatar.height >= 24);
+          const selector = page.locator('.live-chat-card select[aria-label="选择机器人"]');
+          await selector.focus();
+          const box = await selector.boundingBox();
+          assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= 800);
+        }
         const result = await page.evaluate(() => {
           const unnamed = [...document.querySelectorAll('main button,main input,main select,main textarea')].filter(el =>
             el.getClientRects().length && !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby') &&
@@ -130,13 +141,22 @@ try {
       const mobile = width === 320;
       if (mobile) await mobileNav.click();
       const rail = mobile ? drawer : page.locator('nav');
+      const more = rail.locator('.client-more > summary');
+      const compact = await more.isVisible();
+      if (compact) await more.click();
       const toggle = rail.getByRole('button',{name:/切换[浅深]色主题/});
       await toggle.waitFor();
       assert.equal(await theme.count(),1);
       const box = await toggle.boundingBox();
-      assert.ok(box.x < 100 && box.y > 500 && box.y + box.height <= 700, JSON.stringify(box));
+      const bounds = await (compact ? rail.locator('.client-more > div') : rail).boundingBox();
+      assert.ok(box.x >= bounds.x && box.x + box.width <= bounds.x + bounds.width + 1 &&
+        box.y >= bounds.y && box.y + box.height <= 700, JSON.stringify({box,bounds}));
       const before = await themeValue();
       await toggle.focus();
+      const hint = rail.getByRole('tooltip');
+      await hint.waitFor();
+      const hintBox = await hint.boundingBox();
+      assert.ok(hintBox.x >= 0 && hintBox.y >= 0 && hintBox.x + hintBox.width <= width && hintBox.y + hintBox.height <= 700);
       await page.keyboard.press('Enter');
       assert.notEqual(await themeValue(),before);
       if (mobile) await page.keyboard.press('Escape');
@@ -167,6 +187,8 @@ try {
     };
     await page.route('**/api/social',failAccounts);
     await page.route('**/api/contacts?*',failAccounts);
+    // Test a disconnected startup without accounts cached by earlier routes.
+    await page.reload();
     await page.locator('nav .links').getByText('联系人',{exact:true}).click();
     const problem = page.getByText(/无法读取在线账号和本地名单/);
     await problem.waitFor();

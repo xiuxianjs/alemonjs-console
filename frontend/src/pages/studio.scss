@@ -149,7 +149,7 @@
 .surface {
   width: min(100%, var(--canvas-width), calc(63vh * var(--ratio)));
   position: relative;
-  box-shadow: 0 7px 32px #102e241c, 0 0 0 1px #203e3210;
+  box-shadow: 0 0 0 1px var(--rail);
   flex: none;
 }
 .surface .hit {
@@ -206,8 +206,8 @@
   color: var(--accent);
 }
 .renderStatus {
-  background: #27231eeb;
-  color: #fff;
+  background: var(--theme-surface-invert);
+  color: var(--theme-text-invert);
   position: absolute;
   top: 0;
   left: 0;
@@ -393,7 +393,7 @@
     z-index: 2;
   }
   &[data-remove='true'] {
-    color: white;
+    color: var(--theme-text-invert);
     background: var(--bad);
   }
 }
@@ -543,7 +543,7 @@
   padding: 0;
   border-radius: 13px;
   background: var(--card);
-  box-shadow: 0 0 0 1px var(--rail), 0 6px 18px #00000008;
+  box-shadow: 0 0 0 1px var(--rail);
 }
 .canvas-bubble {
   --cell: 40px;

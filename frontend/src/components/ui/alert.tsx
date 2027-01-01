@@ -8,7 +8,7 @@ const alertVariants = cva('w-full rounded-lg border border-solid px-4 py-3 text-
   variants: {
     variant: {
       default: 'border-border bg-[var(--ok)] text-[var(--good)]',
-      warning: 'border-border bg-[var(--err)] text-[var(--bad)] my-3 break-words',
+      warning: 'border-transparent bg-[var(--theme-warning-soft)] text-[var(--theme-warning-text)] my-3 break-words',
       destructive: 'border-destructive bg-destructive text-destructive-foreground'
     }
   },

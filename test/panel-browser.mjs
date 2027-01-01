@@ -14,6 +14,7 @@ await withChrome(async page=>{
  page.setDefaultTimeout(5500);
  await page.request.post(new URL('/api/console/auth-login',app.url).href,{data:{method:'password',value:app.password}});
  const click=async name=>page.getByRole('button',{name,exact:true}).click();
+ const chatLayout=new Map();
  const modal=page.locator('dialog[open]').last();
  await page.goto(app.url);
  for(const [width,theme] of [[1366,'light'],[320,'dark'],[320,'light'],[1366,'dark']]){
@@ -24,9 +25,30 @@ await withChrome(async page=>{
  if(name==='history') await page.goto(app.url+'?width='+width+'#/chat');
  await click(action);
  await modal.waitFor();
+ if(name==='history'){
+   const layout=await page.locator('.chat-editor').evaluate(editor=>{
+     const box=editor.getBoundingClientRect();
+     return [box.x,box.width,box.height].map(Math.round);
+   });
+   if(chatLayout.has(width)) assert.deepEqual(layout,chatLayout.get(width),'Changing theme must preserve editor geometry');
+   chatLayout.set(width,layout);
+   const palette=await page.evaluate(()=>{
+     const styles=getComputedStyle(document.documentElement);
+     return ['--card','--page','--accent'].map(k=>styles.getPropertyValue(k).trim());
+   });
+   assert.deepEqual(palette,theme==='dark'?['#211e19','#1b1916','#edb77e']:['#fcfaf7','#f3f1ec','#8e4b13']);
+ }
  if(name==='history')await modal.getByRole('button',{name:'筛选'}).click();
  const metrics = await modal.evaluate(el=>{
   const style=getComputedStyle(el);
+  // Resolve both rgba() and color-mix() without assuming the browser's serialization.
+  const pixel = document.createElement('canvas').getContext('2d');
+  function alpha(color) {
+    pixel.clearRect(0,0,1,1);
+    pixel.fillStyle = color;
+    pixel.fillRect(0,0,1,1);
+    return pixel.getImageData(0,0,1,1).data[3];
+  }
   const box=el.getBoundingClientRect();
   const issue=[...el.querySelectorAll('button:enabled, input:enabled, select:enabled')].filter(node=>{
     if(!node.getClientRects().length)return false;
@@ -36,7 +58,8 @@ await withChrome(async page=>{
     theme:document.documentElement.dataset.theme,
     inView:box.left>=-1 && box.right<=innerWidth+1 && box.top>=-1 && box.bottom<=innerHeight+1,
     overflow:el.scrollWidth-el.clientWidth,
-    backdrop:getComputedStyle(el,'::backdrop').backgroundColor,
+    backdropAlpha:alpha(getComputedStyle(el,'::backdrop').backgroundColor),
+    overlayAlpha:alpha(style.getPropertyValue('--theme-surface-overlay')),
     hasPanel:!!el.querySelector('[data-slot="panel-header"] h2'),
     surface:style.backgroundColor,
     issue
@@ -45,7 +68,9 @@ await withChrome(async page=>{
  assert.equal(metrics.theme,theme);
  assert.ok(metrics.inView && metrics.hasPanel,name+': '+JSON.stringify(metrics));
  assert.ok(metrics.overflow<=1,name+' horizontal overflow');
- assert.notEqual(metrics.backdrop,'rgba(0, 0, 0, 0)');
+ // The address book is a full modal. Chat overlays retain the underlying context.
+ const expected = metrics.overlayAlpha * (name === 'book' ? 1 : 0.24);
+ assert.ok(expected > 0 && expected < 255 && Math.abs(metrics.backdropAlpha - expected) <= 1, name+' backdrop differs from theme');
  assert.notEqual(metrics.surface,'rgba(0, 0, 0, 0)');
  assert.deepEqual(metrics.issue,[],name+' touch targets '+metrics.issue.join(','));
  await page.keyboard.press('Escape');
