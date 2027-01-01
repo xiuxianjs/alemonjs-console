@@ -2,6 +2,7 @@ import { type Transaction } from 'sequelize';
 import type { ListScope } from './audience.js';
 export type ConflictPolicy = 'review' | 'keep' | 'platform';
 export type SyncPolicy = {
+    channelMode?: 'auto' | 'always' | 'off';
     enabled: boolean;
     intervalSeconds: number;
     name: ConflictPolicy;
@@ -33,10 +34,11 @@ export declare function policyFor(q: ListScope, book: PolicyBook): {
     revision: number;
     defaults: SyncPolicy;
     overrides: {
-        layer: "bot" | "platform" | "kind" | "global" | "platformKind" | "botKind";
+        layer: "bot" | "kind" | "platform" | "global" | "platformKind" | "botKind";
         values: Partial<SyncPolicy>;
     }[];
     effective: {
+        channelMode?: "auto" | "always" | "off";
         enabled: boolean;
         intervalSeconds: number;
         name: ConflictPolicy;
@@ -52,10 +54,11 @@ export declare const getContactSyncPolicy: (q: ListScope) => Promise<{
     revision: number;
     defaults: SyncPolicy;
     overrides: {
-        layer: "bot" | "platform" | "kind" | "global" | "platformKind" | "botKind";
+        layer: "bot" | "kind" | "platform" | "global" | "platformKind" | "botKind";
         values: Partial<SyncPolicy>;
     }[];
     effective: {
+        channelMode?: "auto" | "always" | "off";
         enabled: boolean;
         intervalSeconds: number;
         name: ConflictPolicy;
@@ -70,10 +73,11 @@ export declare const setContactSyncPolicy: (q: PolicyChange, authorize: () => vo
     revision: number;
     defaults: SyncPolicy;
     overrides: {
-        layer: "bot" | "platform" | "kind" | "global" | "platformKind" | "botKind";
+        layer: "bot" | "kind" | "platform" | "global" | "platformKind" | "botKind";
         values: Partial<SyncPolicy>;
     }[];
     effective: {
+        channelMode?: "auto" | "always" | "off";
         enabled: boolean;
         intervalSeconds: number;
         name: ConflictPolicy;
@@ -98,8 +102,10 @@ export type SyncState = {
     incidentAt?: number;
 };
 export declare function readState(q: ListScope, tx?: Transaction): Promise<SyncState>;
-export declare function describe(s: SyncState, p: SyncPolicy): {
+export declare function describe(s: SyncState, p: SyncPolicy, q?: ListScope): {
     enabled: boolean;
+    channelWaiting: boolean;
+    cooling: boolean;
     retrying: boolean;
     nextAt: number | undefined;
     alert: boolean;
@@ -118,7 +124,15 @@ export declare function describe(s: SyncState, p: SyncPolicy): {
 export type SyncStatus = ReturnType<typeof describe>;
 export declare function getContactSyncStatus(q: ListScope): Promise<{
     supported: boolean;
+    memberStatus?: {
+        failures: number;
+        until: number;
+        reason: string;
+    } | undefined;
+    directoryEnabled: boolean;
     enabled: boolean;
+    channelWaiting: boolean;
+    cooling: boolean;
     retrying: boolean;
     nextAt: number | undefined;
     alert: boolean;
@@ -140,6 +154,8 @@ export type SyncControl = ListScope & {
 };
 export declare const controlSync: (q: SyncControl, retry: boolean, authorize: () => void) => Promise<{
     enabled: boolean;
+    channelWaiting: boolean;
+    cooling: boolean;
     retrying: boolean;
     nextAt: number | undefined;
     alert: boolean;
@@ -156,6 +172,7 @@ export declare const controlSync: (q: SyncControl, retry: boolean, authorize: ()
     incidentAt?: number;
 }>;
 export declare function syncResult(q: ListScope, success: boolean, tx: Transaction, reason?: string): Promise<{
+    channelMode?: "auto" | "always" | "off";
     enabled: boolean;
     intervalSeconds: number;
     name: ConflictPolicy;
@@ -175,6 +192,8 @@ export declare function states(): Promise<Map<string, {
 }>>;
 export declare function listContactSyncAlerts(): Promise<{
     enabled: boolean;
+    channelWaiting: boolean;
+    cooling: boolean;
     retrying: boolean;
     nextAt: number | undefined;
     alert: boolean;

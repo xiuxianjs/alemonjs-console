@@ -47,11 +47,11 @@ export type SyncRecord = {
 export declare function recordSync(q: ListScope, source: SyncSource, app: string | undefined, changes: SyncDetail[], transaction: Transaction, meta?: Partial<Pick<SyncRecord, 'automatic' | 'partial' | 'previousPartial' | 'beforeDigest' | 'afterDigest' | 'error'>>): Promise<{
     total: number;
     automatic?: boolean;
-    error?: string;
     partial?: boolean;
     previousPartial?: boolean;
     beforeDigest?: string;
     afterDigest?: string;
+    error?: string;
     id: string;
     createdAt: number;
     source: SyncSource;
@@ -65,6 +65,7 @@ export declare function recordSync(q: ListScope, source: SyncSource, app: string
     undoneAt?: number;
 }>;
 export declare function captureSync(q: ListScope, source: SyncSource, app?: string, received?: Set<string>): (previous: Snapshot, current: Snapshot, tx: Transaction) => Promise<void>;
+export declare function failureReason(error: unknown): "平台限流" | "账号或授权异常" | "平台请求超时" | "账号或连接不可用" | "本地存储异常" | "平台名单格式或分页异常" | "平台未返回有效的成员列表" | "平台未返回有效的目录数据" | "平台名单查询失败";
 export declare const failedSync: (q: ListScope, source: SyncSource, app?: string, error?: unknown) => Promise<void>;
 export declare function listContactSyncRecords(q: SyncHistoryQuery, app?: string): Promise<{
     total: number;

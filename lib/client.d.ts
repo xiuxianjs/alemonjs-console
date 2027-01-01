@@ -926,10 +926,11 @@ export declare const getContactSyncPolicy: (q: ListScope) => Promise<{
     revision: number;
     defaults: import("./features/contacts/policy.js").SyncPolicy;
     overrides: {
-        layer: "bot" | "platform" | "kind" | "global" | "platformKind" | "botKind";
+        layer: "bot" | "kind" | "platform" | "global" | "platformKind" | "botKind";
         values: Partial<import("./features/contacts/policy.js").SyncPolicy>;
     }[];
     effective: {
+        channelMode?: "auto" | "always" | "off";
         enabled: boolean;
         intervalSeconds: number;
         name: import("./features/contacts/policy.js").ConflictPolicy;
@@ -944,10 +945,11 @@ export declare const setContactSyncPolicy: (q: PolicyChange) => Promise<{
     revision: number;
     defaults: import("./features/contacts/policy.js").SyncPolicy;
     overrides: {
-        layer: "bot" | "platform" | "kind" | "global" | "platformKind" | "botKind";
+        layer: "bot" | "kind" | "platform" | "global" | "platformKind" | "botKind";
         values: Partial<import("./features/contacts/policy.js").SyncPolicy>;
     }[];
     effective: {
+        channelMode?: "auto" | "always" | "off";
         enabled: boolean;
         intervalSeconds: number;
         name: import("./features/contacts/policy.js").ConflictPolicy;
@@ -960,6 +962,8 @@ export declare const setContactSyncPolicy: (q: PolicyChange) => Promise<{
 }>;
 export declare const getContactSyncStatus: (q: ListScope) => Promise<{
     enabled: boolean;
+    channelWaiting: boolean;
+    cooling: boolean;
     retrying: boolean;
     nextAt: number | undefined;
     alert: boolean;
@@ -979,6 +983,8 @@ export declare const getContactSyncStatus: (q: ListScope) => Promise<{
 }>;
 export declare const retryContactSync: (q: SyncControl) => Promise<{
     enabled: boolean;
+    channelWaiting: boolean;
+    cooling: boolean;
     retrying: boolean;
     nextAt: number | undefined;
     alert: boolean;
@@ -996,6 +1002,8 @@ export declare const retryContactSync: (q: SyncControl) => Promise<{
 }>;
 export declare const acknowledgeContactSyncAlert: (q: SyncControl) => Promise<{
     enabled: boolean;
+    channelWaiting: boolean;
+    cooling: boolean;
     retrying: boolean;
     nextAt: number | undefined;
     alert: boolean;
@@ -1077,7 +1085,7 @@ export declare const getContactProfile: (input: ContactProfileQuery) => Promise<
     } | undefined;
     fields: Partial<Record<import("./features/contacts/manual.js").ContactField, "manual" | "import">>;
     conflicts: ("name" | "note")[];
-    origin: "platform" | "manual" | "import" | "profile";
+    origin: "manual" | "import" | "profile" | "platform";
     lists: {
         id: string;
         type: "group" | "tag";
@@ -1100,7 +1108,7 @@ export declare const updateContactProfile: (input: ContactProfileChange) => Prom
     } | undefined;
     fields: Partial<Record<import("./features/contacts/manual.js").ContactField, "manual" | "import">>;
     conflicts: ("name" | "note")[];
-    origin: "platform" | "manual" | "import" | "profile";
+    origin: "manual" | "import" | "profile" | "platform";
     lists: {
         id: string;
         type: "group" | "tag";

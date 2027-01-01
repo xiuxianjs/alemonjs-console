@@ -49,7 +49,7 @@ declare function loadProfile(q: ContactProfileQuery): Promise<{
         } | undefined;
         fields: Partial<Record<import("./manual.js").ContactField, "manual" | "import">>;
         conflicts: ("name" | "note")[];
-        origin: "platform" | "manual" | "import" | "profile";
+        origin: "manual" | "import" | "profile" | "platform";
         lists: {
             id: string;
             type: "group" | "tag";
@@ -78,7 +78,7 @@ export declare const getContactProfile: (q: ContactProfileQuery) => Promise<{
     } | undefined;
     fields: Partial<Record<import("./manual.js").ContactField, "manual" | "import">>;
     conflicts: ("name" | "note")[];
-    origin: "platform" | "manual" | "import" | "profile";
+    origin: "manual" | "import" | "profile" | "platform";
     lists: {
         id: string;
         type: "group" | "tag";
@@ -101,7 +101,7 @@ export declare const updateContactProfile: (q: ContactProfileChange, authorize: 
     } | undefined;
     fields: Partial<Record<import("./manual.js").ContactField, "manual" | "import">>;
     conflicts: ("name" | "note")[];
-    origin: "platform" | "manual" | "import" | "profile";
+    origin: "manual" | "import" | "profile" | "platform";
     lists: {
         id: string;
         type: "group" | "tag";

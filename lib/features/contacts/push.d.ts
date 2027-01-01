@@ -3,7 +3,13 @@ import { type SocialDestination } from 'alemonjs';
 import { type ReplyBlock } from 'alemonjs/panel';
 import { type Account } from '../../infrastructure/storage.js';
 import { type AudienceFilter } from './audience.js';
+export type PushPlan = {
+    name: string;
+    days: number;
+    times: number;
+};
 export type PushInput = Account & {
+    plan?: PushPlan;
     requestId: string;
     targets: SocialDestination[];
     blocks: ReplyBlock[];
@@ -41,6 +47,10 @@ type Delivery = {
     }[];
 };
 type Job = Account & {
+    plan?: PushPlan & {
+        root: string;
+        occurrence: number;
+    };
     notice?: NoticeRef;
     requestId: string;
     app?: string;
@@ -97,22 +107,46 @@ export type DirectoryReceipt = {
     batchIds: string[];
     duplicate: boolean;
 };
+export declare function cancelSeries(input: PushChange, authorize: () => void): Promise<{
+    stopped: number;
+}>;
 export type PushMail = PushRecord & {
     message?: ReplyBlock[];
     batches: PushRecord[];
+    runs?: {
+        id: string;
+        number: number;
+        state: string;
+        due: number;
+    }[];
 };
-export declare function mailPage(input: PushList): Promise<{
+export declare function mailPage(input: PushList & {
+    tasks?: boolean;
+    category?: string;
+    search?: string;
+    selectedRun?: string;
+}): Promise<{
     total: number;
     items: {
         message: ReplyBlock[] | undefined;
+        runs: {
+            id: string;
+            number: number;
+            state: string;
+            due: number;
+        }[] | undefined;
         batches: PushRecord[];
         revision: number;
+        createdAt: number;
         platform: string;
         botId: string;
-        app?: string | undefined;
-        createdAt: number;
         items: Delivery[];
+        app?: string | undefined;
         requestId: string;
+        plan?: (PushPlan & {
+            root: string;
+            occurrence: number;
+        }) | undefined;
         notice?: NoticeRef | undefined;
         scheduleAt: number;
         maxRetries: number;
@@ -166,10 +200,11 @@ export declare function pushCall(method: Method, input: any, app?: string, verif
     revision: number;
     defaults: import("./policy.js").SyncPolicy;
     overrides: {
-        layer: "bot" | "platform" | "kind" | "global" | "platformKind" | "botKind";
+        layer: "bot" | "kind" | "platform" | "global" | "platformKind" | "botKind";
         values: Partial<import("./policy.js").SyncPolicy>;
     }[];
     effective: {
+        channelMode?: "auto" | "always" | "off";
         enabled: boolean;
         intervalSeconds: number;
         name: import("./policy.js").ConflictPolicy;
@@ -181,6 +216,8 @@ export declare function pushCall(method: Method, input: any, app?: string, verif
     };
 } | {
     enabled: boolean;
+    channelWaiting: boolean;
+    cooling: boolean;
     retrying: boolean;
     nextAt: number | undefined;
     alert: boolean;
@@ -197,6 +234,8 @@ export declare function pushCall(method: Method, input: any, app?: string, verif
     incidentAt?: number;
 } | {
     enabled: boolean;
+    channelWaiting: boolean;
+    cooling: boolean;
     retrying: boolean;
     nextAt: number | undefined;
     alert: boolean;
@@ -214,7 +253,13 @@ export declare function pushCall(method: Method, input: any, app?: string, verif
     platform: string;
     botId: string;
     kind: import("./audience.js").ListScope["kind"];
-}[] | import("./notifications.js").NotificationRecord | {
+}[] | import("./sync-log.js").SyncRecord | {
+    total: number;
+    items: import("./sync-log.js").SyncRecord[];
+} | {
+    record: import("./sync-log.js").SyncRecord;
+    items: import("./sync-log.js").SyncDetail[];
+} | import("./notifications.js").NotificationRecord | {
     revision: number;
     days: number;
 } | {
@@ -467,12 +512,6 @@ export declare function pushCall(method: Method, input: any, app?: string, verif
 }[] | {
     tables: import("./sheets.js").ReportTable[];
     total: number;
-} | import("./sync-log.js").SyncRecord | {
-    total: number;
-    items: import("./sync-log.js").SyncRecord[];
-} | {
-    record: import("./sync-log.js").SyncRecord;
-    items: import("./sync-log.js").SyncDetail[];
 } | {
     items: {
         id: string;
@@ -501,7 +540,7 @@ export declare function pushCall(method: Method, input: any, app?: string, verif
     } | undefined;
     fields: Partial<Record<import("./manual.js").ContactField, "manual" | "import">>;
     conflicts: ("name" | "note")[];
-    origin: "platform" | "manual" | "import" | "profile";
+    origin: "manual" | "import" | "profile" | "platform";
     lists: {
         id: string;
         type: "group" | "tag";
