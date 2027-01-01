@@ -1,5 +1,6 @@
 import { type Contact, type Kind, type Snapshot } from '../../infrastructure/storage.js';
 export type Query = {
+    recentScope?: Contact['scope'];
     platform: string;
     botId: string;
     groupId?: string;

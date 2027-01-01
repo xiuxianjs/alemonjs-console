@@ -22,6 +22,16 @@ export declare function social(input: Record<string, any>, authorize?: () => voi
     name: string;
     note: string;
 }[] | {
+    name: string | undefined;
+    avatar: string;
+    Platform: string;
+    BotId: string;
+    key: string;
+    state: string;
+    seen: number;
+    canReconnect: boolean;
+    canRouteByBotId: boolean | undefined;
+}[] | {
     accounts: {
         key: string;
         id: string;

@@ -39,7 +39,7 @@ export declare function key(a: Account, kind: Kind, groupId?: string): string;
 export declare function recentKey(row: Pick<Contact, 'scope' | 'id' | 'destination'>): string;
 export declare function read(a: Account, kind: Kind, groupId?: string, transaction?: Transaction): Promise<Snapshot>;
 export declare function withActivity(a: Account, groupId: string, items: Contact[]): Promise<Contact[]>;
-export declare function page(a: Account, kind: Kind, groupId: string, search: string, offset: number, limit: number): Promise<{
+export declare function page(a: Account, kind: Kind, groupId: string, search: string, offset: number, limit: number, recentScope?: Contact['scope']): Promise<{
     total: number;
     offset: number;
     limit: number;

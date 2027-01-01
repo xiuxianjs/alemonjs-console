@@ -18,7 +18,7 @@ export declare function previews(account: Pick<Address, 'platform' | 'botId'>, c
         text: string;
     };
 }[]>;
-export declare function history(address: Address, before: string, query?: string, sender?: string, around?: string): Promise<{
+export declare function history(address: Address, before: string, query?: string, sender?: string, around?: string, direction?: string, category?: string): Promise<{
     more: boolean;
     cursor: string;
     items: any[];
