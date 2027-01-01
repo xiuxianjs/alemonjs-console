@@ -15,7 +15,7 @@ import {messageStats,statisticsAccounts} from './features/statistics/messages.js
 import {config} from './app/config.js';
 import { cardSources } from './panel-access.js';
 import { manageDrafts } from './features/contacts/operation-drafts.js';
-import { cancelSeries, pushCall } from './features/contacts/push.js';
+import { changeSeries, pushCall } from './features/contacts/push.js';
 import { randomUUID } from 'node:crypto';
 import { platform } from './infrastructure/platform.js';
 import type Router from 'koa-router';
@@ -400,7 +400,8 @@ export function registerOperations(router: Router) {
       const send = action === 'social' && ['sendUser', 'sendGroup'].includes(data.op);
       const scope =
         action === 'push'
-          ? data.method === 'cancelSeries' ? 'push.cancelPush'
+          ? data.method === 'cancelSeries' || data.method === 'pausePush' ? 'push.cancelPush'
+            : data.method === 'resumePush' ? 'push.retryPush'
             : ['listPushDrafts','savePushDraft','deletePushDraft'].includes(data.method) ? 'push.createPush'
             : data.method === 'changeContactList'
             ? 'push.manageLists'
@@ -492,7 +493,7 @@ export function registerOperations(router: Router) {
           if (data.input?.recent === true) requirePanelSession(ctx, 'view.recent');
           return requirePanelSession(ctx, 'contacts.import');
         }
-        if (action === 'push' && (data.method === 'retryPush' || data.method === 'cancelPush' || data.method === 'cancelSeries')) {
+        if (action === 'push' && (data.method === 'retryPush' || data.method === 'cancelPush' || data.method === 'cancelSeries' || data.method === 'pausePush' || data.method === 'resumePush')) {
           requirePanelSession(ctx, 'push.history');
         }
         if (action === 'push' && data.method === 'getPushRate') {
@@ -531,7 +532,7 @@ export function registerOperations(router: Router) {
         return ok(ctx,result);
       }
       if (action === 'push') {
-        const result = data.method === 'cancelSeries' ? await cancelSeries(data.input, authorize)
+        const result = ['cancelSeries', 'pausePush', 'resumePush'].includes(data.method) ? await changeSeries(data.input, authorize, data.method)
           : ['listPushDrafts','savePushDraft','deletePushDraft'].includes(data.method)
           ? await manageDrafts(actor.administrator ? 'admin' : actor.id, data.method, data.input, authorize)
           : await pushCall(data.method, data.input, undefined, authorize);

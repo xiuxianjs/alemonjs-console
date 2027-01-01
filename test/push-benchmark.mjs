@@ -4,7 +4,7 @@ import { instance } from './instance.mjs';
 const fixture = await instance();
 try {
   const { platform } = await import('../lib/infrastructure/platform.js');
-  const { pushCall, tickPushes, delivery } = await import('../lib/features/contacts/push.js');
+  const { pushCall, tickPushes, delivery, stopPushes, startPushes } = await import('../lib/features/contacts/push.js');
   const q = { platform: 'icqq', botId: '885', requestId: 'batch-benchmark' };
   const baseline = process.argv.includes('--baseline');
   let checks = 0;
@@ -47,7 +47,13 @@ try {
     await tickPushes();
     await tickPushes();
     const receipt = await pushCall('getPush', input);
-    assert.equal(receipt.state, 'failed');
+    if (requestId === 'offline') {
+      assert.equal(receipt.state, 'pending');
+      assert.ok(receipt.items.some(item => item.waitingForBot));
+      await pushCall('cancelPush', { ...input, revision: receipt.revision, confirm: true });
+      await stopPushes();
+      await startPushes();
+    } else assert.equal(receipt.state, 'failed');
     assert.equal(sent.size, 60);
   };
   let attempted = 0;

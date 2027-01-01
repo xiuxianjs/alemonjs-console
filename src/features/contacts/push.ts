@@ -1,7 +1,7 @@
 import { socialContacts } from '../../infrastructure/social-contacts.js';
 import { recordChat } from './chat.js';
 import { collecting } from '../../app/config.js';
-import { routable, type BotRoute } from '../../infrastructure/routing.js';
+import { liveRoute, routable, type BotRoute } from '../../infrastructure/routing.js';
 import {
   dispatchReports,
   reportAllowed,
@@ -106,6 +106,8 @@ type State = 'waiting' | 'sending' | 'confirmed' | 'failed' | 'unconfirmed' | 'c
 type Delivery = {
   target: SocialDestination;
   state: State;
+  inFlight?: boolean;
+  waitingForBot?: boolean;
   attempts: number;
   automatic: number;
   confirmed: number;
@@ -115,6 +117,9 @@ type Delivery = {
   history: { at: number; state: State; detail: string }[];
 };
 type Job = Account & {
+  paused?: boolean;
+  controlVersion?: number;
+  recoveredAt?: number;
   plan?: PushPlan & { root: string; occurrence: number };
   notice?: NoticeRef;
   requestId: string;
@@ -203,6 +208,7 @@ type Method =
   | 'retryPush'
   | 'cancelPush';
 const jobs = new Set<Promise<unknown>>();
+let startedAt = 0;
 let active = false,
   timer: NodeJS.Timeout | undefined,
   running: Promise<void> | undefined;
@@ -218,7 +224,7 @@ function decode(row: Model): Job {
 function view(j: Job): PushRecord {
   const { blocks, savedMessage, ...data } = j;
   const states = new Set(j.items.map((i) => i.state));
-  const state = states.has('sending')
+  const state = j.paused && (states.has('waiting') || states.has('sending')) ? 'paused' : states.has('sending')
     ? 'sending'
     : states.has('waiting')
     ? j.scheduleAt > Date.now()
@@ -227,11 +233,11 @@ function view(j: Job): PushRecord {
     : states.size === 1
     ? j.items[0].state
     : 'partial';
-  return { ...data, state };
+  return { ...data, state, recoveredAt: j.recoveredAt ?? (j.createdAt < startedAt && j.scheduleAt < startedAt && states.has('waiting') && !j.paused ? startedAt : undefined) };
 }
 function fields(j: Job) {
   const waiting = j.items.filter((i) => i.state === 'waiting');
-  const state = j.items.some((i) => i.state === 'sending') ? 'sending' : waiting.length ? 'waiting' : 'done';
+  const state = j.items.some((i) => i.state === 'sending') ? 'sending' : waiting.length ? (j.paused ? 'paused' : 'waiting') : 'done';
   if (j.items.every(i => i.state === 'confirmed' || i.state === 'cancelled')) {
     if (!j.notice && (!j.audience || j.audience.batch === 1) && j.blocks) j.savedMessage = j.blocks;
     delete j.blocks;
@@ -240,6 +246,8 @@ function fields(j: Job) {
 }
 function mark(item: Delivery, state: State, detail = '') {
   item.state = state;
+  delete item.waitingForBot;
+  if (state !== 'sending') delete item.inFlight;
   item.error = detail;
   item.history.push({ at: Date.now(), state, detail });
   item.history = item.history.slice(-24);
@@ -273,12 +281,22 @@ function normalizeTarget(a: Account, t: SocialDestination) {
   return to;
 }
 export const delivery = {
-  async online(j: Job, refresh = true) {
+  async online(j: Job, refresh = true, strict = false) {
     if (j.app && !available(j)) return false;
-    const bots = (await platform.social({ op: 'bots', refresh })) as BotRoute[];
+    let bots: BotRoute[];
+    try {
+      bots = (await platform.social({ op: 'bots', refresh })) as BotRoute[];
+    } catch (error) {
+      if (strict && !j.app && !j.notice) return false;
+      throw error;
+    }
     // Event-only adapters may have no connection snapshot for an observed plugin account.
     if (j.app && !bots.some((b) => b.Platform === j.platform)) return true;
-    return routable(bots, j.platform, j.botId);
+    const ok = routable(bots, j.platform, j.botId);
+    if (strict && refresh && !ok && bots.some(b => b.Platform === j.platform && String(b.BotId) === j.botId && liveRoute(b))) {
+      throw new Error('账号路由不唯一');
+    }
+    return ok;
   },
   async prepare(j: Job, target: SocialDestination) {
     const api = useSocial({ Platform: j.platform, BotId: j.botId })[0];
@@ -286,16 +304,19 @@ export const delivery = {
     return parts.map((part) => async () => (await api.send(target, part)).code === ResultCode.Ok);
   }
 };
+const offlineUntil = new Map<string, number>();
+const connectionWait = 15000;
 async function deliver(id: string) {
   if (!active) return;
   let index = -1;
   const claimed = await mutate(id, (j) => {
-    if (j.items.some((i) => i.state === 'sending')) return false;
+    if (!active || j.paused || j.items.some((i) => i.state === 'sending')) return false;
     index = j.items.findIndex((i) => i.state === 'waiting' && i.nextAt <= Date.now());
     if (index < 0) return false;
     const item = j.items[index];
     item.attempts++;
     mark(item, 'sending');
+    item.inFlight = false;
     return true;
   });
   if (!claimed) return;
@@ -305,6 +326,17 @@ async function deliver(id: string) {
   const allowed = async () => {
     denied = socialContacts.reason(claimed,item.target);
     if(denied)throw Error(denied);
+  };
+  let offline = false, interrupted = false;
+  const ensureOnline = async (cached = false) => {
+    if (cached && await delivery.online(claimed, false, true)) return;
+    if (await delivery.online(claimed, true, true)) {
+      offlineUntil.delete(owner(claimed));
+      return;
+    }
+    // Keep plugin callers' bounded retries and system notifications' failover semantics.
+    offline = !claimed.app && !claimed.notice;
+    throw Error();
   };
   let attempted = false,
     error = '账号离线或无法唯一定位';
@@ -317,7 +349,7 @@ async function deliver(id: string) {
     // Only local text preparation may use an observed connection. Each actual
     // bubble below always refreshes, including after a wait or account change.
     const cached = claimed.items.length > 1 && claimed.types.every((type) => type === 'text');
-    if (!(await delivery.online(claimed, !cached)) && (!cached || !(await delivery.online(claimed)))) throw Error();
+    await ensureOnline(cached);
     error = '无法准备消息，请检查素材、内容及平台能力';
     const parts = await delivery.prepare(claimed, item.target);
     if (!parts.length || (item.total && item.total !== parts.length)) {
@@ -350,7 +382,7 @@ async function deliver(id: string) {
       }
       // Media preparation and earlier bubbles can outlive a connection.
       error = '账号离线或无法唯一定位';
-      if (!(await delivery.online(claimed))) throw Error();
+      await ensureOnline();
       if (claimed.notice && !(await (claimed.notice.report ? reportAllowed : noticeAllowed)(claimed.notice, claimed.requestId))) {
         error = claimed.notice.report ? '报表计划已变化或授权失效' : '同步通知已失效';
         throw Error();
@@ -360,12 +392,22 @@ async function deliver(id: string) {
         throw Error();
       }
       await allowed();
+      // Persist the uncertainty boundary before handing a bubble to the adapter.
+      const checkpoint = await mutate(id, j => {
+        const live = j.items[index];
+        check(live.state === 'sending' && live.attempts === item.attempts, '推送状态不匹配');
+        if (j.paused || !active) { interrupted = true; return false; }
+        live.inFlight = true;
+        return true;
+      });
+      if (!checkpoint || !active || !authorized()) throw Error();
       attempted = true;
       if (!(await parts[k]())) throw Error();
       // Acknowledge each bubble separately. Do not repeat a confirmed prefix.
       await mutate(id, (j) => {
         const live = j.items[index];
         check(live.state === 'sending' && live.attempts === item.attempts, '推送状态不匹配');
+        live.inFlight = false;
         live.confirmed = k + 1;
         if (live.confirmed === parts.length) mark(live, 'confirmed');
         return true;
@@ -378,7 +420,15 @@ async function deliver(id: string) {
       if (live.state !== 'sending') return false;
       if (attempted) mark(live, 'unconfirmed', '平台未完整确认，重试可能重复发送');
       else if (denied) mark(live,'failed',denied);
-      else if (authorized() && live.automatic < j.maxRetries) {
+      else if (authorized() && (!active || j.paused || offline || interrupted)) {
+        if (live.confirmed === item.confirmed) live.attempts--;
+        live.nextAt = Date.now() + (offline ? connectionWait : 0);
+        mark(live, 'waiting', offline ? '等待机器人上线' : j.paused ? '任务已暂停' : '服务重载，等待续发');
+        if (offline) {
+          live.waitingForBot = true;
+          offlineUntil.set(owner(j), live.nextAt);
+        }
+      } else if (authorized() && live.automatic < j.maxRetries) {
         live.nextAt = Date.now() + 30000 * 2 ** live.automatic++;
         mark(live, 'waiting', error);
       } else mark(live, 'failed', error);
@@ -558,32 +608,55 @@ async function insertRuns(j: Job, root: string, plan: PushPlan | undefined, fing
 }
 
 export async function cancelSeries(input: PushChange, authorize:()=>void) {
+  return changeSeries(input, authorize, 'cancelSeries');
+}
+
+// A single transaction covers every directory batch and every scheduled occurrence.
+// Progress writes do not invalidate a pause click, but stale controls cannot undo newer ones.
+export async function changeSeries(input: PushChange & { controlVersion?: number }, authorize:()=>void,
+  action: 'cancelSeries' | 'pausePush' | 'resumePush') {
+  const control = action !== 'cancelSeries';
+  const pause = action === 'pausePush';
   const a=account(input);
-  check(input.confirm===true && validId(input.requestId) && Number.isInteger(input.revision), '需要确认当前周期计划');
+  check(input.confirm===true && validId(input.requestId) && Number.isInteger(control ? input.controlVersion : input.revision), '需要确认当前推送任务');
   const {db,campaigns}=await sql();
   return write(()=>db.transaction(async transaction=>{
     const selected=await campaigns.findByPk(jobId(a,undefined,input.requestId),{transaction});
     check(selected,'任务不存在',404);
     const current=decode(selected);
     const plan=current.plan;
-    check(plan && plan.times>1 && current.revision===input.revision,'计划已变化，请刷新',409);
+    check(!current.notice && !current.app && (current.audience?.batch ?? 1) === 1, '不支持操作此任务');
+    if (control) {
+      check((current.controlVersion ?? 0) === input.controlVersion && !!current.paused !== pause, '任务状态已变化，请刷新', 409);
+    } else check(plan && plan.times>1 && current.revision===input.revision,'计划已变化，请刷新',409);
     const ids:string[]=[];
-    for(let n=0;n<plan.times;n++) for(let i=0;i<(current.audience?.batches ?? 1);i++)
-      ids.push(jobId(a,undefined,partId(occurrenceId(plan.root,n),i)));
+    for(let n=0;n<(plan?.times ?? 1);n++) for(let i=0;i<(current.audience?.batches ?? 1);i++)
+      ids.push(jobId(a,undefined,partId(occurrenceId(plan?.root ?? current.requestId,n),i)));
     let stopped=0;
     for(let i=0;i<ids.length;i+=100){
       const rows=await campaigns.findAll({where:{id:ids.slice(i,i+100)},transaction});
       for (const row of rows) {
         const job=decode(row);
-        if(job.plan?.root!==plan.root || !job.items.some(x=>x.state==='waiting')) continue;
+        check(job.plan?.root === plan?.root && !job.notice && !job.app, '任务批次不匹配', 409);
         authorize();
-        for(const item of job.items) if(item.state==='waiting'){mark(item,'cancelled','已停止周期计划'); stopped++;}
+        if (control) {
+          job.paused = pause;
+          job.controlVersion = (job.controlVersion ?? 0) + 1;
+          for (const item of job.items) {
+            if (item.state === 'sending' || item.state === 'waiting') stopped++;
+            if (!pause && item.state === 'waiting' && item.error === '任务已暂停') item.error = '';
+          }
+        } else {
+          if (!job.items.some(x=>x.state==='waiting')) continue;
+          for(const item of job.items) if(item.state==='waiting'){mark(item,'cancelled','已停止周期计划'); stopped++;}
+        }
         const revision=job.revision++;
         const [changed]=await campaigns.update(fields(job),{where:{id:row.get('id'), revision}, transaction});
         check(changed===1,'发送进度已变化，请刷新',409);
       }
     }
     authorize();
+    if (control) check(stopped > 0 || !pause, '任务已经结束', 409);
     return {stopped};
   }));
 }
@@ -678,6 +751,7 @@ async function update(method: 'retryPush' | 'cancelPush', input: PushChange, app
   check(validId(input.requestId) && input.confirm === true && Number.isInteger(input.revision), '需要当前记录版本和确认');
   const j = await mutate(jobId(a, app ?? (input as { app?: string }).app, input.requestId), (job) => {
     authorize();
+    check(!job.paused || method !== 'retryPush', '请先继续推送再重试');
     check(!job.notice || method !== 'retryPush', job.notice?.report ? '请在定时报表记录中重试' : '请在同步通知记录中重试');
     check(job.revision === input.revision, '推送状态已变化，请刷新', 409);
     let count = 0;
@@ -755,7 +829,7 @@ export async function mailPage(input: PushList & { after?:string; tasks?: boolea
       const key=JSON.stringify([row.get('owner'),row.get('caller'),row.get('createdAt'),marker?.[1] ?? fp.slice(0,56)]);
       const items=ids.map(id=>meta.get(id)!);
       const due=Math.min(...items.filter(x=>x.get('state')==='waiting').map(x=>Number(x.get('dueAt'))));
-      const state=items.some(x=>x.get('state')==='sending')?'sending':!Number.isFinite(due)?'done':due>now?'scheduled':'pending';
+      const state=items.some(x=>x.get('state')==='paused')?'paused':items.some(x=>x.get('state')==='sending')?'sending':!Number.isFinite(due)?'done':due>now?'scheduled':'pending';
       const entries=series.get(key)??[];
       entries.push({number:marker?Number(marker[2])+1:1,ids,state,due:Number.isFinite(due)?due:0});
       series.set(key,entries);
@@ -804,7 +878,7 @@ export async function mailPage(input: PushList & { after?:string; tasks?: boolea
     const jobs = keys.map(key => records.get(key)!);
     const root = jobs[0];
     const message = jobs.map(job => job.savedMessage ?? job.blocks).find(Boolean);
-    return { ...view({ ...root, items: jobs.flatMap(job => job.items) }), message, runs:runs.get(keys[0]), batches: jobs.map(view) };
+    return { ...view({ ...root, recoveredAt: Math.max(...jobs.map(job => job.recoveredAt ?? 0)) || undefined, items: jobs.flatMap(job => job.items) }), message, runs:runs.get(keys[0]), batches: jobs.map(view) };
   });
   const cursor = start + page.length < filtered.length ? page.at(-1)?.[0] : undefined;
   return { total: filtered.length, items, ...(streaming ? { cursor: cursor ?? '', reset } : {}) };
@@ -1089,6 +1163,10 @@ export function tickPushes() {
   running = (async () => {
     const { campaigns } = await sql();
     const paused = delayedAccounts();
+    for (const [key, until] of offlineUntil) {
+      if (until <= Date.now()) offlineUntil.delete(key);
+      else paused.push(key);
+    }
     const row = await campaigns.findOne({
       attributes: ['id'],
       where: { ...(paused.length ? { owner: { [Op.notIn]: paused } } : {}), state: 'waiting', dueAt: { [Op.lte]: Date.now() } },
@@ -1155,10 +1233,18 @@ export async function startPushes() {
   const interrupted = await campaigns.findAll({ attributes: ['id'], where: { state: 'sending' } });
   for (const row of interrupted)
     await mutate(String(row.get('id')), (job) => {
-      for (const item of job.items) if (item.state === 'sending') mark(item, 'unconfirmed', '上次发送被中断，请核实后重试');
+      job.recoveredAt = Date.now();
+      for (const item of job.items) {
+        if (item.state !== 'sending') continue;
+        // Older versions have no checkpoint. Treat their in-progress sends conservatively.
+        if (item.inFlight !== false) mark(item, 'unconfirmed', '上次发送被中断，请核实后重试');
+        else mark(item, 'waiting', '服务已恢复，等待续发');
+      }
       return true;
     });
+  offlineUntil.clear();
   await startContactImports();
+  startedAt = Date.now();
   active = true;
   timer = setInterval(() => void tickPushes()?.catch(() => console.warn('[alemonjs-console] 推送队列处理失败')), 1000);
   timer.unref();

@@ -1323,7 +1323,9 @@
   border-bottom: 1px solid var(--rail);
   margin-bottom: 8px;
 }
-.task-receipt .receipt-summary > button { margin-left: auto; color: var(--link); }
+.task-receipt .receipt-controls { display: flex; margin-left: auto; gap: 6px; flex: none; }
+.task-receipt .receipt-controls > button { color: var(--link); }
+.shell.client .task-space .task-receipt > .receipt-summary { flex-wrap: wrap; gap: 6px; }
 .task-receipt :is(.mail-letter,.mail-details) { min-height: 0; overflow-y: auto; flex: 1; }
 .task-receipt .mail-details { padding: 6px 0 14px; }
 .recipient-folders { display: grid; gap: 2px; border-bottom: 1px solid var(--rail); padding-bottom: 5px; }

@@ -180,8 +180,7 @@ export const lifecycle = {
     stopped = true;
     stopHistory();
     clearInterval(activityTimer);
-    await Promise.all([drainApi(), drainSocial()]);
-    await stopPushes();
+    await Promise.all([stopPushes(), drainApi(), drainSocial()]);
     await stopEngine();
     await stopWorker();
     try {

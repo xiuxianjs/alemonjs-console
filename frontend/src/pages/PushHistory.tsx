@@ -35,6 +35,7 @@ const labels: Record<string, string> = {
   confirmed: '平台已确认',
   sending: '发送中',
   partial: '部分完成',
+  paused: '已暂停',
   waiting: '等待发送',
   pending: '排队中',
   scheduled: '已定时',
@@ -55,6 +56,13 @@ const labels: Record<string, string> = {
   embed: '卡片'
 };
 const time = (n: number) => new Date(n).toLocaleString();
+function taskStatus(task: PushMail) {
+  if (task.paused && (task.state === 'paused' || task.runs?.some(run => run.state === 'paused'))) return '已暂停';
+  if (task.items.some(item => item.waitingForBot)) return '等待上线';
+  if (task.recoveredAt && ['pending', 'sending'].includes(task.state)) return '已恢复';
+  return labels[task.state] || task.state;
+}
+
 export function pushNotice(r: Pick<PushRecord, 'state'> | undefined) {
   if (!r?.state) return '未收到回执，请查看任务详情';
   if (r.state === 'confirmed') return '平台已确认发送';
@@ -153,7 +161,7 @@ export default function PushHistory({ back, destination, focusTask }: { back: ()
           const changed = manualRefresh.current || result.total!==data?.total || !result.items.length || !cached.length || mailKey(result.items[0])!==mailKey(cached[0]);
           for (let n=1; n<=page && live; n++) {
             const prior = cached.slice(n*10,n*10+10);
-            const fresh = changed || !prior.length || prior.some(r => r.state !== 'done' || r.runs?.some(x=>x.state!=='done'));
+            const fresh = changed || !prior.length || prior.some(r => ['pending','scheduled','sending'].includes(r.state) || r.runs?.some(x=>x.state!=='done' && x.state!=='paused'));
             if (result.cursor==='') break;
             const batch = fresh || changed ? await read(n,result.cursor) : undefined;
             result.items = appendRows(result.items,batch?.items ?? prior,n*10,mailKey);
@@ -199,10 +207,10 @@ export default function PushHistory({ back, destination, focusTask }: { back: ()
             expand(previous => result.items.some(r => mailKey(r) === previous)
               ? previous : result.items.length ? mailKey(result.items[0]) : '');
           }
-          if (review.current || result.items.some(t => ['pending', 'scheduled', 'sending'].includes(t.state) || t.runs?.some(x => x.state !== 'done'))) {
+          if (review.current || result.items.some(t => ['pending', 'scheduled', 'sending'].includes(t.state) || t.runs?.some(x => x.state !== 'done' && x.state !== 'paused'))) {
             const due = Math.min(
               ...result.items.flatMap(
-                t => t.runs?.filter(x => x.state !== 'done').map(x => x.due) ?? (['pending', 'scheduled', 'sending'].includes(t.state) ? [t.scheduleAt] : [])
+                t => t.runs?.filter(x => x.state !== 'done' && x.state !== 'paused').map(x => x.due) ?? (['pending', 'scheduled', 'sending'].includes(t.state) ? [t.scheduleAt] : [])
               )
             );
             timer = setTimeout(load, review.current ? 3000 : Math.max(3000, Math.min(60000, due - Date.now() + 500)));
@@ -316,6 +324,27 @@ export default function PushHistory({ back, destination, focusTask }: { back: ()
       const reason = e instanceof Error ? e.message : String(e);
       report((submitted ? '已有 ' + submitted + ' 批提交成功。' : '') + '请刷新核对推送记录后再操作。' + reason);
     } finally {
+      reload(x => x + 1);
+      lock(false);
+    }
+  }
+  async function togglePause(task: PushMail) {
+    if (actionsLocked) return;
+    lock(true);
+    report('');
+    setNotice('');
+    try {
+      await admin(sessionId, 'push', '', {
+        method: task.paused ? 'resumePush' : 'pausePush',
+        input: {
+          platform: task.platform, botId: task.botId, requestId: task.requestId,
+          controlVersion: task.controlVersion ?? 0, confirm: true
+        }
+      });
+    } catch (error) {
+      report(error instanceof Error ? error.message : '任务状态更新失败，请刷新后重试');
+    } finally {
+      manualRefresh.current = true;
       reload(x => x + 1);
       lock(false);
     }
@@ -533,7 +562,8 @@ export default function PushHistory({ back, destination, focusTask }: { back: ()
                     <span>{r.plan?.name ? excerpt(r) : r.platform + ' · ' + r.botId}</span>
                     <small>
                       {r.runs && r.plan ? '周期 ' + r.plan.occurrence + '/' + r.runs.length + ' · ' : ''}
-                      {failed || unclear ? <span className="warn">{[failed && failed + ' 失败', unclear && unclear + ' 待核实'].filter(Boolean).join(' · ')}</span> : labels[r.state]} · {r.items.length} 个目标
+                      {taskStatus(r)} · {r.items.filter(item => item.state === 'confirmed').length}/{r.items.length} 个目标
+                      {!!(failed || unclear) && <span className="warn"> · {[failed && failed + ' 失败', unclear && unclear + ' 待核实'].filter(Boolean).join(' · ')}</span>}
                     </small>
                     <time title={time(r.scheduleAt || r.createdAt)}>
                       {new Date(r.scheduleAt || r.createdAt).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })}
@@ -622,7 +652,7 @@ export default function PushHistory({ back, destination, focusTask }: { back: ()
               <section key={key} className="task-receipt break-all" aria-label="任务回执">
                 <div className="receipt-summary">
                   <span className='receipt-counts'>
-                    <Badge variant={r.state === 'confirmed' ? 'success' : 'secondary'}>{labels[r.state]}</Badge>
+                    <Badge variant={r.state === 'confirmed' ? 'success' : 'secondary'}>{taskStatus(r)}</Badge>
                     <span>共 {r.items.length} 个目标</span>
                     {completed > 0 && <span>平台已确认 {completed}</span>}
                     {pending > 0 && <span>待完成 {pending}</span>}
@@ -630,9 +660,18 @@ export default function PushHistory({ back, destination, focusTask }: { back: ()
                     {uncertain > 0 && <span className='warn'>回执不明 {uncertain}</span>}
                     {cancelled > 0 && <span>已取消 {cancelled}</span>}
                   </span>
+                  <div className="receipt-controls">
+                  {!r.notice && !r.app && (pending > 0 || r.runs?.some(run => run.state !== 'done') || (r.paused && failed + uncertain > 0)) && (
+                    <Allowed action={r.paused ? 'push.retryPush' : 'push.cancelPush'}>
+                      <Button variant="outline" disabled={actionsLocked} onClick={() => togglePause(r)}>
+                        {r.paused ? '继续' : '暂停'}{r.runs ? '计划' : '推送'}
+                      </Button>
+                    </Allowed>
+                  )}
                   <Button variant="ghost" aria-expanded={readingReceipt} onClick={() => showReceipt(readingReceipt ? '' : key)}>
                     {readingReceipt ? '返回正文' : '查看回执'}
                   </Button>
+                  </div>
                 </div>
                 <div className="mail-letter" hidden={readingReceipt}>
                 <header className="mail-envelope">
@@ -740,7 +779,7 @@ export default function PushHistory({ back, destination, focusTask }: { back: ()
                           重置对象筛选
                         </Button>
                       )}
-                      {!r.notice && failed > 0 && (
+                      {!r.paused && !r.notice && failed > 0 && (
                         <Allowed action='push.retryPush'>
                           <Button disabled={actionsLocked} onClick={() => change(r, false, undefined, hiddenFailures)}>
                             重试失败目标（{failed}）
@@ -768,9 +807,9 @@ export default function PushHistory({ back, destination, focusTask }: { back: ()
                               尝试 {i.attempts} 次 · 已确认气泡 {i.confirmed}/{i.total || '—'}
                             </small>
                             {i.error && <p className='warn'>{i.error}</p>}
-                            {i.state === 'waiting' && <small>下次执行 {time(i.nextAt)}</small>}
+                            {!r.paused && i.state === 'waiting' && <small>{i.waitingForBot ? '下次检查' : '下次执行'} {time(i.nextAt)}</small>}
                             <div className='actions flex-wrap'>
-                              {!r.notice && ['failed', 'unconfirmed'].includes(i.state) && (
+                              {!r.paused && !r.notice && ['failed', 'unconfirmed'].includes(i.state) && (
                                 <Allowed action='push.retryPush'>
                                   <Button disabled={actionsLocked} variant='outline' onClick={() => change(r, false, index)}>
                                     {i.state === 'unconfirmed' ? '核实后重试' : '单独重试'}

@@ -110,6 +110,12 @@ try {
     await button('创建周期计划').click();
     await page.getByLabel('查看周期回执').waitFor();
     assert.equal(await page.locator('.mail-bubble').innerText(), '周六晚八点，记得来参加本周的活动！');
+    await button('暂停计划').click();
+    await button('继续计划').waitFor();
+    await page.locator('.receipt-counts').getByText('已暂停').waitFor();
+    assert.ok(await button('继续计划').evaluate(el => el.getBoundingClientRect().right <= innerWidth));
+    await button('继续计划').click();
+    await button('暂停计划').waitFor();
     await snap('receipt-mobile');
     await button('查看回执').click();
     await page.getByLabel('搜索发送对象').waitFor();
