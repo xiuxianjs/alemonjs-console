@@ -1,4 +1,4 @@
-export type Bot = { requiresMemberRole?: boolean; routingBlocked?: boolean; Platform: string; BotId: string; key: string; features: string[]; state: string };
+export type Bot = { seen?: number; requiresMemberRole?: boolean; requestsReadOnly?: boolean; routingBlocked?: boolean; Platform: string; BotId: string; key: string; features: string[]; state: string };
 export type Preview = { key: string; at: number; mine: boolean; text: string };
 export type Row = {
   preview?: Preview;

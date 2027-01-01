@@ -588,7 +588,10 @@ export function registerOperations(router: Router) {
         return ok(ctx, result);
       }
       if (action === 'flow-history') {
-        const result = data.archive===true ? await workflowHistory(data) : recentFlows();
+        const ids = data.account ? flows(true).filter(({trigger:{target}}) =>
+          JSON.stringify([target.platform, String(target.botId)]) === data.account
+        ).map(flow => flow.id) : undefined;
+        const result = data.archive === true ? await workflowHistory(data, ids) : recentFlows().filter(row => !ids || ids.includes(row.id));
         authorize();
         return ok(ctx,result);
       }

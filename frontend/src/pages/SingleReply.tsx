@@ -140,7 +140,7 @@ export function PasteReply(props: PasteProps) {
         <Button
           size='sm'
           ref={trigger}
-          aria-expanded={open}
+          aria-haspopup='dialog'
           disabled={pending}
           onClick={() => {
             fail('');
@@ -154,7 +154,7 @@ export function PasteReply(props: PasteProps) {
         {notice && <small role='status'>{notice}</small>}
       </div>
       {open && (
-        <>
+        <Dialog title="导入配置草稿" close={() => { if (!pending) toggle(false); }}>
           <small id={hint}>
             {props.event
               ? '只替换当前草稿的回复、启用及传递设置，目标仍为「' + state.eventNames[props.event] + '」。'
@@ -198,7 +198,7 @@ export function PasteReply(props: PasteProps) {
               取消粘贴
             </Button>
           </div>
-        </>
+        </Dialog>
       )}
     </div>
   );
@@ -222,14 +222,14 @@ export function DraftBackup({ item, assets }: { item: Rule | EventReply; assets:
   const [expanded, expand] = useState(false);
   return (
     <div className='stack min-w-0'>
-      <Button variant='outline' aria-expanded={expanded} onClick={() => expand(!expanded)}>
+      <Button variant='outline' aria-haspopup='dialog' onClick={() => expand(!expanded)}>
         {expanded ? '收起草稿配置' : '备份当前草稿'}
       </Button>
-      {expanded && <>
+      {expanded && <Dialog title="备份当前草稿" close={() => expand(false)}>
         <small>复制下方内容后，可刷新页面并在新增指令或对应事件中粘贴配置。本地图片需在当前服务中存在。</small>
         <Textarea aria-label='当前草稿配置' rows={4} readOnly value={JSON.stringify(draftImport(item,assets).bundle,null,2)}
           onFocus={event => event.currentTarget.select()} />
-      </>}
+      </Dialog>}
     </div>
   );
 }

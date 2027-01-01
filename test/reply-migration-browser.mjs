@@ -1,3 +1,4 @@
+import { selectRobot } from './select-robot.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -5,6 +6,8 @@ import { chromium } from 'playwright';
 import { instance } from './instance.mjs';
 
 const app = await instance(true);
+const robotKey = JSON.stringify(['onebot','101']);
+app.fixture.bots.push({...app.fixture.bots[0], BotId:'101', key:robotKey});
 let browser;
 try {
   const dir = process.env.CFG_PATH + '.console';
@@ -37,7 +40,7 @@ try {
   ]) {
     await page.locator('nav .links').getByText(label, { exact: true }).click();
     await click('识别并迁移');
-    const record = page.locator('summary').filter({ hasText: '迁移记录' });
+    const record = page.locator('button.detail-trigger').filter({ hasText: '迁移记录' });
     await record.filter({ hasText: '旧副本已保留' }).waitFor();
     assert(existsSync(join(dir, file)));
     if (label === '事件响应') continue;
@@ -45,7 +48,8 @@ try {
     await record.click();
     await click('删除旧副本');
     await click('确认删除旧副本');
-    await page.locator('summary').filter({ hasText: '旧副本已移除' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('button.detail-trigger').filter({ hasText: '旧副本已移除' }).waitFor();
     assert(!existsSync(join(dir, file)));
     assert(existsSync(join(dir, 'operations', 'commands', file)));
     await page.getByText('/旧指令', { exact: true }).first().waitFor();
@@ -70,10 +74,9 @@ try {
     .getByText(/无法执行/)
     .first()
     .waitFor();
+  await selectRobot(page,robotKey);
   await click('按群诊断');
   for (const [label, value] of [
-    ['平台标识', 'onebot'],
-    ['机器人 ID', '101'],
     ['群或服务器 ID', '201']
   ])
     await dialog.getByLabel(label, { exact: true }).fill(value);

@@ -1,3 +1,4 @@
+import { WindowRows, More, appendRows } from '@/components/ui/continuous';
 import { Loading } from '@/components/ui/skeleton';
 import { viewRead, invalidateRoomPreview } from '@/api/viewReads';
 import { admin } from '@/api/console';
@@ -135,7 +136,7 @@ export function RoomPanel({room, bot, updateCount, manageProfile, hasDraft, onLe
       const response = filter || offset ? request() :
         viewRead(sessionId, ['room-preview',bot.key,room.id,'members'],request,4000).load();
       response
-        .then(value => { if(active) show(value); })
+        .then(value => { if(active) show(old=>({...value,items:appendRows(old?.items,value.items,offset*30,x=>x.id)})); })
         .catch(e => { if(active) report(String(e)); })
         .finally(() => { if(active) load(false); });
     },filter ? 220 : 0);
@@ -197,16 +198,13 @@ export function RoomPanel({room, bot, updateCount, manageProfile, hasDraft, onLe
         onInput={e=>{search(e.currentTarget.value);page(0);show(undefined)}} /></label>
       <p className="room-caption">{canList ? '通讯录成员 · '+snapshot.total : '已加载消息的发言成员 · '+recent.length}</p>
       <div className="room-members" aria-busy={reading}>
-        {reading && !snapshot ? <Loading>正在读取群成员…</Loading> : items.map(person => <button key={person.id} onClick={() => onMember(person)}>
+        {reading && !snapshot ? <Loading>正在读取群成员…</Loading> : <WindowRows scope={"live-chat/RoomPanelitems:"+(room.id+filter)} estimate={54} rows={items} render={person => <button key={person.id} onClick={() => onMember(person)}>
           <Avatar name={person.name || person.id} groupId={person.id}/><span>{person.name || person.id}</span>
           <small className="person-role">{person.id === result?.ownerId ? '群主' : 'role' in person ? roleName(String(person.role || '')) : person.id}</small>
-        </button>)}
+        </button>}/>}
         {!reading && !items.length && <p>暂无匹配成员</p>}
+        {snapshot && (offset+1)*30<snapshot.total && snapshot.items.length>offset*30 && <More token={offset} paused={reading} load={()=>page(offset+1)}/>}
       </div>
-      {snapshot && snapshot.total > 30 && <div className="room-options">
-        <Button disabled={!offset || reading} onClick={()=>page(offset-1)}>上一页</Button>
-        <Button disabled={(offset+1)*30>=snapshot.total || reading} onClick={()=>page(offset+1)}>下一页</Button>
-      </div>}
     </>}
     {view === 'profile' && <>
       {profile}{fields}

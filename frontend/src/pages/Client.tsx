@@ -1,4 +1,5 @@
-import { readBots, readProfile, recentOverview, viewRead } from '@/api/viewReads';
+import { useWorkspaceValue } from '@/lib/workspaceState';
+import { readBots, savedAccounts, readProfile, recentOverview, viewRead } from '@/api/viewReads';
 import { Loading } from '@/components/ui/skeleton';
 import { createContext, type ComponentChildren } from 'preact';
 import { createPortal } from 'preact/compat';
@@ -28,7 +29,7 @@ import {
   ArrowRight
 } from 'lucide-preact';
 import { admin } from '@/api/console';
-import { type Bot as Account, type Snapshot, type Row } from '@/api/contacts';
+import { contacts, type Bot as Account, type Snapshot, type Row } from '@/api/contacts';
 import { Avatar } from '@/components/ui/avatar';
 import { useConsole } from './shared';
 import type { messageStats } from '../../../src/features/statistics/messages';
@@ -56,11 +57,56 @@ export function BotAvatar({ account, id, profile }: { account: string; id?: stri
 
 export const AccountChoice = createContext({
   account: '',
-  setAccount: (_id: string) => {},
+  refresh: () => {},
   bots: [] as Account[],
-  load: (_rows: Account[]) => {}
+  current: undefined as (Account & {seen:number}) | undefined
 });
 export const useAccount = () => useContext(AccountChoice);
+// Merge only sources the current session is entitled to read. Stored identities
+// make offline history selectable, but never grant live sending capabilities.
+export async function robotDirectory(session: string, can: (action: string) => boolean, refresh: boolean) {
+  type Stored = {platform: string; botId: string; features?: string[]};
+  const directory = ['recent','friends','groups','push'].some(k => can('view.' + k));
+  const live = directory || can('view.requests');
+  const [connected, stored, requests, stats, history, drafts, groups] = await Promise.allSettled([
+    live ? readBots(session, refresh, true) : Promise.resolve([]),
+    directory ? savedAccounts(session, refresh) : Promise.resolve([]),
+    can('view.requests') ? viewRead(session, ['requests.accounts'], () =>
+      contacts<Stored[]>(session, 'requestAccounts')).load(refresh) : Promise.resolve([]),
+    can('view.statistics') ? viewRead(session, ['stats.accounts'], () =>
+      admin<{accounts: Stored[]}>(session, 'statistics', '', { accounts: true })).load(refresh)
+      .then(r => r.accounts) : Promise.resolve([]),
+    can('push.history') ? admin<Stored[]>(session, 'push', '', {
+      method: 'listPushes', input: { accountsOnly: true }
+    }) : Promise.resolve([]),
+    can('push.createPush') && can('view.push') ? admin<string[]>(session, 'push', '', {
+      method: 'listPushDrafts', input: { accountsOnly: true }
+    }).then(keys => keys.flatMap<Stored>(key => {
+      const pair = accountParts(key);
+      return pair ? [{ platform: pair[0], botId: pair[1] }] : [];
+    })) : Promise.resolve([]),
+    !directory && can('view.moderation') ? admin<Stored[]>(session, 'groups/knownGroups', '', {}) : Promise.resolve([])
+  ]);
+  const rows = new Map<string, Account>();
+  if (connected.status === 'fulfilled') for (const b of connected.value) rows.set(b.key,b);
+  for (const result of [stored, requests, stats, history, drafts, groups]) {
+    if (result.status !== 'fulfilled' || !Array.isArray(result.value)) continue;
+    const accounts: Stored[] = result.value;
+    for (const a of accounts) {
+      const key = JSON.stringify([a.platform,String(a.botId)]);
+      if (result === requests) {
+        const original = rows.get(key);
+        if (!original?.features.includes('requests')) rows.set(key,{
+          Platform:a.platform, BotId:String(a.botId), key, state:'offline', ...original,
+          requestsReadOnly:true, features:[...(original?.features ?? []),'requests']
+        });
+      }
+      if (!rows.has(key)) rows.set(key,{ Platform:a.platform, BotId:String(a.botId), key,
+        features:a.features ?? [], state:'offline' });
+    }
+  }
+  return [...rows.values()];
+}
 export const Slot = createContext<HTMLDivElement | null>(null);
 export function Pane({ children, inline = false }: { children: ComponentChildren; inline?: boolean }) {
   const host = useContext(Slot);
@@ -100,7 +146,7 @@ export function List({
   children?: ComponentChildren;
   onSearch?: (q: string) => void;
 }) {
-  const [q, set] = useState('');
+  const [q, set] = useWorkspaceValue<string>('list.' + title, '');
   const shown = entries.filter(e => (e.title + ' ' + (e.hint || '')).toLowerCase().includes(q.trim().toLowerCase()));
   return (
     <Pane>
@@ -117,7 +163,6 @@ export function List({
           }}
         />
       </label>
-      <div className='client-label'>{title}</div>
       {shown.map(({ title, hint, icon, active, run, disabled }, i) => {
         const Icon = glyphs[icon];
         return (
@@ -162,33 +207,16 @@ export function ClientHeader({
   setAccount: (id: string) => void;
 }) {
   const { sessionId, can } = useConsole();
-  const { bots, load } = useAccount();
+  const { bots, refresh } = useAccount();
   const [profile, set] = useState<{ name?: string; avatar?: string }>();
   const bot = bots.find(x => x.key === account);
-  useEffect(() => {
-    if (!can('view.recent') && !can('view.friends') && !can('view.groups')) {
-      load([]);
-      return;
-    }
-    let active = true;
-    void readBots(sessionId)
-      .then(rows => {
-        if (!active) return;
-        load(rows);
-        if (!account && rows[0]) setAccount(rows[0].key);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [sessionId, online]);
   useEffect(() => {
     let active = true;
     set(undefined);
     if (bot && !bot.routingBlocked && ['ready', 'observed'].includes(bot.state))
       void readProfile(sessionId, bot.key)
         .then(rows => {
-          if (active) set(rows[0]);
+          if (active) set(rows.find(row => row.key === bot.key) ?? (rows.length === 1 && !rows[0].key ? rows[0] : undefined));
         })
         .catch(() => {});
     return () => {
@@ -204,37 +232,52 @@ export function ClientHeader({
             if (!e.currentTarget.contains(e.relatedTarget as Node)) e.currentTarget.open = false;
           }}
           onKeyDown={e => {
-            if (e.key === 'Escape') e.currentTarget.open = false;
+            if (e.key === 'Escape' && e.currentTarget.open) {
+              e.preventDefault();
+              e.stopPropagation();
+              e.currentTarget.open = false;
+              e.currentTarget.querySelector('summary')?.focus({ preventScroll: true });
+            }
           }}
         >
-          <summary title='切换机器人'>
+          <summary title='切换机器人' aria-label='切换机器人'>
             <BotAvatar account={account} id={bot?.BotId} profile={profile} />
             <b>{profile?.name || (bot ? bot.BotId : '选择机器人')}</b>
             <ChevronDown size={15} />
           </summary>
           <div
-            className='client-popup'
+            className='client-popup robot-menu'
             onClick={e => {
-              if ((e.target as Element).closest('button')) e.currentTarget.parentElement!.removeAttribute('open');
+              if (!(e.target as Element).closest('button')) return;
+              const menu = e.currentTarget.closest('details');
+              if (menu) {
+                menu.open = false;
+                menu.querySelector('summary')?.focus({ preventScroll: true });
+              }
             }}
           >
             <small>切换机器人</small>
-            {bots.map(b => (
-              <button key={b.key} className='account-option' aria-pressed={account === b.key} onClick={() => setAccount(b.key)}>
-                <Avatar name={b.Platform} groupId={b.key} />
-                <span>
-                  {b.BotId}
-                  <small>
-                    {b.Platform} ·{' '}
-                    {b.routingBlocked ? '路由受限' : b.state === 'offline' ? '离线' : b.state === 'ready' ? '在线' : '已记录'}
-                  </small>
-                </span>
-                {b.key === account && <CircleCheck size={17} />}
-              </button>
-            ))}
-            {allowed(5) && <button onClick={() => go(5)}>打开聊天室</button>}
-            {allowed(13) && <button onClick={() => go(13,'records')}>消息记录设置</button>}
-            {can('view.runtime') && <button onClick={() => go(0,'runtime')}>运行状态</button>}
+            <div className="robot-options" role="group" aria-label="机器人账号">
+              {bots.map(b => (
+                <button key={b.key} data-account={b.key} className='account-option' aria-pressed={account === b.key} onClick={() => setAccount(b.key)}>
+                  <Avatar name={b.Platform} groupId={b.key} />
+                  <span>
+                    {b.BotId}
+                    <small>
+                      {b.Platform} ·{' '}
+                      {b.routingBlocked ? '路由受限' : b.state === 'offline' ? '离线' : b.state === 'ready' ? '在线' : '已记录'}
+                    </small>
+                  </span>
+                  {b.key === account && <CircleCheck size={17} />}
+                </button>
+              ))}
+            </div>
+            <div className="robot-tools">
+              <button onClick={refresh}><RefreshCw size={15}/>刷新机器人列表</button>
+              {allowed(5) && <button onClick={() => go(5)}>打开聊天室</button>}
+              {allowed(13) && <button onClick={() => go(13,'records')}>消息记录设置</button>}
+              {can('view.runtime') && <button onClick={() => go(0,'runtime')}>运行状态</button>}
+            </div>
           </div>
         </details>
       </div>
@@ -256,7 +299,27 @@ export function OverviewList({
   open: (row: Row) => void;
 }) {
   const { sessionId, can } = useConsole();
-  const [query, search] = useState('');
+  const [query, search] = useWorkspaceValue<string>('overview.query', '');
+  const [attention, setAttention] = useState<{key: string; count: number}>();
+  const canReadTasks = can('push.history');
+  useEffect(() => {
+    const pair = accountParts(account);
+    if (!canReadTasks || !pair) return;
+    const [platform, botId] = pair;
+    let current = true;
+    const summary = viewRead(sessionId, ['recent-push-attention', account], async () => {
+      const result = await admin<{items: import('../../../src/features/contacts/push').PushMail[]}>(sessionId, 'push', '', {
+        method: 'listPushes', input: { platform, botId, grouped: true, tasks: true, category: 'all', offset: 0, limit: 10 }
+      });
+      const issues = result.items.filter(r => r.items.some(item => item.state === 'failed' || item.state === 'unconfirmed'));
+      const first = issues[0];
+      return {count: issues.length, key: first ? JSON.stringify([first.app, first.platform, first.botId, first.plan?.root ?? first.requestId]) : ''};
+    }, 10000);
+    void summary.load().then(value => { if (current) setAttention(value); }).catch(() => {
+      if (current) setAttention(undefined);
+    });
+    return () => { current = false; };
+  }, [sessionId, canReadTasks, account]);
   const [recent, set] = useState<Snapshot>();
   const [error, fail] = useState(false);
   useEffect(() => {
@@ -278,14 +341,18 @@ export function OverviewList({
       active = false;
     };
   }, [account, sessionId]);
-  const entries: Entry[] = [{ title: '运营概览', hint: '运行状态与今日动态', icon: 'LayoutDashboard', active: true, run: () => go(0) }];
+  const entries: Entry[] = [];
   if (allowed(11))
     entries.push({ title: '入群申请', hint: '查看群聊申请与处理记录', icon: 'Users', run: () => go(allowed(10) ? 10 : 11, 'join') });
   if (allowed(10)) entries.push({ title: '好友申请', hint: '查看新朋友', icon: 'MessageCircle', run: () => go(10) });
-  if (allowed(1)) entries.push({ title: '消息推送', hint: '新建推送与查看发送结果', icon: 'Send', run: () => go(1) });
+  if (canReadTasks && attention?.count) {
+    entries.unshift({ title: '推送待处理', hint: '最近 10 项中有 ' + attention.count + ' 项异常', icon: 'Send', run: () => go(1, 'task:' + attention.key) });
+  } else if (allowed(1)) {
+    entries.push({ title: '消息推送', hint: canReadTasks ? '查看任务和发送结果' : '编写消息', icon: 'Send', run: () => go(1) });
+  }
   const matches = (recent?.items ?? []).filter(row => [row.id, row.name, row.note].some(s => s?.toLowerCase().includes(query)));
   return (
-    <List entries={entries} title='常用功能与会话' onSearch={search}>
+    <List entries={entries} title={allowed(5) ? '常用功能与会话' : '常用功能'} onSearch={allowed(5) ? search : undefined}>
       {allowed(5) && (
         <>
           <div className='client-label'>最近会话</div>

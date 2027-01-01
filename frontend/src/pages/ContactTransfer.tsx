@@ -1,3 +1,5 @@
+import { DialogContent } from '@/components/ui/dialog';
+import { DetailView } from '@/components/ui/detail-view';
 import { useState } from 'preact/hooks';
 import { admin } from '@/api/console';
 import {
@@ -49,6 +51,7 @@ export default function ContactTransfer({ scope, busy, saved }: { scope: ListSco
     [filename, nameFile] = useState('');
   const preset = templates.items.find((x) => x.id === selected);
   const [format, choose] = useState<'json' | 'xlsx' | 'csv'>('json');
+  const [columnsDraft, editColumns] = useState<TableWriteOptions['headers']>();
   const [headers, rename] = useState<TableWriteOptions['headers']>({});
   const [file, pick] = useState<File>(),
     [options, configure] = useState<TableReadOptions>({ format: 'csv' });
@@ -350,21 +353,24 @@ export default function ContactTransfer({ scope, busy, saved }: { scope: ListSco
                       </Button>
                     </div>
                     {format !== 'json' && (
-                      <details>
-                        <summary>自定义导出表头</summary>
+                      <>
+                        <Button aria-haspopup="dialog" onClick={()=>editColumns({...headers})}>自定义导出表头</Button>
+                        {columnsDraft && <DialogContent title="自定义导出表头" close={()=>editColumns(undefined)}>
                         <div className='grid grid-cols-2 gap-2'>
                           {fields.map((k) => (
                             <label key={k}>
                               {columns[k]}
                               <Input
                                 placeholder={columns[k]}
-                                value={headers?.[k] || ''}
-                                onInput={(e) => rename({ ...headers, [k]: e.currentTarget.value })}
+                                value={columnsDraft[k] || ''}
+                                onInput={(e) => editColumns({ ...columnsDraft, [k]: e.currentTarget.value })}
                               />
                             </label>
                           ))}
                         </div>
-                      </details>
+                        <Button variant="default" onClick={()=>{rename(columnsDraft);editColumns(undefined)}}>应用表头</Button>
+                        </DialogContent>}
+                      </>
                     )}
                   </>
                 )}
@@ -372,7 +378,7 @@ export default function ContactTransfer({ scope, busy, saved }: { scope: ListSco
                   <>
                     <div className='border-t pt-3'>
                       <strong>导入 Excel、CSV 或 JSON 名单</strong>
-                      <p>支持 QQ 导出的好友 CSV（openid）和群 CSV（group_openid）。请选择导出名单的机器人账号。</p>
+                      <p>支持 QQ 导出的好友 CSV（openid）和群 CSV（group_openid）。请确认文件来自左上角所选机器人。</p>
                       <p>同一 ID 合并，同名分组和标签分别合并成员。不会清空其他记录，也不会发送消息。</p>
                     </div>
                     <label>
@@ -621,8 +627,7 @@ export default function ContactTransfer({ scope, busy, saved }: { scope: ListSco
                         <small>
                           新建分组和标签 {preview.created} · 新增关联 {preview.links} · 暂未匹配 {preview.dormant}
                         </small>
-                        <details>
-                          <summary>查看前 20 条</summary>
+                        <DetailView title="查看前 20 条">
                           {bundle.contacts
                             .filter((_, i) => !excluded.has(i))
                             .slice(0, 20)
@@ -631,13 +636,12 @@ export default function ContactTransfer({ scope, busy, saved }: { scope: ListSco
                                 {x.id} · {x.name} · {x.note}
                               </p>
                             ))}
-                        </details>
+                        </DetailView>
                         {preview.protectedFields > 0 && (
                           <p>保留 {preview.protectedFields} 个手动设置的字段。如需更改，请在名单中打开「本地资料」。</p>
                         )}
                         {!!preview.conflictSamples?.length && (
-                          <details>
-                            <summary>查看字段冲突与处理结果（前 20 项）</summary>
+                          <DetailView title="查看字段冲突与处理结果" label={<> 查看字段冲突与处理结果（前 20 项） </>}>
                             {preview.conflictSamples.map((x) => (
                               <p className='break-all' key={x.id + x.field}>
                                 {x.id} · {x.field === 'name' ? '名称' : '备注'} ·{' '}
@@ -646,7 +650,7 @@ export default function ContactTransfer({ scope, busy, saved }: { scope: ListSco
                                 当前值 {x.current || '空'}　文件值 {x.incoming || '空'}
                               </p>
                             ))}
-                          </details>
+                          </DetailView>
                         )}
                         <p>
                           文件新增的联系人会保留在本地。已有平台联系人只保存采用的字段，分组和标签合并保留。未匹配的关联会在对应 ID

@@ -1,3 +1,4 @@
+import { DetailView } from '@/components/ui/detail-view';
 import { useState, useEffect } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { admin } from '@/api/console';
@@ -43,12 +44,8 @@ const labels = {
 };
 const date = (ms: number) => new Date(ms).toLocaleString();
 export function ReportPlans(props: Props) {
-  const [open, set] = useState(false),
-    [period, choose] = useState<ReportSchedule['period']>('day');
+  const [period, choose] = useState<ReportSchedule['period']>('day');
   return (
-    <details className='mt-3 border-t pt-3' onToggle={(e) => set(e.currentTarget.open)}>
-      <summary className='cursor-pointer font-medium'>定时报表与发送记录</summary>
-      {open && (
         <div className='stack mt-3 min-w-0'>
           <NativeSelect
             aria-label='报表计划周期'
@@ -61,13 +58,12 @@ export function ReportPlans(props: Props) {
           </NativeSelect>
           <Editor key={JSON.stringify([props.scope, period])} {...props} period={period} />
         </div>
-      )}
-    </details>
   );
 }
 function Editor({ scope, paths, renderTargets, saved, dirty, period }: Props & { period: ReportSchedule['period'] }) {
   const { sessionId } = useConsole(),
     ask = useConfirm();
+  const [section, showSection] = useState('发送计划');
   const [draft, set] = useState<ReportSchedule>(),
     [runs, list] = useState<{ items: ReportRun[]; total: number }>();
   const [busy, lock] = useState(false),
@@ -258,8 +254,12 @@ function Editor({ scope, paths, renderTargets, saved, dirty, period }: Props & {
   }
   return (
     <fieldset disabled={busy} className='stack min-w-0'>
+      <NativeSelect aria-label="报表设置分区" value={section} onChange={e=>showSection(e.currentTarget.value)}>
+        {['发送计划','报表内容','报表接收对象','归档与清理','发送记录'].map(label=><option key={label}>{label}</option>)}
+      </NativeSelect>
       {draft && (
         <>
+          <div className="stack" hidden={section!=='发送计划'}>
           <label>
             <input type='checkbox' checked={draft.enabled} onChange={(e) => change({ enabled: e.currentTarget.checked })} /> 启用{title}
           </label>
@@ -320,7 +320,8 @@ function Editor({ scope, paths, renderTargets, saved, dirty, period }: Props & {
               />
             </label>
           </div>
-          <strong>报表内容</strong>
+          </div>
+          <div className="stack" hidden={section!=='报表内容'}>
           <label>
             <input type='checkbox' checked={draft.allSources} onChange={(e) => change({ allSources: e.currentTarget.checked })} />{' '}
             汇总所有平台的{scope.kind === 'friends' ? '好友' : '群聊'}通知
@@ -339,14 +340,16 @@ function Editor({ scope, paths, renderTargets, saved, dirty, period }: Props & {
               </label>
             ))}
           </div>
-          <strong>报表接收对象</strong>
+          </div>
+          <div className="sync-targets" hidden={section!=='报表接收对象'}>
           {!!saved.length && !dirty && !draft.targets.length && (
             <Button variant='outline' onClick={() => change({ targets: saved })}>
               复制已保存的提醒对象
             </Button>
           )}
           {renderTargets(draft.targets, (targets) => change({ targets }), '报表')}
-          <Button onClick={save}>保存{title}计划</Button>
+          </div>
+          {section!=='发送记录' && section!=='归档与清理' && <Button onClick={save}>保存{title}计划</Button>}
           {draft.enabled && draft.nextAt && <small>下次发送（本地时间）{date(draft.nextAt)}</small>}
         </>
       )}
@@ -376,12 +379,12 @@ function Editor({ scope, paths, renderTargets, saved, dirty, period }: Props & {
           </small>
         )
       )}
-      {retention && (
-        <details className='border-t pt-2'>
-          <summary className='cursor-pointer'>
+      {section==='归档与清理' && retention && (
+        <div>
+          <strong>
             归档与清理 · {title}
             {retention.days ? '保留 ' + retention.days + ' 天' : '永久保留'}
-          </summary>
+          </strong>
           <div className='stack mt-2'>
             <small>
               仅限当前账号和目录。保留最新一期、待发送、失败和回执不确定的记录。JSON 归档包含接收对象、发送记录和报表快照，请妥善保存。
@@ -405,8 +408,9 @@ function Editor({ scope, paths, renderTargets, saved, dirty, period }: Props & {
               </Button>
             </div>
           </div>
-        </details>
+        </div>
       )}
+      <div className="sync-records" hidden={section!=='发送记录'}>
       <div className='flex justify-between items-center'>
         <strong>{title}发送记录</strong>
         <Button variant='outline' onClick={() => refresh(version + 1)}>
@@ -420,10 +424,9 @@ function Editor({ scope, paths, renderTargets, saved, dirty, period }: Props & {
           <small>
             计划 {date(r.due)} · 生成 {date(r.createdAt)}
           </small>
-          <details>
-            <summary>报表正文</summary>
+          <DetailView title="报表正文">
             <p className='whitespace-pre-wrap'>{r.text}</p>
-          </details>
+          </DetailView>
           <div className='flex flex-wrap gap-2'>
             {(['xlsx', 'csv'] as const).map((f) => (
               <Button variant='outline' onClick={() => download(r, f)}>
@@ -462,6 +465,7 @@ function Editor({ scope, paths, renderTargets, saved, dirty, period }: Props & {
           </Button>
         </div>
       )}
+      </div>
     </fieldset>
   );
 }

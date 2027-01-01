@@ -1,3 +1,4 @@
+import { DetailView } from '@/components/ui/detail-view';
 import { useConfirm } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -35,12 +36,11 @@ export function ReplyMigration({ kind }: { kind: 'commands' | 'events' }) {
     await save('reply-remove-legacy', { kind, id: record.id, confirm: true });
   }
   return (
-    <details className='rounded-lg border p-3'>
-      <summary className='cursor-pointer'>迁移记录 · {label} {record.count} 条 · {record.removed ? '旧副本已移除' : '旧副本已保留'}</summary>
+    <DetailView title="迁移记录" label={<> 迁移记录 · {label} {record.count} 条 · {record.removed ? '旧副本已移除' : '旧副本已保留'} </>}>
       <div className='row mt-2'>
         <span>{new Date(record.time).toLocaleString()} · {file} · 已迁移</span>
         {!record.removed && <Button disabled={busy} variant='outline' onClick={remove}>删除旧副本</Button>}
       </div>
-    </details>
+    </DetailView>
   );
 }

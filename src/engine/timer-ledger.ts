@@ -9,6 +9,7 @@ const file = () => join(home(), 'operations', 'timer-claims.sqlite');
 const live = "('claimed','running','waiting','sending','calling')";
 const lease = 120000;
 type Row = {
+  destination: string;
   id: string;
   job: string;
   minute: number;
@@ -218,7 +219,7 @@ function recovery(row: Row, job: Workflow | undefined, items: Detail[]) {
   return { prior, preview: { pending, messages, estimated, skipped: confirmed.length } };
 }
 
-export function ledger(jobs: Workflow[], page: number, exceptions: boolean) {
+export function ledger(jobs: Workflow[], page: number, exceptions: boolean, account?: string) {
   check(Number.isSafeInteger(page) && page >= 1 && page <= 1000000, '无效页码');
   const path = file();
   if (!existsSync(path)) return { rows: [], more: false };
@@ -227,12 +228,15 @@ export function ledger(jobs: Workflow[], page: number, exceptions: boolean) {
     db.exec(`INSERT OR IGNORE INTO runs(id,job,minute,attempt,digest,name,destination,actor,status,started,updated,expires)
       SELECT lower(hex(randomblob(16))),job,minute,0,'',job,'[]','legacy','unknown',minute*60000,minute*60000,0
       FROM claims c WHERE NOT EXISTS(SELECT 1 FROM runs r WHERE r.minute=c.minute AND r.job=c.job AND r.attempt=0)`);
+    const conditions = [];
+    if (exceptions) conditions.push("status IN ('failed','interrupted','unknown') AND reviewed IS NULL");
+    if (account) conditions.push("json_array(json_extract(destination,'$[0]'), json_extract(destination,'$[1]')) = ?");
     const rows = db
       .prepare(
-        `SELECT * FROM runs ${exceptions ? "WHERE status IN ('failed','interrupted','unknown') AND reviewed IS NULL" : ''}
+        `SELECT * FROM runs ${conditions.length ? 'WHERE ' + conditions.join(' AND ') : ''}
       ORDER BY updated DESC,id LIMIT 21 OFFSET ?`
       )
-      .all((page - 1) * 20) as unknown as Row[];
+      .all(...(account ? [account] : []), (page - 1) * 20) as unknown as Row[];
     return {
       more: rows.length > 20,
       rows: rows.slice(0, 20).map(row => {
@@ -248,7 +252,7 @@ export function ledger(jobs: Workflow[], page: number, exceptions: boolean) {
   });
 }
 
-export function decide(input: { id: string; updated: number; confirm: boolean; decision: string }, jobs: Workflow[], actor: string) {
+export function decide(input: { id: string; updated: number; confirm: boolean; decision: string; account?: string }, jobs: Workflow[], actor: string) {
   check(
     input.confirm === true && typeof input.id === 'string' && Number.isSafeInteger(input.updated) && ['review', 'retry'].includes(input.decision),
     '请明确确认操作'
@@ -258,6 +262,7 @@ export function decide(input: { id: string; updated: number; confirm: boolean; d
   const result = transaction(path, db => {
     const row = db.prepare('SELECT * FROM runs WHERE id=?').get(input.id) as unknown as Row | undefined;
     check(row && row.updated === input.updated && !row.reviewed && ['failed', 'interrupted', 'unknown'].includes(row.status), '记录已变化，请刷新', 409);
+    if (input.account) check(JSON.stringify(JSON.parse(row.destination).slice(0,2)) === input.account, '该记录属于其他机器人', 409);
     const job = jobs.find(j => j.id === row.job);
     const by = hash(actor).slice(0, 16);
     db.prepare('UPDATE runs SET reviewer=?,reviewed=? WHERE id=?').run(by, Date.now(), row.id);

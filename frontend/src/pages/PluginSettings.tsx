@@ -1,8 +1,10 @@
+import { RefreshCw } from 'lucide-preact';
+import { DetailView } from '@/components/ui/detail-view';
 import { Loading } from '@/components/ui/skeleton';
 import { useViewPreference } from './viewPreference';
 import { List, useAccount } from './Client';
 import { Avatar } from '@/components/ui/avatar';
-import { ChevronRight, Settings, Users, Send } from 'lucide-preact';
+import { Settings, Users, Send } from 'lucide-preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { admin, AdminError } from '@/api/console';
 import { Button } from '@/components/ui/button';
@@ -11,7 +13,7 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useConfirm } from '@/components/ui/alert-dialog';
-import { useConsole } from './shared';
+import { Dialog, useConsole } from './shared';
 import { useDraft } from './drafts';
 import type { pluginSettings } from '../../../src/app/settings';
 
@@ -42,6 +44,8 @@ function form(values: Values) {
 }
 type Draft = ReturnType<typeof form>;
 function PluginAccess({ draft, update }: { draft: Draft; update: (patch: Partial<Draft>) => void }) {
+  const [bulk, setBulk] = useState<Draft>();
+  const [grant, setGrant] = useState<typeof grants[number][0]>('groupReaders');
   const [selected, select] = useState('');
   const [name, type] = useState('');
   const [added, remember] = useState<string[]>([]);
@@ -123,16 +127,24 @@ function PluginAccess({ draft, update }: { draft: Draft; update: (patch: Partial
           );
         })}
       </section>
-      <details>
-        <summary>批量编辑包名</summary>
-        <small>每行一个可信插件包名。移除全部权限后，该插件将不再获得授权。</small>
-        {grants.map(([key, title]) => (
-          <label key={key}>
-            {title}
-            <Textarea rows={2} value={draft[key]} onInput={e => update({ [key]: e.currentTarget.value })} />
-          </label>
-        ))}
-      </details>
+      <Button variant="outline" aria-haspopup="dialog" onClick={() => setBulk({...draft})}>批量编辑包名</Button>
+      {bulk && <Dialog title="批量编辑包名" close={() => setBulk(undefined)}>
+        <label>权限
+          <select aria-label="批量编辑权限" value={grant} onChange={e=>setGrant(e.currentTarget.value as typeof grant)}>
+            {grants.map(([key,title])=><option key={key} value={key}>{title}</option>)}
+          </select>
+        </label>
+        <label>可信插件包名，每行一个
+          <Textarea rows={5} value={bulk[grant]} onInput={e=>setBulk({...bulk,[grant]:e.currentTarget.value})}/>
+        </label>
+        <div className="actions">
+          <Button onClick={()=>setBulk(undefined)}>取消</Button>
+          <Button variant="default" onClick={()=>{
+            update(Object.fromEntries(grants.map(([key])=>[key,bulk[key]])));
+            setBulk(undefined);
+          }}>应用到草稿</Button>
+        </div>
+      </Dialog>}
     </div>
   );
 }
@@ -169,6 +181,15 @@ export default function PluginSettings({recordRequest = 0}: {recordRequest?: num
   }
   const changes =
     draft && initial ? (Object.keys(initial) as (keyof Values)[]).filter(k => JSON.stringify(initial[k]) !== JSON.stringify(draft[k])) : [];
+  const fieldLabels: Record<string, string> = {
+    ...Object.fromEntries([...flags, ...grants].map(([key, title]) => [key, title])),
+    database: '数据库实例名',
+    legacyRoot: '旧插件根目录',
+    syncSeconds: '同步间隔',
+    syncAccounts: '同步账号'
+  };
+  const changedSections: number[] = changes.map(key => flags.some(([name]) => name === key) ? 0
+    : grants.some(([name]) => name === key) ? 3 : key.startsWith('sync') ? 2 : 1);
   useDraft(changes.length > 0);
   async function load(save = false) {
     if (busy) return;
@@ -187,7 +208,7 @@ export default function PluginSettings({recordRequest = 0}: {recordRequest?: num
         description:
           '将修改 ' +
           changes.length +
-          ' 项配置。' +
+          ' 项配置（' + changes.map(key => fieldLabels[key] || key).join('、') + '）。' +
           (changes.includes('database') ? '切换数据库不会迁移原有数据。' : '') +
           (grants.some(([k]) => changes.includes(k)) ? '请核对获得权限的插件包名。' + grantSummary() : ''),
         action: '确认保存'
@@ -238,16 +259,9 @@ export default function PluginSettings({recordRequest = 0}: {recordRequest?: num
         key => JSON.stringify(merged[key]) !== JSON.stringify(initial[key]) && JSON.stringify(merged[key]) !== JSON.stringify(draft[key])
       );
       if (conflicts.length) {
-        const labels: Record<string, string> = {
-          ...Object.fromEntries([...flags, ...grants].map(([key, title]) => [key, title])),
-          database: '数据库实例名',
-          legacyRoot: '旧插件根目录',
-          syncSeconds: '同步间隔',
-          syncAccounts: '同步账号'
-        };
         const accepted = await ask({
           title: '同一项配置已被修改',
-          description: conflicts.map(key => labels[key]).join('、') + ' 有冲突。继续将把你的修改填入最新配置，确认保存后才写入。',
+          description: conflicts.map(key => fieldLabels[key]).join('、') + ' 有冲突。继续将把你的修改填入最新配置，确认保存后才写入。',
           action: '保留我的修改'
         });
         if (!accepted) return;
@@ -271,7 +285,7 @@ export default function PluginSettings({recordRequest = 0}: {recordRequest?: num
     report('');
     if (!conflict) fail('');
   }
-  const { account, setAccount, bots } = useAccount();
+  const { account, bots } = useAccount();
   const [section, changeSection] = useViewPreference<number>('settings.section', [0,1,2,3], 1);
   const fields = useRef<HTMLFieldSetElement>(null);
   const openedRequest = useRef(0);
@@ -282,11 +296,7 @@ export default function PluginSettings({recordRequest = 0}: {recordRequest?: num
   }, [recordRequest, !!draft]);
   function openSection(index: number) {
     changeSection(index);
-    if (matchMedia('(max-width: 960px)').matches) {
-      fields.current?.children.item(index)?.scrollIntoView({block: 'start'});
-      return;
-    }
-    interval.current?.closest('main')?.scrollTo(0, 0);
+    fields.current?.closest('main')?.scrollTo(0, 0);
   }
   return (
     <div className='stack min-w-0 client-settings' data-section={section}>
@@ -296,26 +306,29 @@ export default function PluginSettings({recordRequest = 0}: {recordRequest?: num
           title: sections[i],
           active: section === i,
           icon: (['Database', 'Settings', 'RefreshCw', 'ShieldCheck'] as const)[i],
-          hint: ['消息记录与数据采集', '运行参数', '同步间隔与账号', '可信插件与访问权限'][i],
+          hint: changedSections.includes(i) ? '未保存 · ' + changedSections.filter(n => n === i).length + ' 项' : ['消息记录与数据采集', '运行参数', '同步间隔与账号', '可信插件与访问权限'][i],
           run: () => openSection(i)
         }))}
       />
       <Card className='stack'>
-        <div className='flex flex-wrap items-center justify-between gap-2'>
+        <div className='settings-heading'>
           <h2>
             <span className='section-caption'>{sections[section]}</span>
-            <span className='mobile-caption'>插件配置</span>
+            <select className="mobile-caption" aria-label="配置分区" value={section}
+              onChange={e=>openSection(Number(e.currentTarget.value))}>
+              {[1,0,2,3].map(i=><option key={i} value={i}>{sections[i]}</option>)}
+            </select>
           </h2>
+          <Button className="settings-read" variant="outline" aria-label="重新读取" title="重新读取" disabled={busy} onClick={() => load()}>
+            <RefreshCw size={16} aria-hidden="true"/><span>重新读取</span>
+          </Button>
           {saved && (
             <Button className='settings-commit' disabled={busy || !changes.length || conflict} onClick={() => load(true)}>
               保存配置{changes.length ? ' · ' + changes.length : ''}
             </Button>
           )}
-          <Button variant='outline' disabled={busy} onClick={() => load()}>
-            重新读取
-          </Button>
         </div>
-        {changes.length > 0 && <p role='status'>有 {changes.length} 项未保存的修改。保存将应用所有分区的修改。</p>}
+        {changes.length > 0 && <p className='change-caption' role='status'>有 {changes.length} 项未保存的修改。保存将应用所有分区的修改。{changes.map(key => fieldLabels[key] || key).join('、')}</p>}
         {saved && (
           <div className='settings-secondary flex flex-wrap gap-2'>
             <Button disabled={busy || !changes.length} variant='outline' onClick={() => update(form(saved.values))}>
@@ -337,7 +350,7 @@ export default function PluginSettings({recordRequest = 0}: {recordRequest?: num
       {!draft && busy && <Loading variant="page">正在读取插件配置…</Loading>}
       {draft && (
         <fieldset ref={fields} disabled={busy} className='grid min-w-0 gap-4 lg:grid-cols-2'>
-          <Card className='stack min-w-0'>
+          <Card className='stack min-w-0' hidden={section !== 0}>
             <h3>会话与统计</h3>
             {flags.map(([k, title, hint]) => (
               <div key={k} className='flex items-center justify-between gap-3'>
@@ -350,8 +363,9 @@ export default function PluginSettings({recordRequest = 0}: {recordRequest?: num
             ))}
             <small>最近会话与消息统计保存后即时生效。群成员活跃度需要重载插件。</small>
           </Card>
-          <Card className='stack min-w-0'>
+          <Card className='stack min-w-0' hidden={section !== 1}>
             <h3>基础配置</h3>
+            <DetailView title="运行参数与机器人账号">
             <section className='settings-overview'>
               <div className='settings-product'>
                 <Settings size={20} />
@@ -363,7 +377,7 @@ export default function PluginSettings({recordRequest = 0}: {recordRequest?: num
                   <h3>机器人账号</h3>
                   <div className='settings-box'>
                     {bots.map(row => (
-                      <button type='button' key={row.key} aria-pressed={account === row.key} onClick={() => setAccount(row.key)}>
+                      <div className='flex items-center gap-2 p-2' key={row.key}>
                         <Avatar groupId={row.key} name={row.Platform} />
                         <span>
                           {row.BotId} · {row.Platform}
@@ -372,21 +386,13 @@ export default function PluginSettings({recordRequest = 0}: {recordRequest?: num
                           {row.routingBlocked ? '路由受限' : row.state === 'ready' ? '在线' : row.state === 'offline' ? '离线' : '已记录'}
                           {account === row.key ? ' · 当前' : ''}
                         </small>
-                      </button>
+                      </div>
                     ))}
                   </div>
                 </>
               )}
-              <h3>常用配置</h3>
-              <div className='settings-box'>
-                {[0, 2, 3].map(i => (
-                  <button type='button' key={i} onClick={() => openSection(i)}>
-                    {sections[i]}
-                    <ChevronRight size={16} />
-                  </button>
-                ))}
-              </div>
             </section>
+            </DetailView>
             <h3>存储与迁移</h3>
             <label>
               数据库实例名
@@ -403,7 +409,7 @@ export default function PluginSettings({recordRequest = 0}: {recordRequest?: num
             </label>
             <small>默认自动查找，下次导入旧数据时生效。</small>
           </Card>
-          <Card className='stack min-w-0'>
+          <Card className='stack min-w-0' hidden={section !== 2}>
             <h3>通讯录同步</h3>
             <label>
               同步间隔（秒）
@@ -426,6 +432,7 @@ export default function PluginSettings({recordRequest = 0}: {recordRequest?: num
             </small>
             <strong>补充同步账号</strong>
             <small>默认自动发现。手动补充的账号在重载插件后生效。</small>
+            <div className="sync-account-list">
             {draft.syncAccounts.map((a, i) => (
               <div key={i} className='flex items-center gap-2'>
                 {(['platform', 'botId'] as const).map(k => (
@@ -445,11 +452,12 @@ export default function PluginSettings({recordRequest = 0}: {recordRequest?: num
                 </Button>
               </div>
             ))}
+            </div>
             <Button variant='outline' onClick={() => update({ syncAccounts: [...draft.syncAccounts, { platform: '', botId: '' }] })}>
               添加账号
             </Button>
           </Card>
-          <Card className='stack min-w-0'>
+          <Card className='stack min-w-0' hidden={section !== 3}>
             <h3>插件授权</h3>
             <PluginAccess draft={draft} update={update} />
           </Card>

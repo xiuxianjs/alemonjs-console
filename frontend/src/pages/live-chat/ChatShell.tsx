@@ -1,3 +1,6 @@
+import { DropdownMenu } from '@/components/ui/dropdown-menu';
+import { useListPosition } from '@/lib/workspaceState';
+import { WindowRows, More } from '@/components/ui/continuous';
 import { ImageSource, inlineFile, inlineImage } from '../InlineImage';
 import { invalidateRoomPreview } from '@/api/viewReads';
 import { Loading } from '@/components/ui/skeleton';
@@ -129,6 +132,7 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
       else if (row.bottom > bounds.bottom) region.scrollTop += row.bottom - bounds.bottom;
     }
   },[roomFilter,query,room && identity(room)]);
+  useListPosition(scroll,'rooms.'+roomFilter,!!rows.length && !query);
   const [found, results] = useState<Row[]>([]);
   const [lookupError, lookupFailed] = useState('');
   const [lookupBusy, looking] = useState(false);
@@ -284,7 +288,7 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
             </button>
           </div>}
         </div>
-        <div hidden={!categories} className="room-filters" role="group" aria-label="会话分类">
+        <div hidden={!categories && roomFilter === "all"} className="room-filters" role="group" aria-label="会话分类">
           {[['all','全部'],['group','群聊'],['user','私聊'],['unread','未读']].map(([key,label]) =>
             <button key={key} aria-pressed={roomFilter === key} onClick={() => setRoomFilter(key)}>{label}{key==='unread' && unreadCount>0 ? ' '+unreadCount : ''}</button>
           )}
@@ -295,11 +299,8 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
           <small>{!enabled && '记录暂停 · '}{updated ? '最近同步 ' + new Date(updated).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}) : '暂未同步'}</small>
           <Button variant="ghost" aria-label="刷新账号和会话" title="刷新账号和会话" disabled={sending || loading} onClick={refreshRows}><RefreshCw size={15}/></Button>
         </div>
-        <div className="chat-rooms" ref={scroll} onScroll={e=>{
-          const el=e.currentTarget;
-          if(!loading && roomFilter!=='unread' && (page+1)*30<total && el.scrollTop>0 && el.scrollHeight-el.clientHeight-el.scrollTop<80) changePage(page+1);
-        }}>
-          {list.map(row => {
+        <div className="chat-rooms" ref={scroll}>
+          {<WindowRows scope={"live-chat/ChatShelllist:"+(roomFilter)} estimate={62} rows={list} render={row => {
             const id = identity(row);
             const name = row.alias || row.name || row.id;
             const summary = row.preview?.text || row.note || row.destination?.topic ||
@@ -342,10 +343,15 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
               </div>
               </div>
             );
-          })}
+          }}/>}
           {!list.length && loading && <Loading>正在读取会话…</Loading>}
-          {!list.length && !loading && <p className="p-3 text-sm text-muted-foreground">{roomFilter==='unread'?'暂无未读会话':match?'没有匹配的会话':'暂无会话'}</p>}
-          {roomFilter!=='unread' && (page+1)*30<total && <Button className="w-full" variant="ghost" disabled={loading} onClick={()=>changePage(page+1)}>{loading?'加载中…':'加载更多会话'}</Button>}
+          {!list.length && !loading && <div className="p-3 text-sm text-muted-foreground">
+            <p>{match?'没有匹配的会话':roomFilter==='unread'?'暂无未读会话':'暂无会话'}</p>
+            {(match || roomFilter!=='all') && <Button variant="ghost" onClick={() => {
+              find(''); setRoomFilter('all'); expandCategories(false); openDirectory(false);
+            }}>查看全部会话</Button>}
+          </div>}
+          {roomFilter!=='unread' && (page+1)*30<total && <More token={page} paused={loading} load={()=>changePage(page+1)}/>}
           {partial && <small>仅显示已同步的会话</small>}
         </div>
         {menu && <Dialog title={menu.name || menu.id} close={()=>openMenu(undefined)}>
@@ -899,15 +905,11 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
               countNew(0);
               if (newest.current) readMarks.set(roomId,newest.current);
             } }}>
-          {more && cursor && <Button variant="ghost" disabled={loading} onClick={() => {
-            load(true);
-            stick.current = false;
-            paginate(cursor);
-          }}>查看更早消息</Button>}
+          {more && cursor && !error && !savedOnly && !railVisible && <More token={cursor} reverse paused={loading || !!before} load={()=>{load(true);stick.current=false;paginate(cursor)}}/>}
           {loading && !messages.length && <Loading variant="messages">正在读取消息…</Loading>}
           {error && <p role="alert">{error}</p>}
-          {!loading && !error && !messages.length && <p className="text-center text-muted-foreground">{searching ? more ? '本页未找到匹配项，可继续查看更早消息' : '未找到匹配的消息' : '近 30 天暂无消息记录'}</p>}
-          {visibleMessages.map((event,index) => <QQ9Message key={event.key} event={event} previous={visibleMessages[index-1]}
+          {!loading && !error && !messages.length && <p className="text-center text-muted-foreground">{searching ? more ? '正在查找更早消息…' : '未找到匹配的消息' : '近 30 天暂无消息记录'}</p>}
+          {visibleMessages.map((event,index) => <QQ9Message virtual={visibleMessages.length>80} key={event.key} event={event} previous={visibleMessages[index-1]}
             openMember={() => selectMember(event)} starred={favorites.has(event.key)} star={() => toggleStar(event.key)}
             inspect={inspect} keyword="" filter={() => { showSaved(false); toggleSearch(true); filterSender(event.sender); }}
             reuse={writable && !sending && event.text ? ()=>openComposer(true,event.text) : undefined}
@@ -929,7 +931,11 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
 }
 
  // 复用 ALemonX ChatMessage 和 ChatComposer 的消息布局、输入框及发送操作。
-function QQ9Message({ event, previous, inspect, keyword, filter, quote, reuse, copy, openMember, starred, star }: {
+// Keep measured anchors for prepend, restore and history jumps. Recycle only the expensive bubble contents.
+const bubbleVisibility = new WeakMap<Element, (visible: boolean) => void>();
+const bubbleObservers = new WeakMap<Element, IntersectionObserver>();
+function QQ9Message({ virtual, event, previous, inspect, keyword, filter, quote, reuse, copy, openMember, starred, star }: {
+  virtual: boolean;
   openMember: () => void;
   starred: boolean;
   star: () => void;
@@ -944,6 +950,31 @@ function QQ9Message({ event, previous, inspect, keyword, filter, quote, reuse, c
 }) {
   const name = event.mine ? '我' : event.name || event.sender || '匿名成员';
   const [options,showOptions]=useState(false);
+  const article = useRef<HTMLElement>(null);
+  const [placeholder, reserve] = useState(0);
+  useLayoutEffect(() => {
+    const node = article.current;
+    if (!node || !virtual || options) {
+      reserve(0);
+      return;
+    }
+    const root = node.closest('[role="log"]');
+    if (!root) return;
+    const observer = bubbleObservers.get(root) ?? new IntersectionObserver(entries => {
+      for (const entry of entries) bubbleVisibility.get(entry.target)?.(entry.isIntersecting);
+    }, { root, rootMargin: '700px 0px' });
+    bubbleObservers.set(root, observer);
+    bubbleVisibility.set(node, visible => {
+      if (visible) reserve(0);
+      else if (!node.contains(document.activeElement) && !window.getSelection()?.containsNode(node,true))
+        reserve(node.getBoundingClientRect().height);
+    });
+    observer.observe(node);
+    return () => {
+      observer.unobserve(node);
+      bubbleVisibility.delete(node);
+    };
+  }, [virtual, options]);
   const continuation=!!previous && !!event.sender && previous.sender===event.sender && previous.mine===event.mine &&
     day(previous.at)===day(event.at) && event.at-previous.at<90000;
   const split = !previous || day(event.at) !== day(previous.at) || event.at - previous.at >= 300000;
@@ -951,10 +982,11 @@ function QQ9Message({ event, previous, inspect, keyword, filter, quote, reuse, c
   return (
     <>
       {split && <time className="chat-separator">{formatTime(event.at)}</time>}
-      <article onContextMenu={e=>{
+      <article ref={article} style={virtual && placeholder ? {height:placeholder, flexShrink:0} : undefined} onContextMenu={e=>{
         if(window.getSelection()?.toString()) return;
         e.preventDefault();showOptions(true);
       }} title={new Date(event.at).toLocaleString()} data-chat-id={event.key} data-continuation={continuation} className={'chat-line' + (event.mine ? ' mine' : '')}>
+        {(!virtual || !placeholder) && <>
         <button title={'成员操作 · ' + event.sender} disabled={!event.sender} onClick={openMember} aria-label={name + " 的成员操作"}>
           <Avatar name={name} groupId={event.sender || name} />
           {event.avatar && <img alt="" src={event.avatar} loading="lazy" referrerPolicy="no-referrer" className="chat-face"
@@ -983,6 +1015,7 @@ function QQ9Message({ event, previous, inspect, keyword, filter, quote, reuse, c
             </>}
           </div>
         </div>
+        </>}
       </article>
       {options && <Dialog title={name+' · '+formatTime(event.at)} close={()=>showOptions(false)}>
         <div className="room-options" onClick={()=>showOptions(false)}>
@@ -1015,7 +1048,33 @@ function QQ9Composer({ text, setText, send, sending, compose, image, setImage, e
   const [height,setHeight]=useState<number>();
   const adjust=(px:number)=>setHeight(Math.max(124,Math.min(px,window.innerHeight*.42)));
   const [emoji, openEmoji] = useState(false);
+  const {can, save, busy, state} = useConsole();
   const tools = useRef<HTMLDivElement>(null);
+  const [slots, setSlots] = useState(Infinity);
+  const canCapture = can('upload') && can('view.assets') && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
+  const hasAssets = can('view.assets');
+  const canAttach = hasAssets && can('upload');
+  // Reserve space for the overflow menu first, even beside the landscape keyboard.
+  const primary = 3 + Number(!!mention) + Number(canAttach);
+  const compact = slots < primary + 1 + Number(hasAssets) + Number(canCapture);
+  const showMention = slots >= 4;
+  const showImage = slots >= primary;
+  const showPaste = slots > primary;
+  useLayoutEffect(() => {
+    const row = tools.current!;
+    const media = matchMedia('(max-width: 960px)');
+    const measure = () => {
+      if (row.clientWidth) setSlots(Math.floor((row.clientWidth + 2) / (media.matches ? 46 : 34)));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    media.addEventListener('change', measure);
+    return () => {
+      observer.disconnect();
+      media.removeEventListener('change', measure);
+    };
+  }, []);
   useEffect(() => {
     if (!emoji) return;
     const dismiss = (e: Event) => {
@@ -1034,7 +1093,6 @@ function QQ9Composer({ text, setText, send, sending, compose, image, setImage, e
   const [library,openLibrary]=useState(false);
   const [assetLimit,showAssets]=useState(24);
   const [upload, openUpload] = useState(false);
-  const {can, save, busy, state} = useConsole();
   const [pasted, stage] = useState<File>();
   const [pasteError, rejectPaste] = useState('');
   const [thumbnail, displayPreview] = useState('');
@@ -1135,21 +1193,32 @@ function QQ9Composer({ text, setText, send, sending, compose, image, setImage, e
         onPointerMove={e=>{if(resize.current)adjust(resize.current.height+resize.current.y-e.clientY);}}
         onLostPointerCapture={()=>{resize.current=undefined;}}/>
       <div className="chat-tools" ref={tools}>
-        <Button variant="ghost" title="表情" aria-label="表情" aria-expanded={emoji} disabled={sending} onClick={() => openEmoji(!emoji)}><Smile /></Button>
-        {mention && <Button variant="ghost" aria-label="提及成员" title="提及成员" disabled={sending} onClick={mention}><AtSign /></Button>}
-        {can('upload') && can('view.assets') && typeof navigator.mediaDevices?.getDisplayMedia==='function' &&
+        {slots >= 2 && <Button variant="ghost" title="表情" aria-label="表情" aria-expanded={emoji} disabled={sending} onClick={() => openEmoji(!emoji)}><Smile /></Button>}
+        {mention && showMention && <Button variant="ghost" aria-label="提及成员" title="提及成员" disabled={sending} onClick={mention}><AtSign /></Button>}
+        {!compact && canCapture &&
           <Button variant="ghost" title="选择窗口或屏幕截图，预览后上传" aria-label="截图" disabled={sending || busy || capturing} onClick={takeSnapshot}><Scissors /></Button>}
-        {can('upload') && can('view.assets') && <Button variant="ghost" title="添加图片" aria-label="添加图片" disabled={sending} onClick={() => openUpload(true)}><ImageIcon /></Button>}
-        {can('view.assets') && <Button variant="ghost" title="素材库" aria-label="素材库" disabled={sending} onClick={()=>openLibrary(true)}><BookImage /></Button>}
-        <Button variant="ghost" title="气泡设计器" aria-label="气泡设计器" disabled={sending} onClick={()=>compose()}><Layers /></Button>
-        <Button variant="ghost" title="粘贴配置、选择模板或历史消息" aria-label="粘贴配置" disabled={sending} onClick={()=>compose(true)}><ClipboardPaste /></Button>
-        <Button variant="ghost" className="ml-auto" aria-label="查看聊天记录" title="查看聊天记录" onClick={records}><History /></Button>
+        {canAttach && showImage && <Button variant="ghost" title="添加图片" aria-label="添加图片" disabled={sending} onClick={() => openUpload(true)}><ImageIcon /></Button>}
+        {compact ? <DropdownMenu label="更多消息工具" disabled={sending} items={[
+          ...(slots < 2 ? [{label: '表情', onSelect: () => openEmoji(true)}] : []),
+          ...(mention && !showMention ? [{label: '提及成员', onSelect: mention}] : []),
+          ...(canAttach && !showImage ? [{label: '添加图片', onSelect: () => openUpload(true)}] : []),
+          ...(slots < 3 ? [{label: '查看聊天记录', onSelect: records}] : []),
+          {label: '气泡设计器', onSelect: () => compose()},
+          ...(!showPaste ? [{label: '粘贴配置', onSelect: () => compose(true)}] : []),
+          ...(can('view.assets') ? [{label: '素材库', onSelect: () => openLibrary(true)}] : []),
+          ...(canCapture ? [{label: '截图', onSelect: takeSnapshot, disabled: busy || capturing}] : [])
+        ]}/> : <>
+          {can('view.assets') && <Button variant="ghost" title="素材库" aria-label="素材库" disabled={sending} onClick={()=>openLibrary(true)}><BookImage /></Button>}
+          <Button variant="ghost" title="气泡设计器" aria-label="气泡设计器" disabled={sending} onClick={()=>compose()}><Layers /></Button>
+        </>}
+        {showPaste && <Button variant="ghost" title="粘贴配置、选择模板或历史消息" aria-label="粘贴配置" disabled={sending} onClick={()=>compose(true)}><ClipboardPaste /></Button>}
+        {slots >= 3 && <Button variant="ghost" className="ml-auto" aria-label="查看聊天记录" title="查看聊天记录" onClick={records}><History /></Button>}
       </div>
       {library && <Dialog title="选择图片素材" close={()=>openLibrary(false)}>
         <div className="room-album">{state.assets.slice(0,assetLimit).map(id=><button key={id} title={id} onClick={()=>{setImage(id);openLibrary(false);}}>
           <Picture id={id} thumbnail/>
         </button>)}</div>
-        {state.assets.length>assetLimit && <Button variant="ghost" onClick={()=>showAssets(n=>n+24)}>更多素材</Button>}
+        {state.assets.length>assetLimit && <More token={assetLimit} load={()=>showAssets(n=>n+24)}/>}
         {!state.assets.length && <p>暂无图片素材</p>}
       </Dialog>}
       {upload && <Dialog title="添加图片" close={() => openUpload(false)}><ImageSource assetOnly aria-label="粘贴图片数据" choose={id=>{setImage(id);openUpload(false)}}/><Upload choose={id => { setImage(id); openUpload(false); }} /></Dialog>}

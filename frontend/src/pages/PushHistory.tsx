@@ -1,9 +1,14 @@
+import { DetailView } from '@/components/ui/detail-view';
+import { useListPosition, WorkspaceState } from '@/lib/workspaceState';
+import { WindowRows, More, appendRows } from '@/components/ui/continuous';
+import { useAccount } from './Client';
+import { useWorkspaceValue } from '@/lib/workspaceState';
 import { Loading } from '@/components/ui/skeleton';
 import './push-workspace.css';
-import { TaskContext, type TaskDraft, useTaskDrafts } from './PushTask';
+import { TaskBack, TaskContext, type TaskDraft, useTaskDrafts } from './PushTask';
 import { useContext } from 'preact/hooks';
 import { DraftContext } from './drafts';
-import { Clock3, PenSquare, Send, CalendarClock, FilePenLine, Trash2, ChevronLeft } from 'lucide-preact';
+import { RefreshCw, PenSquare, Send, CalendarClock, FilePenLine, Trash2, ChevronLeft } from 'lucide-preact';
 import Social from './Social';
 
 import { splitBubbles } from '@/contracts/bubbles';
@@ -14,10 +19,10 @@ import { admin, AdminError } from '@/api/console';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Pagination } from '@/components/ui/pagination';
 import { useConfirm } from '@/components/ui/alert-dialog';
 import { useConsole } from './shared';
-import { ImagePreview } from './ImageFields';
+import { Avatar } from '@/components/ui/avatar';
+import { PushBubble } from './PushBubble';
 import { summary } from './FormatFields';
 import type { PushMail, PushRecord } from '../../../src/features/contacts/push';
 
@@ -51,32 +56,34 @@ const labels: Record<string, string> = {
 };
 const time = (n: number) => new Date(n).toLocaleString();
 export function pushNotice(r: Pick<PushRecord, 'state'> | undefined) {
-  if (!r?.state) return '未收到回执，请查看发送记录';
+  if (!r?.state) return '未收到回执，请查看任务详情';
   if (r.state === 'confirmed') return '平台已确认发送';
-  if (r.state === 'pending') return '已加入推送队列，可在发送记录中查看进度';
+  if (r.state === 'pending') return '已加入推送队列，可在任务详情中查看进度';
   if (r.state === 'scheduled') return '已创建定时推送';
-  return (labels[r.state] || r.state) + '，请查看发送记录';
+  return (labels[r.state] || r.state) + '，请查看任务详情';
 }
 const mailKey = (r: PushMail) => JSON.stringify([r.app, r.platform, r.botId, r.plan?.root ?? r.requestId]);
 const excerpt = (r: PushMail) => r.message?.map(summary).join(' · ') || r.types.map(t => labels[t] || t).join(' + ');
-export default function PushHistory({ back, destination }: { back: () => void; destination: string }) {
+type TaskWindow = {items:PushMail[];total:number;cursor?:string;reset?:boolean};
+const taskWindows = new WeakMap<object,{query:string;page:number;data:TaskWindow;at:number}>();
+export default function PushHistory({ back, destination, focusTask }: { back: () => void; destination: string; focusTask?: string }) {
   const { sessionId, can } = useConsole();
+  const {account, current} = useAccount();
   const writable = can('view.push') && (can('push.createPush') || can('push.manageRate'));
   const [compose, setCompose] = useState(!can('push.history'));
-  const initialView = useRef(can('push.history'));
   const creating = writable && (compose || !can('push.history'));
   const drafts = useTaskDrafts(can('push.createPush'));
   const dirty = useContext(DraftContext);
   const [initial, seed] = useState<TaskDraft>();
-  const [category, chooseCategory] = useState('all');
+  const [category, chooseCategory] = useWorkspaceValue<string>('push.category', 'all', !focusTask);
   const [mobile, showMobile] = useState(false);
   const [selectedRun, setRun] = useState('');
-  const [needle, setNeedle] = useState('');
+  const [term, findMail] = useWorkspaceValue<string>('push.term', '', !focusTask);
+  const [needle, setNeedle] = useState(term.trim());
   const submitted = useRef('');
-  const [single, isolate] = useState(false);
+  const requestedTask = useRef(focusTask);
   const [submittedView, markSubmitted] = useState(false);
   const [start, startNew] = useState(0);
-  const [term, findMail] = useState('');
   useEffect(() => {
     const id = setTimeout(() => {
       if (needle !== term.trim()) {
@@ -88,34 +95,72 @@ export default function PushHistory({ back, destination }: { back: () => void; d
   }, [term, needle]);
   const [kind, changeKind] = useState(can('view.friends') ? 'friends' : 'groups');
   const ask = useConfirm();
-  const heading = useRef<HTMLHeadingElement>(null);
+  const taskList = useRef<HTMLDivElement>(null);
   const focusResults = useRef(false);
   const manualRefresh = useRef(false);
   const checkReview = useRef<() => void>();
   const review = useRef<{ abort: AbortController; version: string }>();
   const versionOf = (mail: PushMail) => JSON.stringify(mail.batches.map(b => [b.app, b.platform, b.botId, b.requestId, b.revision]));
-  const [opened, expand] = useState('');
+  const [opened, expand] = useWorkspaceValue<string>('push.open', focusTask || '', !focusTask);
   const [filter, select] = useState('');
+  const [receipt, showReceipt] = useState('');
+  useEffect(() => showReceipt(''), [opened, category, creating]);
   const [query, search] = useState('');
-  const [page, go] = useState(0),
+  const workspace=useContext(WorkspaceState);
+  const streamKey=JSON.stringify([category,needle,selectedRun]);
+  const recent=workspace && taskWindows.get(workspace);
+  const restored=recent && !focusTask && recent.query===streamKey && Date.now()-recent.at<60000 ? recent : undefined;
+  const [page, go] = useState(restored?.page??0),
     [refresh, reload] = useState(0);
-  const [displayPage, displayed] = useState(0);
-  const [data, show] = useState<{ items: PushMail[]; total: number }>(),
+  const [displayPage, displayed] = useState(restored?.page??0);
+  const [data, show] = useState<TaskWindow | undefined>(restored?.data),
     [readError, setReadError] = useState(''),
     [loading, setLoading] = useState(true),
     [notice, setNotice] = useState(''),
     [error, report] = useState(''),
     [busy, lock] = useState(false);
+  useListPosition(taskList,'tasks.'+category,!!data || category==='draft');
   useEffect(() => {
-    if (!can('push.history')) return;
+    if (!current || !can('push.history') || category === 'draft') {
+      setLoading(false);
+      setReadError('');
+      setNotice('');
+      return;
+    }
     let live = true,
       timer: ReturnType<typeof setTimeout>;
+    let append = page>0 && displayPage===page-1 && !!data;
+    let cached = data?.items ?? [];
     async function load() {
       try {
-        const result = await admin<{ items: PushMail[]; total: number }>(sessionId, 'push', '', {
+        const read = (index:number, after?:string) => admin<TaskWindow>(sessionId, 'push', '', {
           method: 'listPushes',
-          input: { grouped: true, tasks: true, category, search: needle, selectedRun, offset: page * 10, limit: 10 }
+          input: { platform:current!.Platform, botId:String(current!.BotId), grouped: true, tasks: true, category, search: needle, selectedRun, after, offset: index * 10, limit: 10 }
         });
+        // Extend from the tail. Poll only batches with outstanding deliveries.
+        let result = await read(append ? page : 0,append ? data?.cursor : '');
+        if (!live) return;
+        if (result.reset) {
+          if (workspace) taskWindows.delete(workspace);
+          setNotice('记录已变化，正在重新读取列表。');
+          go(0);
+          return;
+        }
+        if (append) {
+          result.items = appendRows(cached,result.items,page*10,mailKey);
+          append=false;
+        } else if (page && page*10 < result.total) {
+          const changed = manualRefresh.current || result.total!==data?.total || !result.items.length || !cached.length || mailKey(result.items[0])!==mailKey(cached[0]);
+          for (let n=1; n<=page && live; n++) {
+            const prior = cached.slice(n*10,n*10+10);
+            const fresh = changed || !prior.length || prior.some(r => r.state !== 'done' || r.runs?.some(x=>x.state!=='done'));
+            if (result.cursor==='') break;
+            const batch = fresh || changed ? await read(n,result.cursor) : undefined;
+            result.items = appendRows(result.items,batch?.items ?? prior,n*10,mailKey);
+            result.cursor = batch ? batch.cursor : n===page ? data?.cursor : undefined;
+          }
+        }
+        cached = result.items;
         if (live) {
           const last = Math.max(0, Math.ceil(result.total / 10) - 1);
           if (page > last) {
@@ -123,9 +168,9 @@ export default function PushHistory({ back, destination }: { back: () => void; d
             expand('');
             live = false;
             setLoading(true);
-            go(last);
+            go(0);
             manualRefresh.current = false;
-            setNotice('记录数量已变化，已返回第 ' + (last + 1) + ' 页。');
+            setNotice('记录数量已变化，已刷新列表。');
             return;
           }
           const active = review.current;
@@ -137,18 +182,23 @@ export default function PushHistory({ back, destination }: { back: () => void; d
           manualRefresh.current = false;
           setReadError('');
           displayed(page);
+          if(workspace) taskWindows.set(workspace,{query:streamKey,page,data:result,at:Date.now()});
           show(result);
 
           const sent = result.items.find(r => (r.plan?.root ?? r.requestId) === submitted.current);
-          if (initialView.current && result.items.length) {
-            initialView.current = false;
-            expand(mailKey(result.items[0]));
-            isolate(true);
+          if (requestedTask.current) {
+            if (!result.items.some(r => mailKey(r) === requestedTask.current)) {
+              setNotice('该任务已不在最近列表中，请按任务名称搜索。');
+              expand('');
+            } else showMobile(true);
+            requestedTask.current = undefined;
           } else if (sent) {
             expand(mailKey(sent));
-            isolate(true);
             submitted.current = '';
-          } else expand(previous => (previous && result.items.some(r => mailKey(r) === previous) ? previous : ''));
+          } else {
+            expand(previous => result.items.some(r => mailKey(r) === previous)
+              ? previous : result.items.length ? mailKey(result.items[0]) : '');
+          }
           if (review.current || result.items.some(t => ['pending', 'scheduled', 'sending'].includes(t.state) || t.runs?.some(x => x.state !== 'done'))) {
             const due = Math.min(
               ...result.items.flatMap(
@@ -162,6 +212,7 @@ export default function PushHistory({ back, destination }: { back: () => void; d
         if (live) {
           review.current?.abort.abort();
           if (e instanceof AdminError && [401, 403].includes(e.status)) {
+            if(workspace) taskWindows.delete(workspace);
             show(undefined);
 
             expand('');
@@ -175,13 +226,13 @@ export default function PushHistory({ back, destination }: { back: () => void; d
         if (live) {
           setLoading(false);
           if (focusResults.current && document.activeElement === document.body) {
-            heading.current?.focus();
+            taskList.current?.focus({ preventScroll: true });
           }
           focusResults.current = false;
         }
       }
     }
-    setLoading(true);
+    if(!append) setLoading(true);
     checkReview.current = () => {
       clearTimeout(timer);
       timer = setTimeout(load, 3000);
@@ -194,7 +245,7 @@ export default function PushHistory({ back, destination }: { back: () => void; d
       clearTimeout(timer);
     };
   }, [page, refresh, sessionId, category, needle, selectedRun]);
-  const actionsLocked = busy || page !== displayPage || loading || !!readError;
+  const actionsLocked = busy || loading || !!readError;
   async function change(r: PushMail, cancel: boolean, index?: number, hidden = 0) {
     if (actionsLocked || review.current) return;
     const abort = new AbortController();
@@ -269,8 +320,9 @@ export default function PushHistory({ back, destination }: { back: () => void; d
       lock(false);
     }
   }
-  const results = single && opened ? data?.items.filter(x => mailKey(x) === opened) : data?.items;
-  const activeDrafts = drafts.rows.filter(x =>
+  const unfinished = writable && start > 0 && !submittedView && !drafts.saved && ['all', 'draft'].includes(category) && !term;
+  const results = category !== 'draft' && opened ? data?.items.filter(x => mailKey(x) === opened) : [];
+  const activeDrafts = drafts.rows.filter(x => x.value.bot === account &&
     [x.value.content.name, x.value.bot, ...x.value.content.blocks.map(summary)].join(' ').toLowerCase().includes(term.trim().toLowerCase())
   );
   async function beginTask(row?: TaskDraft, source?: PushMail) {
@@ -280,12 +332,17 @@ export default function PushHistory({ back, destination }: { back: () => void; d
       !(await ask({ title: '切换推送任务', description: '当前编辑有未保存的内容，请先保存草稿，或放弃修改。', action: '放弃修改', destructive: true }))
     )
       return;
-    initialView.current = false;
+    if (!row) {
+      findMail('');
+      setNeedle('');
+      setRun('');
+      if (category !== 'draft') chooseCategory('all');
+      go(0);
+    }
     markSubmitted(false);
     setCompose(true);
     showMobile(true);
     expand('');
-    isolate(false);
     if (source?.message) {
       const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
       seed({
@@ -312,12 +369,10 @@ export default function PushHistory({ back, destination }: { back: () => void; d
     startNew(n => n + 1);
     if (row) changeKind(row.value.kind);
   }
-  function historyView(row?: PushMail) {
-    initialView.current = false;
+  function historyView(row: PushMail) {
     setCompose(false);
     showMobile(true);
-    isolate(!!row);
-    expand(row ? mailKey(row) : '');
+    expand(mailKey(row));
     select('');
     search('');
   }
@@ -355,7 +410,6 @@ export default function PushHistory({ back, destination }: { back: () => void; d
     if (drafts.saved) void drafts.remove(drafts.saved);
     if (can('push.history')) {
       setCompose(false);
-      isolate(true);
       expand('');
       showMobile(true);
     }
@@ -368,26 +422,20 @@ export default function PushHistory({ back, destination }: { back: () => void; d
   }
   return (
     <section className='push-workspace task-space' data-history={!creating} data-mobile={mobile}>
-      <header className='push-head'>
-        <h2>消息推送</h2>
-        {destination && (
-          <Button variant='ghost' onClick={back}>
-            返回{destination}
-          </Button>
-        )}
-        {writable && (
-          <button title='新建推送' aria-label='新建推送' disabled={busy || drafts.saving} onClick={() => beginTask()}>
-            <PenSquare size={18} />
-          </button>
-        )}
-        {can('push.history') && (
-          <button title='发送记录' aria-label='发送记录' onClick={() => historyView()}>
-            <Clock3 size={18} />
-          </button>
-        )}
-      </header>
       <aside className='task-rail' aria-label='运营任务'>
-        <input type='search' aria-label='搜索推送任务' placeholder='搜索任务、正文或账号' value={term} onInput={e => findMail(e.currentTarget.value)} />
+        <div className='task-finder'>
+          {destination && (
+            <button type='button' title={'返回' + destination} aria-label={'返回' + destination} onClick={back}>
+              <ChevronLeft size={18} />
+            </button>
+          )}
+          <input type='search' aria-label='搜索推送任务' placeholder='搜索推送' value={term} onInput={e => findMail(e.currentTarget.value)} />
+          {writable && (
+            <button type='button' title='新建推送' aria-label='新建推送' disabled={busy || drafts.saving} onClick={() => beginTask()}>
+              <PenSquare size={15} /> 写推送
+            </button>
+          )}
+        </div>
         <div className='task-tabs'>
           {[
             ['all', '全部'],
@@ -399,6 +447,16 @@ export default function PushHistory({ back, destination }: { back: () => void; d
               key={id}
               aria-pressed={category === id}
               onClick={() => {
+                if (can('push.history')) setCompose(false);
+                if (id === category) {
+                  if (!opened && data?.items[0] && id !== 'draft') expand(mailKey(data.items[0]));
+                  return;
+                }
+                select('');
+                search('');
+                setNotice('');
+                report('');
+                expand('');
                 chooseCategory(id);
                 go(0);
                 setRun('');
@@ -408,8 +466,8 @@ export default function PushHistory({ back, destination }: { back: () => void; d
             </button>
           ))}
         </div>
-        <div className='task-scroll'>
-          {writable && start > 0 && !submittedView && !drafts.saved && category === 'all' && !term && (
+        <div className='task-scroll' ref={taskList} tabIndex={-1}>
+          {unfinished && (
             <button
               className='task-entry'
               aria-pressed={creating}
@@ -421,12 +479,12 @@ export default function PushHistory({ back, destination }: { back: () => void; d
               <PenSquare size={18} />
               <span>
                 <b>继续编辑</b>
-                <small>选择对象，编写消息</small>
+                <small>待推送</small>
               </span>
             </button>
           )}
           {['all', 'draft'].includes(category) &&
-            activeDrafts.map(row => (
+            <WindowRows scope={"PushHistoryactiveDrafts:"+(term)} estimate={62} rows={activeDrafts} render={row => (
               <div className='task-draft' key={row.id}>
                 <button
                   className='task-entry'
@@ -459,10 +517,14 @@ export default function PushHistory({ back, destination }: { back: () => void; d
                   <Trash2 size={15} />
                 </button>
               </div>
-            ))}
+            )}/>}
+          {category === 'draft' && drafts.loading && <Loading>正在读取草稿…</Loading>}
+          {category !== 'draft' && loading && !data && <Loading>正在读取任务…</Loading>}
           {category !== 'draft' &&
-            data?.items.map(r => {
+            <WindowRows scope={"PushHistory.items:"+(category+needle)} estimate={62} rows={data?.items ?? []} render={r => {
               const Icon = r.runs || r.state === 'scheduled' ? CalendarClock : Send;
+              const failed = r.items.filter(item => item.state === 'failed').length;
+              const unclear = r.items.filter(item => item.state === 'unconfirmed').length;
               return (
                 <button key={mailKey(r)} className='task-entry' aria-pressed={!creating && opened === mailKey(r)} onClick={() => historyView(r)}>
                   <Icon size={18} />
@@ -470,8 +532,8 @@ export default function PushHistory({ back, destination }: { back: () => void; d
                     <b>{r.plan?.name || excerpt(r) || '消息推送'}</b>
                     <span>{r.plan?.name ? excerpt(r) : r.platform + ' · ' + r.botId}</span>
                     <small>
-                      {r.runs ? '周期 ' + r.plan?.occurrence + '/' + r.runs.length + ' · ' : ''}
-                      {labels[r.state]} · {r.items.length} 个目标
+                      {r.runs && r.plan ? '周期 ' + r.plan.occurrence + '/' + r.runs.length + ' · ' : ''}
+                      {failed || unclear ? <span className="warn">{[failed && failed + ' 失败', unclear && unclear + ' 待核实'].filter(Boolean).join(' · ')}</span> : labels[r.state]} · {r.items.length} 个目标
                     </small>
                     <time title={time(r.scheduleAt || r.createdAt)}>
                       {new Date(r.scheduleAt || r.createdAt).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })}
@@ -479,57 +541,34 @@ export default function PushHistory({ back, destination }: { back: () => void; d
                   </span>
                 </button>
               );
-            })}
-          {((category === 'draft' && !activeDrafts.length) ||
+            }}/>}
+          {!unfinished && !drafts.loading && ((category === 'draft' && !activeDrafts.length) ||
             (category !== 'draft' && !data?.total && !loading && (category !== 'all' || !activeDrafts.length))) && (
-            <small className='task-muted'>暂无匹配任务</small>
+            <small className='task-muted'>{category === 'all' && !term ? '暂无任务' : '暂无匹配任务'}</small>
           )}
+          {data && !readError && category!=='draft' && page===displayPage && (data.cursor!==undefined ? !!data.cursor : (page+1)*10<data.total) && data.items.length>page*10 &&
+            <More token={page} paused={busy||loading||!!review.current} load={()=>go(page+1)}/>}
           {readError && <button onClick={() => reload(n => n + 1)}>读取失败，重试</button>}
         </div>
         {drafts.error && <p role='alert'>{drafts.error}</p>}
-        {data && category !== 'draft' && (
-          <Pagination
-            page={displayPage}
-            pages={Math.ceil(data.total / 10)}
-            onChange={n => {
-              go(n);
-              expand('');
-              isolate(false);
-            }}
-          />
-        )}
+
       </aside>
-      <div className='task-mobile-head'>
-        <button aria-label='返回任务列表' onClick={() => showMobile(false)}>
-          <ChevronLeft size={18} />
-          任务
-        </button>
-        <b>{creating ? '编辑推送' : '发送记录'}</b>
-        {creating && can('push.history') && (
-          <button aria-label='发送记录' onClick={() => historyView()}>
-            <Clock3 size={18} />
-          </button>
-        )}
-      </div>
       {writable && (start > 0 || creating) && (!submittedView || creating) && (
         <div className='task-editor' hidden={!creating}>
-          <TaskContext.Provider value={{ initial: initial?.value, save: drafts.save, saving: drafts.saving, saved: drafts.saved, savedError: drafts.error }}>
+          <TaskContext.Provider value={{ backToList: () => showMobile(false), initial: initial?.value, save: drafts.save, saving: drafts.saving, saved: drafts.saved, savedError: drafts.error }}>
             <Social key={start} mode={kind} pushPicker changeKind={changeKind} onSubmitPush={submittedTask} />
           </TaskContext.Provider>
         </div>
       )}
       {!creating && can('push.history') && (
-        <Card className='client-push'>
-          <div className='push-log-head'>
-            <h3 ref={heading} tabIndex={-1}>
-              {single && opened ? '任务详情' : '发送记录'}
+        <Card className='client-push' key={opened || 'empty'}>
+          {category !== 'draft' && <div className='push-log-head'>
+            <TaskBack onBack={() => showMobile(false)} />
+            <h3>
+              {results?.[0]?.plan?.name || (opened ? '消息正文' : '')}
             </h3>
-            {single && opened && (
-              <Button variant='ghost' onClick={() => historyView()}>
-                全部记录
-              </Button>
-            )}
-            <Button
+            {!readError && notice === '记录已刷新' && <small role="status">{notice}</small>}
+            <Button aria-label="刷新记录" title="刷新记录" variant="ghost" size="icon"
               disabled={busy || loading}
               onClick={() => {
                 manualRefresh.current = true;
@@ -537,31 +576,33 @@ export default function PushHistory({ back, destination }: { back: () => void; d
                 reload(x => x + 1);
               }}
             >
-              刷新记录
+              <RefreshCw size={16} />
             </Button>
-          </div>
-          {!!data?.total && !single && <small>平台确认表示适配器已接受消息。回执不明时请先核实发送结果。</small>}
+          </div>}
           {error && (
             <p role='alert' className='warn'>
               {error}
             </p>
           )}
-          {loading && !data && <Loading>正在读取记录…</Loading>}
-          {!readError && notice && <div role='status'>{notice}</div>}
+          {category !== 'draft' && loading && !data && <Loading>正在读取记录…</Loading>}
+          {!readError && notice && notice !== '记录已刷新' && <div role='status'>{notice}</div>}
           {readError && (
             <p role='alert' className='warn'>
               读取失败。{data && '当前显示上次记录，重试和取消已暂停。'}请刷新记录。{readError}
             </p>
           )}
-          {!readError && data?.total === 0 && (
+          {!readError && !drafts.loading && (category === 'draft' || (!loading && data?.total === 0)) && (
             <div className='push-empty'>
               <Send size={30} />
-              <h3>{term || category === 'planned' || category === 'done' ? '暂无匹配任务' : '暂无发送记录'}</h3>
-              <p>从左侧创建任务或打开草稿，发送后可在这里查看回执。</p>
-              {writable && <Button onClick={() => beginTask()}>开始编写</Button>}
+              <h3>{category === 'draft' && (activeDrafts.length || unfinished) ? '选择草稿继续编辑'
+                : term ? '没有匹配的任务' : category === 'planned' ? '暂无发送计划'
+                : category === 'done' ? '暂无已结束的任务' : category === 'draft' ? '暂无草稿'
+                : activeDrafts.length || unfinished ? '选择草稿继续编辑' : '暂无推送任务'}</h3>
+              {term ? <Button onClick={() => findMail('')}>清空搜索</Button>
+                : writable && !unfinished && !activeDrafts.length && <Button onClick={() => beginTask()}>开始编写</Button>}
             </div>
           )}
-          {term && !!data?.total && !results?.length && <p>本页没有匹配的消息</p>}
+          {category !== 'draft' && !loading && !!data?.total && !opened && <p>选择左侧任务查看消息</p>}
           {results?.map(r => {
             const completed = r.items.filter(i => i.state === 'confirmed').length;
             const failed = r.items.filter(i => i.state === 'failed').length;
@@ -570,30 +611,18 @@ export default function PushHistory({ back, destination }: { back: () => void; d
             const pending = r.items.length - completed - failed - uncertain - cancelled;
             const preview = r.message?.map(summary).join(' · ') || r.types.map(t => labels[t] || t).join(' + ');
             const key = mailKey(r);
+            const readingReceipt = receipt === key;
             const visible = (item: PushRecord['items'][number]) =>
               (!filter || filter === item.state) && targetLabel(item.target).toLowerCase().includes(query.trim().toLowerCase());
-            const matching = r.items.filter(visible);
+            const receiptRows = r.items.flatMap((i,index)=>visible(i)?[{i,index}]:[]);
+            const matching = receiptRows.map(row=>row.i);
             const hiddenFailures = failed - matching.filter(item => item.state === 'failed').length;
             const hiddenCancellations = r.items.filter(item => !visible(item) && ['waiting', 'failed', 'unconfirmed'].includes(item.state)).length;
             return (
-              <details
-                open={opened === key}
-                onToggle={e => {
-                  if (e.currentTarget.open && opened !== key) {
-                    select('');
-                    search('');
-                    expand(key);
-                  } else if (!e.currentTarget.open && opened === key) expand('');
-                }}
-                key={key}
-                className='task-receipt my-3 rounded-lg border p-3 break-all'
-              >
-                <summary className='cursor-pointer'>
-                  <Badge variant={r.state === 'confirmed' ? 'success' : 'secondary'}>{labels[r.state]}</Badge> {r.platform} · {r.botId} ·
-                  {time(r.scheduleAt || r.createdAt)}
-                  <strong className='block my-2'>{r.plan?.name || preview.slice(0, 90) + (preview.length > 90 ? '…' : '')}</strong>
-                  {opened !== key && r.plan?.name && <span className='block'>{preview.slice(0, 90)}</span>}
+              <section key={key} className="task-receipt break-all" aria-label="任务回执">
+                <div className="receipt-summary">
                   <span className='receipt-counts'>
+                    <Badge variant={r.state === 'confirmed' ? 'success' : 'secondary'}>{labels[r.state]}</Badge>
                     <span>共 {r.items.length} 个目标</span>
                     {completed > 0 && <span>平台已确认 {completed}</span>}
                     {pending > 0 && <span>待完成 {pending}</span>}
@@ -601,9 +630,18 @@ export default function PushHistory({ back, destination }: { back: () => void; d
                     {uncertain > 0 && <span className='warn'>回执不明 {uncertain}</span>}
                     {cancelled > 0 && <span>已取消 {cancelled}</span>}
                   </span>
-                </summary>
-                {opened === key && (
-                  <>
+                  <Button variant="ghost" aria-expanded={readingReceipt} onClick={() => showReceipt(readingReceipt ? '' : key)}>
+                    {readingReceipt ? '返回正文' : '查看回执'}
+                  </Button>
+                </div>
+                <div className="mail-letter" hidden={readingReceipt}>
+                <header className="mail-envelope">
+                  <div>收件人　{r.items.slice(0, 2).map(item => targetLabel(item.target)).join('、')}
+                    {r.items.length > 2 && ' 等 ' + r.items.length + ' 个目标'}</div>
+                  <div>发件人　{r.platform} · {r.botId}　{time(r.scheduleAt || r.createdAt)}
+                  </div>
+                  {!r.message && <strong>{preview}</strong>}
+                </header>
                     {r.runs && r.plan && (
                       <div className='task-cycle'>
                         <span>
@@ -649,46 +687,31 @@ export default function PushHistory({ back, destination }: { back: () => void; d
                         )}
                       </p>
                     )}
-                    <div className='task-cycle'>
-                      <h3>消息内容</h3>
-                      {r.message && writable && can('push.createPush') && (
-                        <Button variant='outline' disabled={busy} onClick={() => beginTask(undefined, r)}>
-                          复用正文新建任务
-                        </Button>
-                      )}
-                    </div>
-                    {r.message ? (
-                      <div className='task-bubbles' data-single={splitBubbles(r.message).length === 1}>
-                        {splitBubbles(r.message).map((group, index) => (
-                          <section key={index}>
-                            <div className='actions flex-wrap my-2'>
-                              <small>气泡 {index + 1}</small>
-                              <BubbleActions group={group} index={index + 1} />
-                            </div>
-                            {group.map((block, n) => (
-                              <div key={n} className='whitespace-pre-wrap break-all'>
-                                {summary(block)}
-                                {(block.type === 'image' || block.type === 'canvas') && (
-                                  <div className='max-w-sm'>
-                                    <ImagePreview image={block} values={{}} />
-                                  </div>
-                                )}
-                              </div>
-                            ))}
-                          </section>
-                        ))}
-                        <MessageClipboard readOnly blocks={r.message} />
-                        {r.message.some(b => b.type !== 'text') && (
-                          <details>
-                            <summary>完整消息配置</summary>
-                            <pre className='whitespace-pre-wrap break-all'>{JSON.stringify(r.message, null, 2)}</pre>
-                          </details>
-                        )}
+                <div className="mail-body" aria-label="消息正文">
+                  {r.message ? splitBubbles(r.message).map((group, index) => (
+                    <article key={index} className="mail-outgoing">
+                      <div className="mail-content">
+                        <PushBubble group={group} />
+                        <div className="actions"><BubbleActions group={group} index={index + 1} /></div>
                       </div>
-                    ) : (
-                      <p>此记录仅保留消息类型，正文已清除。</p>
+                      <Avatar name={r.botId} />
+                    </article>
+                  )) : <p>此记录仅保留消息类型，正文已清除。</p>}
+                </div>
+                {r.message && (
+                  <div className="mail-tools">
+                    <MessageClipboard readOnly blocks={r.message} />
+                    {writable && can('push.createPush') && (
+                      <Button variant="ghost" disabled={busy} onClick={() => beginTask(undefined, r)}>
+                        复用正文新建任务
+                      </Button>
                     )}
-                    <h3 className='mt-4'>发送对象</h3>
+                  </div>
+                )}
+                </div>
+                {readingReceipt && <div className="mail-details">
+                    <h3 className="sr-only">发送对象</h3>
+                    {uncertain > 0 && <p className="receipt-note">回执不明的目标不参与批量重试。请先核实是否已收到消息。</p>}
                     <div className='actions flex-wrap'>
                       <input
                         className='max-w-full'
@@ -709,7 +732,7 @@ export default function PushHistory({ back, destination }: { back: () => void; d
                         <Button
                           variant='ghost'
                           onClick={e => {
-                            e.currentTarget.closest('details')?.querySelector<HTMLInputElement>('input[aria-label="搜索发送对象"]')?.focus();
+                            e.currentTarget.closest('.task-receipt')?.querySelector<HTMLInputElement>('input[aria-label="搜索发送对象"]')?.focus();
                             search('');
                             select('');
                           }}
@@ -738,9 +761,7 @@ export default function PushHistory({ back, destination }: { back: () => void; d
                       </p>
                     )}
                     {!matching.length && <p>没有匹配的发送对象</p>}
-                    {r.items.map(
-                      (i, index) =>
-                        visible(i) && (
+                    {<WindowRows scope={"PushHistoryreceiptRows:"+(key+query+filter)} estimate={95} rows={receiptRows} render={({i,index}) => (
                           <div className='mt-3 border-t pt-2 receipt-line' key={index} data-status={i.state}>
                             <b>{targetLabel(i.target)}</b>　<span>{labels[i.state]}</span>
                             <small>
@@ -765,41 +786,28 @@ export default function PushHistory({ back, destination }: { back: () => void; d
                               )}
                             </div>
                             {i.history.length > 0 && (
-                              <details>
-                                <summary>执行明细</summary>
+                              <DetailView title="执行明细">
                                 {i.history.map(h => (
                                   <p>
                                     {time(h.at)} · {labels[h.state]} {h.detail}
                                   </p>
                                 ))}
-                              </details>
+                              </DetailView>
                             )}
                           </div>
-                        )
+                        )}/>}
+                    {r.message?.some(b => b.type !== 'text') && (
+                      <DetailView title="完整消息配置">
+                        <pre className="whitespace-pre-wrap break-all">{JSON.stringify(r.message, null, 2)}</pre>
+                      </DetailView>
                     )}
-                    <details className='task-meta'>
-                      <summary>任务信息</summary>创建于 {time(r.createdAt)} · {r.app || '控制台'}
+                    <DetailView title="任务信息">创建于 {time(r.createdAt)} · {r.app || '控制台'}
                       <small className='block'>任务编号 {r.requestId}</small>
-                    </details>
-                  </>
-                )}
-              </details>
+                    </DetailView>
+                </div>}
+              </section>
             );
           })}
-          {data && !single && (
-            <Pagination
-              start={heading}
-              page={displayPage}
-              pages={Math.ceil(data.total / 10)}
-              onChange={n => {
-                focusResults.current = true;
-                setNotice('');
-                report('');
-                expand('');
-                go(n);
-              }}
-            />
-          )}
         </Card>
       )}
     </section>

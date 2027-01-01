@@ -27,7 +27,7 @@ export async function startHistory() {
   unsubscribe = panel.onWorkflowFinished(archiveFlow);
   timer = setInterval(() => void prune().catch(() => console.warn('[alemonjs-console] 执行记录清理失败')), 3600000).unref();
 }
-export async function workflowHistory({ flowId, all = false, status, page = 1 }: HistoryQuery) {
+export async function workflowHistory({ flowId, all = false, status, page = 1 }: HistoryQuery, ids?: string[]) {
   check(typeof all === 'boolean', '无效归档范围');
   check(all ? flowId === undefined : typeof flowId === 'string' && flowId.length > 0 && flowId.length <= 256, '请选择工作流');
   check(status === undefined || ['success', 'failed', 'skipped'].includes(status), '无效执行状态');
@@ -36,7 +36,7 @@ export async function workflowHistory({ flowId, all = false, status, page = 1 }:
   const rows = await (
     await sql()
   ).flowRuns.findAll({
-    where: { ...(all ? {} : { flowId }), started: { [Op.gte]: Date.now() - retention }, ...(status ? { status } : {}) },
+    where: { ...(ids ? { flowId: { [Op.in]: ids.filter(id => all || id === flowId) } } : all ? {} : { flowId }), started: { [Op.gte]: Date.now() - retention }, ...(status ? { status } : {}) },
     order: [
       ['started', 'DESC'],
       ['id', 'DESC']

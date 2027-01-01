@@ -1,11 +1,15 @@
+import { WindowRows } from '@/components/ui/continuous';
+import { useWorkspaceValue } from '@/lib/workspaceState';
+import { DirectoryEmpty } from './DirectoryPane';
 import { viewRead } from '@/api/viewReads';
+import { MessagesSquare, Users, Terminal } from 'lucide-preact';
+import { ChartColumn as EmptyIcon } from 'lucide-preact';
 import { Loading } from '@/components/ui/skeleton';
 import { useViewPreference } from './viewPreference';
 import { Pane, useAccount } from './Client';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { admin, AdminError } from '@/api/console';
 import { Input } from '@/components/ui/input';
-import { Pagination } from '@/components/ui/pagination';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { NativeSelect } from '@/components/ui/native-select';
@@ -15,28 +19,28 @@ type MessageStatistics = Awaited<ReturnType<typeof messageStats>>;
 
 type Accounts = { enabled: boolean; accounts: { platform: string; botId: string }[] };
 const day = 86400000;
-export default function Statistics() {
+export default function Statistics({ openSettings }: { openSettings?: () => void }) {
   const {account:preferred}=useAccount();
   const { sessionId } = useConsole();
   const [info, setInfo] = useState<Accounts>(),
-    [key, select] = useState(''),
+
     [period, setPeriod] = useViewPreference<number>('stats.period', [1,7,30,90], 7),
     [scope, setScope] = useViewPreference<string>('stats.scope', ['', 'group', 'private'], ''),
     [tab, choose] = useViewPreference<number>('stats.tab', [0,1,2], 0);
-  const [query, search] = useState(''),
-    [page, go] = useState(0);
+  const [query, search] = useWorkspaceValue<string>('statistics.query', ''),
+    [page, go] = useWorkspaceValue<number>('statistics.page', 0);
   const [retry, retryQuery] = useState(0);
   const [version, reload] = useState(0);
   const [accountError, failAccounts] = useState('');
-  const preferredRef = useRef(preferred);
-  preferredRef.current = preferred;
+
   const forced = useRef(false);
   const [queryError, fail] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [pending, setPending] = useState(false);
   const [snapshot, result] = useState<{id: string; value: MessageStatistics}>();
   const error = accountError || queryError;
-  const account = info?.accounts.find(a => JSON.stringify(a) === key);
+  const account = info?.accounts.find(a => JSON.stringify([a.platform,String(a.botId)]) === preferred);
+  const key = JSON.stringify(account ?? null);
   const queryId = JSON.stringify([sessionId,key,scope,period]);
   const data = snapshot?.id === queryId ? snapshot.value : undefined;
   useEffect(() => {
@@ -47,10 +51,8 @@ export default function Statistics() {
       .load(version > 0)
       .then(i => {
         if (!live) return;
-        const match = i.accounts.find(a => JSON.stringify([a.platform, a.botId]) === preferredRef.current);
         forced.current = version > 0;
         setInfo(i);
-        select(old => JSON.stringify(i.accounts.find(a => JSON.stringify(a) === old) ?? match ?? i.accounts[0] ?? null));
       })
       .catch(e => {
         if (!live) return;
@@ -63,11 +65,15 @@ export default function Statistics() {
       .finally(() => { if (live) setRefreshing(false); });
     return () => { live = false; };
   }, [sessionId,version]);
+  const [lastQuery, rememberQuery] = useWorkspaceValue<string>('statistics.range', '');
   useEffect(() => {
-    const match = info?.accounts.find(a => JSON.stringify([a.platform, a.botId]) === preferred);
-    if (match) select(JSON.stringify(match));
-  }, [preferred]);
-  useEffect(() => { go(0); }, [queryId]);
+    if (!account) return;
+    const range = JSON.stringify([key, scope, period]);
+    if (lastQuery !== range) { go(0); rememberQuery(range); }
+  }, [key, scope, period, account]);
+  useEffect(() => {
+    if (data && page && page * 20 >= data.commands.length) go(0);
+  }, [data, page]);
   useEffect(() => {
     if (!account) { setPending(false); return; }
     let live = true;
@@ -91,25 +97,28 @@ export default function Statistics() {
   }, [account, queryId, retry]);
   const term = query.trim().toLowerCase();
   const commands = data?.commands.filter(c => !term || c.command.toLowerCase().includes(term) || c.app.toLowerCase().includes(term)) ?? [];
-  const pageSize = 20;
+
+  const sections = ['消息统计', '用户统计', '指令统计'];
   const users = tab === 1;
   const metric = users ? 'users' : 'messages';
   const max = Math.max(1, ...(data?.trend.map(t => t[metric]) ?? []));
   return (
     <Card>
       <Pane>
-        <div className="client-section">
-          <h3>数据分析</h3>
-          {['消息统计', '用户统计', '指令统计'].map((label, i) => (
+        <div className="client-section stats-views" role="group" aria-label="数据分析">
+          {sections.map((label, i) => {
+            const Icon = [MessagesSquare, Users, Terminal][i];
+            return (
             <Button key={label} aria-pressed={tab === i} variant={tab === i ? 'selected' : 'outline'} onClick={() => choose(i)}>
-              {label}
+              <Icon aria-hidden="true" size={18} />{label}
             </Button>
-          ))}
+            );
+          })}
         </div>
       </Pane>
       <div className='stack min-w-0'>
-        <div className='flex items-center justify-between'>
-          <h2>数据分析</h2>
+        <div className='row directory-heading'>
+          <h2>{sections[tab]}</h2>
           <Button variant='outline' disabled={refreshing || pending} onClick={() => reload(version + 1)}>
             刷新统计
           </Button>
@@ -121,18 +130,16 @@ export default function Statistics() {
             {accountError ? '重试读取账号' : '重试当前查询'}
           </Button>
         </div>}
-        {info && !info.enabled && <p>采集已关闭。可在插件配置中开启「消息统计」。已有数据仍按 90 天保留。</p>}
-        {info && !info.accounts.length && <p>暂无统计数据。开启采集后，收到消息的机器人会出现在这里。</p>}
+        {info && !info.enabled && <div className="row">
+          <p>采集已关闭。已有数据仍按 90 天保留。</p>
+          {openSettings && <Button variant="outline" onClick={openSettings}>设置消息采集</Button>}
+        </div>}
+        {info && !account && <DirectoryEmpty icon={<EmptyIcon />} title="暂无统计数据">
+          {info.enabled ? '收到消息后，这里会显示统计结果。' : '开启采集后，收到消息的机器人会出现在这里。'}
+        </DirectoryEmpty>}
         {account && (
           <>
-            <div className='grid gap-2 sm:grid-cols-3'>
-              <NativeSelect aria-label='统计机器人' value={key} onChange={e => select(e.currentTarget.value)}>
-                {info?.accounts.map(a => (
-                  <option value={JSON.stringify(a)}>
-                    {a.platform} · {a.botId}
-                  </option>
-                ))}
-              </NativeSelect>
+            <div className='grid gap-2 sm:grid-cols-2'>
               <NativeSelect aria-label='统计周期' aria-describedby='stats-period-note' value={String(period)} onChange={e => setPeriod(+e.currentTarget.value)}>
                 {[1, 7, 30, 90].map(n => (
                   <option value={String(n)}>{n === 1 ? '今天' : '最近 ' + n + ' 天'}</option>
@@ -149,7 +156,7 @@ export default function Statistics() {
             {!data && !error && <Loading>正在查询统计…</Loading>}
             {data && tab === 2 && (
               <>
-                <p>按实际执行次数排序。执行完成不代表消息已送达，权限拒绝和参数错误单独统计。</p>
+                <small>按实际执行次数排序，执行完成不代表消息已送达。</small>
                 {!data.commands.length && <p>此范围内暂无指令记录</p>}
                 {!!data.commands.length && (
                   <div className='flex flex-wrap items-center gap-2'>
@@ -180,7 +187,7 @@ export default function Statistics() {
                   </div>
                 )}
                 {!!data.commands.length && !commands.length && <p>没有匹配的指令或应用</p>}
-                {commands.slice(page * pageSize, (page + 1) * pageSize).map(c => (
+                {<WindowRows scope={"Statisticscommands:"+(term)} estimate={88} rows={commands} render={c => (
                   <article className='rounded-md border p-3 break-all'>
                     <strong>{c.command}</strong> · {c.app} ·{' '}
                     {{ custom: '自定义', dsl: '路由', regular: '正则', prefix: '前缀', exact: '精确' }[c.kind]}
@@ -191,8 +198,8 @@ export default function Statistics() {
                       <span>参数错误 {c.invalid}</span>
                     </div>
                   </article>
-                ))}
-                <Pagination page={page} pages={Math.ceil(commands.length / pageSize)} onChange={go} />
+                )}/>}
+
               </>
             )}
             {data && tab !== 2 && (

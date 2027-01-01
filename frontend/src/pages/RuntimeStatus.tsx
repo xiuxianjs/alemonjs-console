@@ -1,3 +1,4 @@
+import { DetailView } from '@/components/ui/detail-view';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useAccount } from './Client';
 import { Avatar } from '@/components/ui/avatar';
@@ -117,8 +118,7 @@ export function RuntimeStatus({ sessionId }: { sessionId: string }) {
                 ? '统计读取失败'
                 : '未开启消息统计'}
           </p>
-          <details>
-            <summary>账号与应用明细</summary>
+          <DetailView title="账号与应用明细">
             <dl>
               {[
                 ['在线账号', s.accounts?.length ? s.online + ' / ' + s.accounts.length : s.accounts ? '暂无账号' : '读取失败'],
@@ -147,7 +147,7 @@ export function RuntimeStatus({ sessionId }: { sessionId: string }) {
               </div>
             ))}
             {!s.accounts?.length && !s.apps.length && <p>暂无明细</p>}
-          </details>
+          </DetailView>
         </>
       )}
     </Card>

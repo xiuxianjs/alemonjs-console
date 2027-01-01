@@ -1,2 +1,13 @@
 @tailwind base;
 @tailwind utilities;
+
+/* The HTML recovery link also works if the entry bundle never executes. */
+#boot-help {
+  color: var(--foreground);
+  background: var(--theme-surface-page);
+  padding: 12vh 1rem;
+  text-align: center;
+}
+#boot-help a { color: var(--accent); text-decoration: underline; }
+#boot-help p + p { margin-top: .75rem; animation: boot-delay 2s step-end; }
+@keyframes boot-delay { from { visibility: hidden; } to { visibility: visible; } }

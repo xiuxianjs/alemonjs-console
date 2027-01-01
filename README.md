@@ -113,6 +113,8 @@ apps:
 
 ### 源码开发
 
+前端开发与验收遵循[Console 前端交互与组件验收规范](docs/ui-detail-review.md)。所有页面和组件均须保持桌面应用式的稳定结构。
+
 在项目根目录使用 Yarn Classic 运行 `yarn install`。控制台前后端共用根目录依赖。
 
 - `yarn dev` 通过 lvyjs 启动 `app.ts`，直接加载 `src/index.ts`。

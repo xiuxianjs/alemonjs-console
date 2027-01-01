@@ -1,3 +1,4 @@
+import { DetailView } from '@/components/ui/detail-view';
 import { useState } from 'preact/hooks';
 import type { NotificationStatistics as Stats } from '../../../src/features/contacts/notification-report';
 import { Button } from '@/components/ui/button';
@@ -186,10 +187,9 @@ export function NotificationCharts({ stats: s }: { stats: Stats }) {
         </small>
         <Distribution color='#6382ce' rows={[rates(s.primary, '主账号'), rates(s.backup, '备用账号')]} />
         {s.routes.length > 0 && (
-          <details>
-            <summary className='cursor-pointer'>切换路径（{s.routes.length}）</summary>
+          <DetailView title="切换路径" label={<> 切换路径（{s.routes.length}） </>}>
             <Distribution color='#6382ce' rows={s.routes.map((x) => rates(x, endpoint(x.from) + ' → ' + endpoint(x.to)))} />
-          </details>
+          </DetailView>
         )}
       </div>
     </section>

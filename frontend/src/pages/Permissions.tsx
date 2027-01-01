@@ -70,6 +70,7 @@ export function PermissionButton(props: Props) {
 function Form({ id, index, title, policy, close }: Props & { close: () => void }) {
   const { state, busy, save } = useConsole();
   const [value, update] = useState(policy ?? defaults);
+  const [step, showStep] = useState(0);
   const keys = Object.keys(lists) as (keyof typeof lists)[];
   const [fields, edit] = useState(Object.fromEntries(keys.map(k => [k, value[k].join(', ')])));
   const guard = useChanged([fields, value]);
@@ -85,7 +86,10 @@ function Form({ id, index, title, policy, close }: Props & { close: () => void }
   };
   return (
     <Dialog title={'指令权限 · ' + title} close={guard(close)}>
-      <div className='permission'>
+      <div className='permission' data-step={step}>
+        <div className="permission-views" role="group" aria-label="权限分区">
+          {['基本权限','用户与群','平台账号'].map((name,i)=><button key={name} type="button" aria-pressed={step===i} onClick={()=>showStep(i)}>{name}</button>)}
+        </div>
         <p>{id ? '同一应用内相同匹配方式与路径共用此策略。' : '同一指令的全部别名共用此策略。'} 权限只能在已有访问限制内进一步收紧。</p>
         <div className='actions'>
           <label>
@@ -100,8 +104,8 @@ function Form({ id, index, title, policy, close }: Props & { close: () => void }
         </div>
         <CommandScope policy={value} change={update} />
         <div className='fieldgrid'>
-          {keys.map(key => (
-            <label key={key}>
+          {keys.map((key,i) => (
+            <label key={key} data-section={i<4?1:2}>
               {lists[key]}
               <Input
                 placeholder={key === 'platforms' ? '例如 qq-bot, onebot' : '留空不限制'}

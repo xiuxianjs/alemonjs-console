@@ -1,3 +1,7 @@
+import { ToggleGroup } from '@/components/ui/toggle-group';
+import { DetailView } from '@/components/ui/detail-view';
+import { WindowRows, More, appendRows } from '@/components/ui/continuous';
+import { useAccount } from './Client';
 import {Bell} from 'lucide-preact';
 import { ReportPlans } from './ReportPlans';
 import { NotificationCharts } from './NotificationCharts';
@@ -35,6 +39,7 @@ const fields = [
   ['alertAfter', '连续失败提醒阈值', 0, 100]
 ] as const;
 export function SyncAlerts() {
+  const {account} = useAccount();
   const { sessionId } = useConsole();
   const [items, set] = useState<SyncAlert[]>([]);
   const [state, report] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -43,8 +48,8 @@ export function SyncAlerts() {
     let live = true;
     const poll = async () => {
       try {
-        const rows = await admin<SyncAlert[]>(sessionId, 'push', '', { method: 'listContactSyncAlerts', input: {} });
-        if (live) { set(rows); report('ready'); }
+        const rows = await admin<SyncAlert[]>(sessionId, 'push', '', { method: 'listContactSyncAlerts', input: {account} });
+        if (live) { set(rows.filter(x => JSON.stringify([x.platform,String(x.botId)]) === account)); report('ready'); }
       } catch {
         if (live) report('error');
       }
@@ -55,7 +60,7 @@ export function SyncAlerts() {
       live = false;
       clearInterval(timer);
     };
-  }, [sessionId, selected]);
+  }, [sessionId, selected, account]);
   return (
     <>
       <div className="client-alarm" data-unread={items.length>0}>
@@ -98,6 +103,13 @@ export default function SyncPolicyButton({ scope, snapshot }: PolicyProps) {
 function Editor({ scope, snapshot, close }: PolicyProps & { close: () => void }) {
   const { sessionId, can } = useConsole();
   const ask = useConfirm();
+  const [visited, setVisited] = useState(false);
+  const [section, switchSection] = useState('状态');
+  const sections = ['状态','同步范围','冲突处理','间隔与重试'];
+  if (can('push.createPush')) {
+    sections.push('主动消息提醒','提醒对象','通知记录');
+    if (can('push.history') && can('contacts.export')) sections.push('定时报表与发送记录');
+  }
   const [policy, set] = useState<ContactSyncPolicy>(),
     [layer, choose] = useState<PolicyLayer>('botKind'),
     [draft, edit] = useState<Partial<SyncPolicy>>({});
@@ -199,7 +211,12 @@ function Editor({ scope, snapshot, close }: PolicyProps & { close: () => void })
         if (!busy) close();
       }}
     >
-      <fieldset disabled={busy} className='stack min-w-0'>
+      <NativeSelect aria-label="同步策略分区" value={section} disabled={busy}
+        onChange={e=>{switchSection(e.currentTarget.value); if (e.currentTarget.selectedIndex>=4) setVisited(true);}}>
+        {sections.map(label=><option value={label} key={label}>{label}</option>)}
+      </NativeSelect>
+      <fieldset disabled={busy} className='stack min-w-0 sync-sections' hidden={sections.indexOf(section)>3}>
+        <section className="stack" hidden={section!=='状态'}>
         <strong className='break-all'>{names.botKind}</strong>
         <small>{snapshot?.updatedAt ? '名单更新于 ' + new Date(snapshot.updatedAt).toLocaleString() : '暂无本地快照'}
           {snapshot?.partial && ' · 本地名单可能含历史或人工条目'}
@@ -259,8 +276,10 @@ function Editor({ scope, snapshot, close }: PolicyProps & { close: () => void })
             )}
           </>
         )}
+        </section>
         {policy && (
           <>
+            <section className="stack" hidden={section!=='同步范围'}>
             <label>
               配置范围
               <NativeSelect
@@ -308,7 +327,8 @@ function Editor({ scope, snapshot, close }: PolicyProps & { close: () => void })
                 <small>仅控制 QQ 频道。上方自动同步总开关同时控制普通群资料。</small>
               </label>
             )}
-            <div className='grid grid-cols-1 sm:grid-cols-2 gap-3'>
+            </section>
+            <div hidden={section!=='冲突处理'} className='grid grid-cols-1 sm:grid-cols-2 gap-3'>
               {(['name', 'note'] as const).map((k) => {
                 const title = (k === 'name' ? '名称' : '备注') + '冲突';
                 return (
@@ -323,6 +343,8 @@ function Editor({ scope, snapshot, close }: PolicyProps & { close: () => void })
                   </label>
                 );
               })}
+            </div>
+            <div hidden={section!=='间隔与重试'} className='grid grid-cols-2 gap-3'>
               {fields.map(([k, title, min, max]) => (
                 <label>
                   {title}
@@ -338,7 +360,7 @@ function Editor({ scope, snapshot, close }: PolicyProps & { close: () => void })
                 </label>
               ))}
             </div>
-            <small>
+            <small hidden={section!=='间隔与重试'}>
               记录保留填 0 为长期保存。重试等待逐次翻倍，最多 1 小时。{qq && '频道持续失败时，自动探测间隔最长延至 24 小时。'}重试次数或提醒阈值填 0 可分别关闭。确认告警后，恢复成功前不重复提醒。
             </small>
           </>
@@ -352,7 +374,7 @@ function Editor({ scope, snapshot, close }: PolicyProps & { close: () => void })
           </p>
         )}
         {message && <p role='status'>{message}</p>}
-        {policy && (
+        {policy && section!=='状态' && (
           <div className='actions flex-wrap'>
             <Button variant='outline' onClick={() => edit({})}>
               全部继承
@@ -361,17 +383,21 @@ function Editor({ scope, snapshot, close }: PolicyProps & { close: () => void })
           </div>
         )}
       </fieldset>
-      {can('push.createPush') && <NotificationEditor scope={scope} />}
+      {visited && can('push.createPush') && <div className="sync-sections" hidden={sections.indexOf(section)<4}>
+        <NotificationEditor scope={scope} section={section} />
+      </div>}
     </Dialog>
   );
 }
 
 const targetLabels = { user: '好友', group: '群聊', direct: '频道私信', channel: '文字频道' };
-function NotificationEditor({ scope }: { scope: ListScope }) {
+function NotificationEditor({ scope, section }: { scope: ListScope; section: string }) {
   const { sessionId, can } = useConsole();
   const ask = useConfirm();
   const [result, set] = useState<Awaited<ReturnType<typeof getContactSyncNotifications>>>();
   const [dirty, markDirty] = useState(false);
+  const [visitedReport, retainReport] = useState(false);
+  useEffect(()=>{if(section==='定时报表与发送记录') retainReport(true);},[section]);
   const [senders, showSenders] = useState<Awaited<ReturnType<typeof listContactSyncSenders>>>([]);
   const [busy, lock] = useState(false),
     [message, notify] = useState(''),
@@ -468,6 +494,8 @@ function NotificationEditor({ scope }: { scope: ListScope }) {
             )}
           </div>
           <div className='grid grid-cols-1 gap-2 sm:grid-cols-2'>
+            <div className="sm:col-span-2">
+              <div className="grid gap-2 sm:grid-cols-2">
             <NativeSelect
               aria-label={prefix + '发送平台 ' + label}
               value={b.platform}
@@ -494,6 +522,8 @@ function NotificationEditor({ scope }: { scope: ListScope }) {
                 <option value={x.botId}>{x.state}</option>
               ))}
             </datalist>
+              </div>
+            </div>
             <NativeSelect
               aria-label={prefix + '提醒类型 ' + label}
               value={b.scope}
@@ -620,16 +650,14 @@ function NotificationEditor({ scope }: { scope: ListScope }) {
   }
   return (
     <>
-      <details className='mt-3 border-t pt-3'>
-        <summary className='cursor-pointer font-medium'>主动消息提醒 · {p.enabled ? p.targets.length + ' 个对象' : '未启用'}</summary>
-        <fieldset disabled={busy} className='stack min-w-0 mt-3'>
+      <fieldset disabled={busy} className="stack min-w-0" hidden={section==='定时报表与发送记录'}>
+        <section hidden={section!=='主动消息提醒'} className="stack">
           <small>
             仅用于 {scope.platform} / {scope.botId} 的{formatKind(scope)}名单，独立保存。达到连续失败阈值后发送，阈值为 0 时不发送。
           </small>
           <label>
             <input type='checkbox' checked={p.enabled} onChange={(e) => change({ enabled: e.currentTarget.checked })} /> 启用主动提醒
           </label>
-          {renderTargets(p.targets, (targets) => change({ targets }), '')}
           <label>
             <input
               type='checkbox'
@@ -654,7 +682,11 @@ function NotificationEditor({ scope }: { scope: ListScope }) {
             <input type='checkbox' checked={p.notifyRecovery} onChange={(e) => change({ notifyRecovery: e.currentTarget.checked })} />{' '}
             恢复后通知已发送成功的对象
           </label>
-          <Button onClick={save}>保存通知设置</Button>
+        </section>
+        <section className="sync-targets" hidden={section!=='提醒对象'}>
+          {renderTargets(p.targets, (targets) => change({ targets }), '')}
+        </section>
+        {section!=='通知记录' && <Button onClick={save}>保存通知设置</Button>}
           {message && <p role='status'>{message}</p>}
           {error && (
             <p role='alert'>
@@ -664,18 +696,17 @@ function NotificationEditor({ scope }: { scope: ListScope }) {
               </Button>
             </p>
           )}
-          <NotificationHistory
+          <section hidden={section!=='通知记录'}><NotificationHistory
             key={JSON.stringify([scope.platform, scope.botId, scope.kind, p.revision])}
             scope={scope}
             settings={p}
             dirty={dirty}
             paths={paths}
             platforms={senders.map((x) => x.platform)}
-          />
+          /></section>
         </fieldset>
-      </details>
-      {can('push.history') && can('contacts.export') && (
-        <ReportPlans scope={scope} paths={paths} renderTargets={renderTargets} saved={result.settings.targets} dirty={dirty} />
+      {visitedReport && can('push.history') && can('contacts.export') && (
+        <section hidden={section!=='定时报表与发送记录'}><ReportPlans scope={scope} paths={paths} renderTargets={renderTargets} saved={result.settings.targets} dirty={dirty} /></section>
       )}
     </>
   );
@@ -893,12 +924,12 @@ function NotificationHistory({
           limit,
           state: filter || undefined
         });
-        if (live) set(result);
+        if (live) set(old=>({...result,items:appendRows(old?.items,result.items,offset,r=>r.id)}));
       } catch (e) {
         if (live) fail(String(e));
       }
     };
-    set(undefined);
+    if(!offset) set(undefined);
     const start = setTimeout(() => void read(), 180);
     const timer = setInterval(() => void read(), 10000);
     return () => {
@@ -949,9 +980,11 @@ function NotificationHistory({
   }
   return (
     <fieldset disabled={busy} className='stack min-w-0 border-t pt-3'>
-      <strong>测试与通知记录</strong>
+      {history && <ToggleGroup label="通知操作" value={open ? 'records' : 'test'}
+        items={[{value:'test',label:'发送测试'}, {value:'records',label:'发送记录'}]}
+        onValueChange={value=>show(value==='records')} />}
       {dirty && <small>请先保存通知设置再测试或重试。</small>}
-      {!!settings.targets.length && (
+      {!open && !!settings.targets.length && (
         <div className='flex gap-2 flex-wrap'>
           <NativeSelect aria-label='测试提醒对象' value={String(index)} onChange={(e) => select(Number(e.currentTarget.value))}>
             {settings.targets.map((t, i) => (
@@ -965,17 +998,11 @@ function NotificationHistory({
           </Button>
         </div>
       )}
-      {history && (
-        <Button variant='outline' onClick={() => show(!open)}>
-          {open ? '收起通知记录' : '通知记录'}
-        </Button>
-      )}
       {error && <p role='alert'>{error}</p>}
       {message && <p role='status'>{message}</p>}
       {open && (
         <>
-          <details className='stack'>
-            <summary className='cursor-pointer'>自动清理 · {retention?.days ? retention.days + ' 天' : '长期保留'}</summary>
+          <DetailView title="自动清理" label={<>自动清理 · {retention?.days ? retention.days + ' 天' : '长期保留'}</>}>
             <small>
               仅作用于 {scope.platform} / {scope.botId} 的{formatKind(scope)}通知。0 为长期保留。在途、回执不确定和仍需处理的记录保留。
             </small>
@@ -993,7 +1020,7 @@ function NotificationHistory({
             <Button variant='outline' disabled={!retention || !days || Number(days) === retention.days} onClick={saveDays}>
               保存保留期
             </Button>
-          </details>
+          </DetailView>
           <label>
             <input type='checkbox' checked={filters.allSources} onChange={(e) => patch({ allSources: e.currentTarget.checked })} />{' '}
             查询所有平台的{formatKind(scope)}通知
@@ -1122,7 +1149,7 @@ function NotificationHistory({
             </div>
           )}
           {records && !records.total && <small>暂无通知记录</small>}
-          {records?.items.map((r) => (
+          {<WindowRows scope="ContactSyncPolicyrecords?.items" estimate={70} rows={records?.items ?? []} render={(r) => (
             <article key={r.id} className='stack rounded-md border p-3 break-all'>
               <strong>
                 {{ alert: '异常提醒', recovery: '恢复通知', test: '测试通知' }[r.type]} · {outcomes[r.state]} · {time(r.createdAt)}
@@ -1163,18 +1190,8 @@ function NotificationHistory({
               )}
               {r.state === 'unconfirmed' && <small>请先核实是否已送达，系统不会重复发送。</small>}
             </article>
-          ))}
-          {records && records.total > limit && (
-            <div className='flex gap-2 items-center'>
-              <Button variant='outline' disabled={!offset} onClick={() => page(offset - limit)}>
-                上一页
-              </Button>
-              <small>共 {records.total} 条</small>
-              <Button variant='outline' disabled={offset + limit >= records.total} onClick={() => page(offset + limit)}>
-                下一页
-              </Button>
-            </div>
-          )}
+          )}/>}
+          {records && offset+limit<records.total && records.items.length>offset && <More token={offset} load={()=>page(offset+limit)}/>}
         </>
       )}
     </fieldset>

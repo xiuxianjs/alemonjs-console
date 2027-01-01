@@ -85,6 +85,7 @@ export async function social(input: Record<string, any>, authorize: () => void =
       id: r.id,
       state: r.state,
       requestKind: r.kind,
+      time: r.time,
       name: r.kind === 'friend' ? '好友申请' : '群邀请',
       note: [
         r.userId,

@@ -40,6 +40,7 @@ async function verify(page, password, url) {
   });
   page.on('pageerror', (e) => errors.push(e.message));
   const nav = page.locator('nav .links');
+  page.setDefaultTimeout(7000);
   const main = page.locator('main');
   for (const [name, count] of [
     ['viewer', 1],
@@ -88,7 +89,7 @@ async function verify(page, password, url) {
     }
     if (name === 'directory') {
       await nav.getByText('聊天室',{exact:true}).click();
-      await main.getByLabel('选择机器人',{exact:true}).waitFor();
+      await page.locator('summary[title="切换机器人"]').waitFor();
       const panelSession = await page.evaluate(async () => (await (await fetch('./api/session')).json()).data.id);
       const read = params => page.request.get(url + 'api/contacts?' + new URLSearchParams({
         platform:'onebot',botId:'42',...params
@@ -107,10 +108,11 @@ async function verify(page, password, url) {
       assert.equal(await nav.getByText('联系人',{exact:true}).count(),0);
       await nav.getByText('消息推送',{exact:true}).click();
       await main.getByRole('button',{name:'新建推送'}).click();
+      await page.getByRole('button',{name:'收件人'}).click();
       for (const label of ['指定好友', '指定群聊']) {
         const picker = main.locator('.push-address');
         await picker.getByRole('button',{name:label,exact:true}).click();
-        await picker.getByText('按 ID 发送', {exact:true}).waitFor({timeout:5000});
+        await picker.getByText('加入', {exact:true}).waitFor({timeout:5000});
         if (await picker.getByRole('button', {name:/刷新列表|批量推送|推送给全部/}).count()) throw Error('directory access');
       }
       continue;
@@ -124,7 +126,7 @@ async function verify(page, password, url) {
       continue;
     }
     await nav.getByText('自定义指令', { exact: true }).click();
-    await main.getByLabel('自定义指令状态').waitFor({ timeout: 5000 });
+    await page.getByLabel('自定义指令状态').waitFor({ timeout: 5000 });
     if (await main.getByRole('button', { name: /新增指令|导入|编辑|批量|删除/ }).count()) throw Error('write controls');
     if ((await main.getByRole('button', { name: '导出', exact: true }).count()) !== (name === 'exporter' ? 1 : 0)) throw Error('export');
     if (name === 'auditor') {

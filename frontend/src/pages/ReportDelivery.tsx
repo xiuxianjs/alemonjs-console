@@ -1,3 +1,4 @@
+import { WindowRows, More, appendRows } from '@/components/ui/continuous';
 import { useEffect, useState } from 'preact/hooks';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -52,7 +53,7 @@ export function ReportDelivery({
   useEffect(() => {
     if (!read) return;
     let live = true;
-    show(undefined);
+    if(!page) show(undefined);
     fail('');
     const a = Date.parse(from),
       b = Date.parse(until);
@@ -70,7 +71,7 @@ export function ReportDelivery({
       offset: page * 10
     })
       .then(data => {
-        if (live) show(data);
+        if (live) show(old=>({...data,items:appendRows(old?.items,data.items,page*10,r=>r.id)}));
       })
       .catch(e => {
         if (live) fail(String(e));
@@ -217,7 +218,7 @@ export function ReportDelivery({
           ) : (
             <>
               {!history.total && <p>暂无匹配的推送记录</p>}
-              {history.items.map(r => (
+              {<WindowRows scope="ReportDeliveryhistory.items" estimate={70} rows={history.items} render={r => (
                 <article key={r.id} className='border-b py-3 grid gap-1'>
                   <strong>
                     {titles[r.kind]} · {sources[r.source]}
@@ -256,20 +257,8 @@ export function ReportDelivery({
                     )}
                   </div>
                 </article>
-              ))}
-              {history.total > 10 && (
-                <div className='row'>
-                  <Button disabled={!page} onClick={() => go(page - 1)}>
-                    上一页
-                  </Button>
-                  <span>
-                    第 {page + 1} 页 · 共 {history.total} 条
-                  </span>
-                  <Button disabled={(page + 1) * 10 >= history.total} onClick={() => go(page + 1)}>
-                    下一页
-                  </Button>
-                </div>
-              )}
+              )}/>}
+              {(page+1)*10<history.total && history.items.length>page*10 && <More token={page} load={()=>go(page+1)}/>}
             </>
           )}
         </>

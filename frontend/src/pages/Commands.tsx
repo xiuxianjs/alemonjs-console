@@ -1,3 +1,7 @@
+import { WindowRows } from '@/components/ui/continuous';
+import { WorkspaceEditor } from './WorkspaceEditor';
+import { useWorkspaceValue } from '@/lib/workspaceState';
+import { DirectoryEmpty, DirectoryPane } from './DirectoryPane';
 import { ImageSource } from './InlineImage';
 import { useViewPreference } from './viewPreference';
 import { CopyReply, PasteReply, draftImport, DraftBackup } from './SingleReply';
@@ -12,8 +16,7 @@ import { Field, FieldGroup } from '@/components/ui/field';
 import { Alert } from '@/components/ui/alert';
 import { NativeSelect } from '@/components/ui/native-select';
 import { useChanged } from './drafts';
-import { Collapsible } from '@/components/ui/collapsible';
-import { Empty } from '@/components/ui/empty';
+import { Terminal as EmptyIcon } from 'lucide-preact';
 import { SearchInput } from '@/components/ui/input-group';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useConfirm } from '@/components/ui/alert-dialog';
@@ -28,7 +31,7 @@ import { BlockList } from './BlockList';
 
 import { useMemo, useState } from 'preact/hooks';
 import type { Rule, ReplyBlock } from '@/api/console';
-import { Dialog, Gallery, Upload, useConsole } from './shared';
+import { Gallery, Upload, useConsole } from './shared';
 
 function Editor({ index, close }: { index: number; close: () => void }) {
   const { state, save, busy } = useConsole();
@@ -115,11 +118,9 @@ function Editor({ index, close }: { index: number; close: () => void }) {
             )}
           </Field>
           <CommandScope policy={rule.permission} change={(permission) => patch({ permission })} />
-          <Collapsible open={!!current?.aliases.length || (!!generation && !!rule.aliases.length)} label={<>别名</>}>
             <Field label='其他触发词' description='多个别名用逗号分隔'>
               {(control) => <Input {...control} value={aliases} placeholder='/早上好，/早' onInput={(e) => setAliases(e.currentTarget.value)} />}
             </Field>
-          </Collapsible>
           {generation > 0 && current && rule.trigger.trim() !== current.trigger && (
             <Alert variant='warning' role='status'>恢复配置时请保留原触发词「{current.trigger}」。如需另存，请在新增指令中粘贴。</Alert>
           )}
@@ -184,7 +185,7 @@ function Editor({ index, close }: { index: number; close: () => void }) {
     </>
   );
   return (
-    <Dialog title={index < 0 ? '新增指令' : '编辑指令'} close={guard(close)}>
+    <WorkspaceEditor title={index < 0 ? '新增指令' : '编辑指令'} close={guard(close)}>
       <Allowed action='rules rules-import'>
           <PasteReply open={pasting} toggle={togglePaste} apply={(item, files) => {
             set({ ...item, trigger: rule.trigger.trim() || item.trigger });
@@ -195,7 +196,7 @@ function Editor({ index, close }: { index: number; close: () => void }) {
           }} />
       </Allowed>
       <fieldset className='saving-fields contents' key={generation} disabled={pasting}>{editor}</fieldset>
-    </Dialog>
+    </WorkspaceEditor>
   );
 }
 
@@ -203,7 +204,7 @@ export default function Commands({ initialFilter }: { initialFilter?: string }) 
   const ask = useConfirm();
   const { state, save, busy } = useConsole();
   const [editing, edit] = useState<number | null>(null);
-  const [query, search] = useState('');
+  const [query, search] = useWorkspaceValue<string>('commands.query', '', !initialFilter);
   const [savedFilter, saveFilter] = useViewPreference<string>('commands.filter', ['all','enabled','disabled'], 'all');
   const [filter, updateFilter] = useState(initialFilter || savedFilter);
   function filterBy(next: string) {
@@ -211,10 +212,14 @@ export default function Commands({ initialFilter }: { initialFilter?: string }) 
     saveFilter(next);
   }
   const matches = (s: string) => s.toLowerCase().includes(query.trim().toLowerCase());
-  const rules = state.rules
+  const [scope, setScope] = useWorkspaceValue<string>('commands.scope', '', !initialFilter);
+  const scopes = [['', '全部指令'], ['all', '不限会话'], ['channel', '仅群聊与频道'], ['private', '仅私聊']];
+  const selectedScope = scopes.find(([key]) => key === scope)![1];
+  const candidates = state.rules
     .map((rule, i) => ({ rule, i }))
     .filter(({ rule }) => filter === 'all' || rule.enabled === (filter === 'enabled'))
     .filter(({ rule: r }) => matches([r.trigger, ...r.aliases, r.text, ...(r.blocks?.map(summary) ?? [])].join(' ')));
+  const rules = candidates.filter(({ rule }) => !scope || (rule.permission?.scope ?? 'all') === scope);
   async function batch(enabled: boolean) {
     const visible = new Set(rules.filter(({ rule }) => rule.enabled !== enabled).map(({ i }) => i));
     if (!visible.size) return;
@@ -237,15 +242,26 @@ export default function Commands({ initialFilter }: { initialFilter?: string }) 
     <>
       <ReplyMigration kind='commands' />
       <ReplyWarnings state={state} commandsOnly />
-      <GroupDiagnosis />
-      <div className='row toolbar'>
+      <DirectoryPane title="自定义指令" label="会话范围" current={scope} select={setScope}
+        options={scopes.map(([key, label]) => [key, label, candidates.filter(({rule}) => !key || (rule.permission?.scope ?? 'all') === key).length])}>
         <SearchInput placeholder='搜索触发词、别名或回复内容' value={query} onValueChange={search} />
-        <div className='actions'>
+            <NativeSelect aria-label='自定义指令状态' value={filter} onChange={(e) => filterBy(e.currentTarget.value)}>
+              <option value='all'>全部状态</option>
+              <option value='enabled'>已启用</option>
+              <option value='disabled'>已停用</option>
+            </NativeSelect>
+      </DirectoryPane>
+      <div className='directory-results' hidden={editing !== null}>
+      <div className='row toolbar directory-heading'>
+        <h2>{selectedScope} · {rules.length}</h2>
+        <div className='actions command-actions'>
+          <GroupDiagnosis />
           <CommandTransfer
             visible={rules.map(({ rule }) => rule)}
             imported={() => {
               search('');
               filterBy('all');
+              setScope('');
             }}
           />
           <Allowed action='rules'>
@@ -256,16 +272,7 @@ export default function Commands({ initialFilter }: { initialFilter?: string }) 
         </div>
       </div>
       <Card>
-        <div className='row'>
-          <h2>自定义指令 · {rules.length}</h2>
-          <div className='actions'>
-            <NativeSelect aria-label='自定义指令状态' value={filter} onChange={(e) => filterBy(e.currentTarget.value)}>
-              <option value='all'>全部状态</option>
-              <option value='enabled'>已启用</option>
-              <option value='disabled'>已停用</option>
-            </NativeSelect>
-            {rules.length > 1 && (
-              <>
+        {rules.length > 1 && <div className='actions command-batch'>
                 <Allowed action='rules'>
                   <Button size='sm' disabled={busy || rules.every(({ rule }) => rule.enabled)} onClick={() => batch(true)}>
                     批量启用 · {rules.filter(({ rule }) => !rule.enabled).length}
@@ -276,13 +283,12 @@ export default function Commands({ initialFilter }: { initialFilter?: string }) 
                     批量停用 · {rules.filter(({ rule }) => rule.enabled).length}
                   </Button>
                 </Allowed>
-              </>
-            )}
-          </div>
-        </div>
-        <p>指令和别名在选定的会话范围内精确匹配。群聊包含频道。</p>
-        {!rules.length && <Empty>{query || filter !== 'all' ? '没有匹配的指令' : '新增指令后，可在气泡中添加「指令目录」制作 /帮助。'}</Empty>}
-        {rules.map(({ rule: r, i }) => (
+        </div>}
+
+        {!rules.length && <DirectoryEmpty icon={<EmptyIcon />} title={query || scope || filter !== 'all' ? '没有匹配的指令' : '暂无自定义指令'}>
+          {query || scope || filter !== 'all' ? '试试其他触发词或调整筛选条件。' : '新增指令后，可在气泡中添加「指令目录」制作 /帮助。'}
+        </DirectoryEmpty>}
+        {<WindowRows scope={"Commandsrules:"+(filter+scope+query)} estimate={84} rows={rules} render={({ rule: r, i }) => (
           <Item key={i}>
             <ItemContent>
               <b>{r.trigger}</b> <small>{r.enabled ? '启用' : '停用'}</small>
@@ -331,8 +337,9 @@ export default function Commands({ initialFilter }: { initialFilter?: string }) 
               </Allowed>
             </ItemActions>
           </Item>
-        ))}
+        )}/>}
       </Card>
+      </div>
       {editing !== null && <Editor index={editing} close={() => edit(null)} />}
     </>
   );

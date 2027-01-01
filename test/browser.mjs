@@ -1,3 +1,6 @@
+import { bubbleEditor } from './bubble-editor.mjs';
+import { checkpoint } from './surface-review.mjs';
+import { selectRobot } from './select-robot.mjs';
 import { instance } from './instance.mjs';
 import {withChrome} from './chrome.mjs';
 import assert from 'node:assert/strict';
@@ -39,7 +42,8 @@ try {
   const defaults=await pushCall('getContactSyncReportSchedule',{...a,period:'day',kind:'friends'})
   const scheduled=await pushCall('setContactSyncReportSchedule',{...defaults,enabled:true,retries:0,confirm:true,targets:[{scope:'user',id:'67',sender:{platform:'icqq',botId:'test-offline'}}]})
   await tickReports(scheduled.nextAt)
-  for(let i=0;i<3;i++)await assert.rejects(sync({platform:'icqq',botId:'alert-fixture'},'friends',async()=>{throw Error('ETIMEDOUT mock-private-token')}));
+  await sync(a,'friends',async()=>[{id:'19',name:'柠檬',note:'测试好友'}]);
+  for(let i=0;i<3;i++)await assert.rejects(sync(a,'friends',async()=>{throw Error('ETIMEDOUT mock-private-token')}));
   await sync({platform:'telegram',botId:'stored'},'friends',async()=>[{id:'55',name:'离线示例'}]);
   await sync(a, 'groups', async () => [{ id: '19', name: '测试群', note: '1' }]);
   await sync({ ...a, groupId: '19' }, 'members', async () => [{ id: '16', name: '已同步成员', note: 'member', role: 'member' }]);
@@ -150,27 +154,39 @@ async function verify(page, password, screenshot, entryUrl) {
   if (await page.locator('#credential').count()) throw Error('插件不应重复登录');
   const monitor=page.locator('.robot-monitor');
   await monitor.getByText('事件循环延迟 P99').waitFor();
+  await checkpoint(page, 1, '运营概览');
   await monitor.getByRole('button',{name:'刷新运行状态'}).click();
-  await monitor.locator('summary').click();
-  await monitor.locator('details[open]').waitFor();
+  await monitor.getByRole('button',{name:'账号与应用明细'}).click();
   await monitor.getByText('本分钟处理异常',{exact:true}).waitFor();
+  await checkpoint(page, 29, '账号与应用明细');
+  await page.keyboard.press('Escape');
   const avatar = page.locator('.bot-avatar:visible');
   await avatar.waitFor();
   await avatar.click();
   await page.locator('.client-head .client-popup:visible').waitFor();
+  await checkpoint(page, 30, '机器人账号菜单');
+  const accounts = page.locator('.client-head .robot-options');
+  assert.ok(await accounts.evaluate(el => el.scrollHeight > el.clientHeight));
+  await accounts.locator('button').last().focus();
+  assert.ok(await page.locator('.robot-tools').evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return box.bottom <= el.parentElement.getBoundingClientRect().bottom + 1;
+  }));
   await page.keyboard.press('Escape');
   await page.locator('.client-head .client-popup').waitFor({state:'hidden'});
-  await monitor.locator('summary').click();
+  assert.ok(await page.locator('.client-head summary').evaluate(el => el === document.activeElement));
   const warning=page.getByText(/自动同步异常 · /).first();
   await warning.click();
   await text('查看与处理').first().click();
   const alertDialog=page.getByRole('dialog',{name:'自动同步策略',exact:true});
   await alertDialog.getByText(/平台请求超时/).waitFor();
+  await checkpoint(page, 35, '同步异常处理');
   if((await alertDialog.innerText()).includes('mock-private-token'))throw Error('泄露原始错误');
   await text('确认异常',alertDialog).click();
   await text('已确认本次异常',alertDialog).waitFor();
   await alertDialog.getByRole('button',{name:'关闭'}).click();
   await warning.waitFor({state:'hidden'});
+  await checkpoint(page, 38, '异常确认后顶栏');
   assert.equal(await text('群管中心', page.locator('nav')).count(), 0);
   await nav('群聊管理');
   const manage = name => page.getByRole('button', { name, exact: true }).click();
@@ -179,6 +195,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await page.waitForURL('**/#/moderation?platform=onebot&botId=42&groupId=19');
   await page.reload();
   await text('累计处置').waitFor();
+  await checkpoint(page, 13, '群概览');
   const sections = page.getByRole('group', { name: '群管理功能' });
   assert.deepEqual(await sections.locator('button').allTextContents(), ['群概览','群管理设置','入群申请','成员管理','活跃统计','处置记录']);
   await manage('返回群列表');
@@ -243,6 +260,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await text("本年度暂无发言记录").waitFor();
   await text('预览群周报').click();
   await page.getByAltText('群周报卡片').waitFor();
+  await checkpoint(page, 41, '群周报预览');
   await page.getByLabel('筛选报表类型').selectOption('weekly');
   await page.getByLabel('推送开始时间').fill('2024-01-01T10:00');
   await page.getByLabel('推送结束时间').fill('2023-01-01T10:00');
@@ -274,6 +292,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('入群申请').click();
   await page.getByLabel('筛选记录状态').selectOption('pending');
   await text('同意入群').click();
+  await checkpoint(page, 14, '入群审批');
   await page.getByRole('alertdialog').getByRole('button', { name: '同意入群' }).click();
   await text('已同意').first().waitFor();
   await page.getByLabel('筛选记录状态').selectOption('approved');
@@ -286,7 +305,6 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('修改群名').click();
   await page.getByRole('alertdialog').getByRole('button', { name: '取消' }).click();
   await manage('群管理设置');
-  await text('高级设置').click();
   await text('旧版迁移').click();
   await text('预览当前群').click();
   await page.getByText(/保留本群全部现有规则/).waitFor();
@@ -319,6 +337,7 @@ async function verify(page, password, screenshot, entryUrl) {
   const cardUrl = await page.locator('img[alt="管理卡片预览"]').getAttribute('src');
   const mime = await page.evaluate(async url => (await (await fetch(url)).blob()).type, cardUrl);
   if (mime !== 'image/png') throw Error('管理卡片预览未保留 PNG 格式');
+  await page.keyboard.press('Escape');
   await manage('成员管理');
   await manage('昵称历史');
   await text('查询昵称历史').waitFor();
@@ -329,6 +348,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('已取消清理').waitFor();
   await text('生成清理预览').click();
   await text('确认清理').click();
+  await checkpoint(page, 40, '群清理确认');
   await text('确认移出', page.getByRole('alertdialog')).click();
   await text('16 平台已确认').waitFor();
   await manage('群管理设置');
@@ -337,11 +357,9 @@ async function verify(page, password, screenshot, entryUrl) {
   if (!(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))) throw Error('group center overflow');
   await page.setViewportSize({ width: 1366, height: 840 });
   for (const platform of ['discord', 'kook', 'douyin']) {
-    if (!(await text('手动指定群聊').isVisible())) await text('切换群聊').click();
-    const manual = page.locator('details').filter({ hasText: '手动指定群聊' }).last();
-    if (!(await manual.getByLabel('平台标识').isVisible())) await text('手动指定群聊').click();
-    await manual.getByLabel('平台标识').fill(platform);
-    await manual.getByLabel('机器人 ID').fill('42');
+    await selectRobot(page, JSON.stringify([platform,'42']));
+    await text("切换群聊").click();
+    const manual = page.getByRole("dialog",{name:"切换群聊"});
     await manual.getByLabel('群 ID', { exact: true }).fill('901');
     await text('载入群聊').click();
     await text(platform).first().waitFor();
@@ -376,23 +394,25 @@ async function verify(page, password, screenshot, entryUrl) {
   }
   await nav('好友管理');
   await text('柠檬').first().waitFor();
-  const pickBot=page.getByLabel('选择机器人',{exact:true});
-  await pickBot.selectOption(JSON.stringify(['telegram','stored']));
+  await selectRobot(page,JSON.stringify(['telegram','stored']));
   await text('离线示例').first().waitFor();
   await contactAction('账号状态与同步详情');
-  await text('无远程列表').waitFor();
+  await text('无远程列表').waitFor(); await page.keyboard.press('Escape');
   await page.locator('.contact-menu-trigger').click();
   if(await text('刷新列表').count())throw Error('无远程好友列表时不应展示刷新');
-  await pickBot.selectOption(JSON.stringify(['onebot','42']));
+  await selectRobot(page,JSON.stringify(['onebot','42']));
   await text('柠檬').first().waitFor();
   await contactAction('同步策略');
   const policyDialog=page.getByRole('dialog',{name:'自动同步策略',exact:true});
+  const section = name => policyDialog.getByLabel('同步策略分区').selectOption(name);
+  await section('间隔与重试');
   await policyDialog.getByLabel('同步间隔（秒）',{exact:true}).fill('450');
+  await section('冲突处理');
   await policyDialog.getByLabel('名称冲突',{exact:true}).selectOption('keep');
   await text('保存同步策略',policyDialog).click();
   await text('确认保存',page.getByRole('alertdialog')).click();
   await text('策略已保存',policyDialog).waitFor();
-  await policyDialog.getByText(/主动消息提醒/).click();
+  await section('提醒对象');
   await text('添加提醒对象',policyDialog).click();
   await policyDialog.getByLabel('发送平台 1').selectOption('qq-bot');
   await policyDialog.getByLabel('提醒类型 1').selectOption('direct');
@@ -408,11 +428,13 @@ async function verify(page, password, screenshot, entryUrl) {
   await policyDialog.getByLabel('提醒类型 备用 1-1').selectOption('group');
   await policyDialog.getByLabel('提醒对象 ID 备用 1-1').fill('-123456');
   await policyDialog.getByLabel('提醒对象 ID 1').fill('9876');
+  await section('主动消息提醒');
   await policyDialog.getByLabel('同一轮异常只提醒一次').uncheck();
   await policyDialog.getByLabel('提醒间隔（秒）').fill('300');
   await text('保存通知设置',policyDialog).click();
   await text('确认保存通知',page.getByRole('alertdialog')).click();
   await text('通知设置已保存',policyDialog).waitFor();
+  await section('通知记录');
   await text('测试发送',policyDialog).click();
   await text('确认测试',page.getByRole('alertdialog')).click();
   await text('测试 · 发送失败',policyDialog).waitFor();
@@ -470,11 +492,14 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('保存保留期',policyDialog).click();
   await text('确认保留期',page.getByRole('alertdialog')).click();
   await text('通知保留期已保存',policyDialog).waitFor();
-  await text('定时报表与发送记录',policyDialog).click()
+  await page.keyboard.press('Escape');
+  await section('定时报表与发送记录');
+  const reportSection = name => policyDialog.getByLabel('报表设置分区').selectOption(name);
+  await reportSection('发送记录');
   await text('对象 1 · 发送失败',policyDialog).waitFor()
   const [scheduledFile]=await Promise.all([page.waitForEvent('download'),text('下载 XLSX',policyDialog).click()])
   if(!scheduledFile.suggestedFilename().endsWith('.xlsx'))throw Error('日报快照下载失败')
-  await text('归档与清理 · 日报永久保留',policyDialog).click()
+  await reportSection('归档与清理');
   const [archive]=await Promise.all([page.waitForEvent('download'),text('导出日报归档',policyDialog).click()])
   if(!archive.suggestedFilename().endsWith('.json'))throw Error('归档格式不正确')
   await policyDialog.getByLabel('报表保留天数').fill('90')
@@ -484,17 +509,21 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('清理到期报表',policyDialog).click()
   await text('确认清理报表',page.getByRole('alertdialog')).click()
   await text('已清理 0 份报表',policyDialog).waitFor()
+  await reportSection('发送记录');
   await text('重试此对象',policyDialog).click()
   await text('确认重试',page.getByRole('alertdialog')).click()
   await text('报表已加入重试队列',policyDialog).waitFor()
+  await reportSection('发送计划');
   await policyDialog.getByLabel('报表计划周期').selectOption('week')
   await policyDialog.getByLabel('启用周报').check()
   await policyDialog.getByLabel('报表发送时间').fill('10:25')
   await policyDialog.getByLabel('报表发送星期').selectOption('3')
+  await reportSection('报表接收对象');
   await text('复制已保存的提醒对象',policyDialog).click()
   await text('保存周报计划',policyDialog).click()
   await text('确认保存计划',page.getByRole('alertdialog')).click()
   await text('周报计划已保存',policyDialog).waitFor()
+  await reportSection('发送计划');
   await policyDialog.getByLabel('报表计划周期').selectOption('month')
   await text('保存月报计划',policyDialog).waitFor()
   await policyDialog.getByLabel('报表计划周期').selectOption('week')
@@ -503,18 +532,20 @@ async function verify(page, password, screenshot, entryUrl) {
   await policyDialog.getByRole('button',{name:'关闭'}).click();
   await contactAction('同步策略');
   await policyDialog.getByText(/每 450 秒/).waitFor();
-  await policyDialog.getByText(/主动消息提醒/).click();
+  await section('提醒对象');
   if(await policyDialog.getByLabel('发送账号 1').inputValue()!=='456'||await policyDialog.getByLabel('提醒对象 ID 备用 1-1').inputValue()!=='-123456'||await policyDialog.getByLabel('发送平台 备用 1-1').inputValue()!=='telegram')throw Error('跨平台备用账号未持久化');
   if(await policyDialog.getByLabel('提醒对象 ID 1').inputValue()!=='9876'||await policyDialog.getByLabel('提醒间隔（秒）').inputValue()!=='300')throw Error('通知设置未持久化');
   await policyDialog.getByRole('button',{name:'关闭'}).click();
   await text('本地资料').first().click();
   const profile = page.getByRole('dialog', {name:'本地资料',exact:true});
   await profile.getByLabel('本地备注',{exact:true}).fill('独立本地备注');
+  await checkpoint(page, 9, '本地资料');
   await text('保存本地资料',profile).click();
   await page.getByText(/独立本地备注/).first().waitFor();
   await contactAction('同步差异');
   const differences=page.getByRole('dialog',{name:'同步差异',exact:true});
   await differences.getByLabel('全部备注',{exact:true}).selectOption('platform');
+  await checkpoint(page, 34, '同步差异');
   await text('批量处理（1 项）',differences).click();
   await text('确认处理',page.getByRole('alertdialog')).click();
   await differences.getByText(/当前有 0 条/).waitFor();
@@ -540,13 +571,20 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('成员').first().click();
   const membersDialog = page.getByRole('dialog', { name: '测试群 · 群成员' });
   await text('已同步成员', membersDialog).waitFor();
+  await checkpoint(page, 12, '群成员');
   await membersDialog.getByRole('button', { name: '关闭' }).click();
   await nav('好友管理');
   const closePicker = async () => {
     const picker=page.getByRole('dialog',{name:/^(好友|群聊)推送$/});
     if(await picker.isVisible())await picker.getByRole('button',{name:'关闭',exact:true}).first().click();
   };
-  await text('好友推送').click();
+  const openPicker = async name => {
+    await text(name + '管理器').click();
+    const manager = page.getByRole('dialog', {name: name + '管理器', exact: true});
+    await manager.getByRole('checkbox', {name: /^选择对象 /}).first().check();
+    await manager.getByRole('button', {name: /^推送已选/}).click();
+  };
+  await openPicker('好友');
   await text('推送频率').click();
   const rate = page.getByRole('dialog', { name: '推送频率' });
   await rate.getByLabel('最小发送间隔（秒）').fill('0.1');
@@ -581,18 +619,19 @@ async function verify(page, password, screenshot, entryUrl) {
         return y > rect.top && document.elementFromPoint(rect.left + rect.width / 2, y) === el;
       }), '缩放后编辑器输入区被遮挡');
       await page.setViewportSize(original);
+      await checkpoint(page, 31, '气泡编辑器');
     }
     await text('应用气泡', canvas).click();
-    const body = modal.getByLabel('推送正文');
-    if (await body.inputValue() !== '你好') throw Error('气泡未同步至正文');
-    await body.fill('你好！');
-    await text('气泡设计器',modal).click();
+    const body = bubbleEditor(page,modal);
+    if (await body.read() !== '你好') throw Error('气泡未同步至正文');
+    await body.write('你好！');
+    await text('编辑气泡',modal).click();
     if (await canvas.getByLabel('回复文字').inputValue() !== '你好！') throw Error('正文未同步至编辑器');
     await text('取消',canvas).click();
-    await body.fill('你好');
+    await body.write('你好');
     await text('确认' + title, modal).click();
     await page.getByText(/平台已确认发送/).waitFor();
-    await text(i?'群聊推送':'好友推送').click();
+    await openPicker(i ? '群聊' : '好友');
     await page.getByRole('button', { name: i ? /推送给全部群聊/ : /推送给全部好友/ }).click();
     await text('新增气泡', modal).click();
     await canvas.getByRole('textbox', { name: '回复文字' }).fill('全量测试');
@@ -626,15 +665,14 @@ async function verify(page, password, screenshot, entryUrl) {
   if (!(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))) throw Error('mobile overflow');
   await page.setViewportSize({ width: 1366, height: 840 });
   for (const platform of ['discord', 'telegram']) {
-    await page.getByLabel('选择机器人', { exact: true }).selectOption(JSON.stringify([platform, '42']));
+    await selectRobot(page,JSON.stringify([platform, '42']));
     if (platform === 'discord') {
       await contactAction('刷新列表');
       await text('测试群',page.locator('main')).last().waitFor();
       await text('发送群消息').first().click();
       await page.getByLabel('文字频道', { exact: true }).selectOption('501');
     } else {
-      await text('群聊推送').click();
-      await text('指定 ID 发送').click();
+      await contactAction('指定 ID 发送');
       await page.getByLabel('群聊或会话 ID').fill('-822');
       await text('按 ID 发送').click();
     }
@@ -683,10 +721,10 @@ async function verify(page, password, screenshot, entryUrl) {
   });
   await closePicker();
   await nav('消息推送');
-  await page.getByRole('button',{name:'发送记录',exact:true}).click();
+  await page.locator('.task-entry').filter({hasText:'定时发送示例'}).first().click();
   const retry = text('重试失败目标（1）').first();
-  const mail = page.locator('details').filter({hasText:'定时发送示例'}).first();
-  await mail.locator('summary').first().click();
+  const mail = page.locator('.task-receipt').filter({hasText:'定时发送示例'}).first();
+  await mail.waitFor();
   await text('定时发送示例', mail).first().waitFor();
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {configurable:true,value:undefined}));
   await text('复制消息',mail).click();
@@ -695,7 +733,7 @@ async function verify(page, password, screenshot, entryUrl) {
   assert.equal(copied.type,'alemonjs.message');
   assert.equal(copied.blocks[0].text,'定时发送示例');
   assert.equal(await mail.getByText(/^粘贴(消息|配置)$/).count(),0);
-  await text('收起',mail).click();
+  await page.keyboard.press('Escape');
   await mail.getByRole('button',{name:'复制气泡 1'}).click();
   const manualCopy=page.getByRole('dialog',{name:'复制气泡配置'});
   assert.equal(JSON.parse(await manualCopy.getByLabel('气泡配置文本').inputValue()).blocks[0].text,'定时发送示例');
@@ -704,8 +742,10 @@ async function verify(page, password, screenshot, entryUrl) {
   await page.getByLabel('模板名称').fill('定时记录收藏');
   await page.getByRole('button',{name:'保存模板'}).click();
   await mail.getByText('已收藏「定时记录收藏」').waitFor();
+  await mail.getByRole('button',{name:'查看回执'}).click();
   await mail.getByLabel('搜索发送对象').fill('-992');
-  assert.equal(await mail.getByText(/群聊 · -991/).count(), 0);
+  assert.equal(await mail.locator('.mail-details').getByText(/群聊 · -991/).count(), 0);
+  assert.equal(await mail.locator('.mail-envelope').getByText(/群聊 · -991/).count(), 1);
   await mail.getByLabel('搜索发送对象').fill('');
   await retry.click();
   const prompt = page.getByRole('alertdialog');
@@ -717,6 +757,7 @@ async function verify(page, password, screenshot, entryUrl) {
   const uncertainRetry = text('核实后重试').first();
   await uncertainRetry.click();
   await prompt.getByRole('button', {name:'取消',exact:true}).waitFor();
+  await checkpoint(page, 18, '回执不明重试确认');
   assert.ok(await prompt.getByRole('button', {name:'取消',exact:true}).evaluate(el => document.activeElement === el));
   for (const [key, label] of [['Tab','确认重试'], ['Tab','取消'], ['Shift+Tab','确认重试'], ['Shift+Tab','取消']]) {
     await page.keyboard.press(key);
@@ -743,29 +784,30 @@ async function verify(page, password, screenshot, entryUrl) {
   assert.equal(retries[2].index, 0);
   assert.equal(retries[2].acceptDuplicateRisk, false);
   await page.unroute('**/api/push');
-  await text('刷新记录').click();
-  await text('已定时').first().waitFor();
-  await page.locator('details[open] > summary').first().click();
-  await text('已定时').first().waitFor();
+  await page.getByRole('button',{name:'刷新记录', exact:true}).click();
+  await text('已定时').filter({visible:true}).first().waitFor();
+  if(await text('查看回执').isVisible()) await text('查看回执').click();
+  await page.locator('.task-receipt').getByText('发送对象',{exact:true}).waitFor();
+  await text('已定时').filter({visible:true}).first().waitFor();
   await page.route('**/api/push', route => route.fulfill({status:503,json:{message:'模拟读取异常'}}), {times:1});
-  await text('刷新记录').click();
+  await page.getByRole('button',{name:'刷新记录', exact:true}).click();
   await page.getByText(/模拟读取异常/).waitFor();
-  await text('刷新记录').click();
+  await page.getByRole('button',{name:'刷新记录', exact:true}).click();
   await text('记录已刷新').waitFor();
   assert.equal(await page.getByText(/模拟读取异常/).count(), 0);
-  await text('已定时').first().click();
-  await text('取消此目标', page.locator('details[open]')).first().click();
+  await page.locator('.task-receipt').getByRole('button', { name: '重置对象筛选' }).click();
+  await text('取消此目标', page.locator('.task-receipt')).first().click();
   const confirmation = page.getByRole('alertdialog');
   await confirmation.getByText(/群聊 · -991/).waitFor();
   await text('取消', confirmation).click();
   await confirmation.waitFor({state:'hidden'});
-  await text('取消剩余推送', page.locator('details[open]')).click();
+  await text('取消剩余推送', page.locator('.task-receipt')).click();
   await confirmation.getByText(/可取消目标 2 个/).waitFor();
   await text('确认取消', page.getByRole('alertdialog')).click();
   await text('已取消').first().waitFor();
   await page.getByRole('main').getByRole('button',{name:/^返回/}).first().click();
   await nav('好友管理');
-  await pickBot.selectOption(JSON.stringify(['telegram','42']));
+  await selectRobot(page,JSON.stringify(['telegram','42']));
   await text('好友管理器').click();
   await text('批量识别 ID').click();
   await page.getByLabel('批量 ID', { exact: true }).fill('99888，-99889 99888');
@@ -776,7 +818,7 @@ async function verify(page, password, screenshot, entryUrl) {
   const friendManager=page.getByRole('dialog',{name:'好友管理器',exact:true});
   if(await friendManager.isVisible())await friendManager.getByRole('button',{name:'关闭管理器',exact:true}).first().click();
   await nav('群聊管理');
-  await pickBot.selectOption(JSON.stringify(['telegram','42']));
+  await selectRobot(page,JSON.stringify(['telegram','42']));
   await text('-99889').first().waitFor();
   if(!await text('名单导入导出').isVisible())await text('群聊管理器').click();
   await text('名单导入导出').click();
@@ -889,8 +931,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await page.getByRole('main',{name:'聊天室',exact:true}).waitFor();
   await page.locator('nav .links').waitFor();
   assert.equal(await page.getByRole('button',{name:'选择会话',exact:true}).count(),0);
-  await page.locator('.live-chat-card select[aria-label="选择机器人"]:enabled').waitFor({timeout:12000});
-  await page.getByLabel('选择机器人',{exact:true}).selectOption(JSON.stringify(['onebot','42']));
+  await selectRobot(page,JSON.stringify(['onebot','42']));
   await page.getByRole('complementary',{name:'当前页会话'}).getByText('会话群聊',{exact:true}).click();
   await text('网页关闭期间收到的群消息').waitFor();
   assert.equal(await text('网页关闭期间收到的群消息').count(),1);
@@ -906,6 +947,7 @@ async function verify(page, password, screenshot, entryUrl) {
   });
   await page.getByRole('button',{name:'上传并附加'}).click();
   await page.locator('.chat-attached img').evaluate(img=>img.decode());
+  await checkpoint(page, 4, '粘贴图片预览');
   await page.locator('.chat-attached [aria-label="移除图片"]').click();
   assert.equal(await composer.inputValue(),'');
   await text('网页关闭期间收到的群消息').click({button:'right'});
@@ -913,12 +955,20 @@ async function verify(page, password, screenshot, entryUrl) {
   const chatHistory=page.getByRole('dialog',{name:'发送群消息',exact:true});
   const fromChat=JSON.parse(await chatHistory.getByLabel('消息配置文本').inputValue());
   assert.deepEqual(fromChat.blocks,[{type:'text',text:'网页关闭期间收到的群消息'}]);
+  await page.keyboard.press('Escape');
   await chatHistory.getByRole('button',{name:'关闭',exact:true}).click();
   await composer.fill('保留草稿 🙂');
   await page.setViewportSize({width:390,height:790});
-  await page.locator('.chat-editor [aria-label="粘贴配置"]').click();
+  await page.evaluate(() => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const pasteTool = page.locator('.chat-editor [aria-label="粘贴配置"]');
+  if (await pasteTool.isVisible()) await pasteTool.click();
+  else {
+    await page.getByRole('button',{name:'更多消息工具'}).click();
+    await page.getByRole('menu',{name:'更多消息工具'}).getByText('粘贴配置',{exact:true}).click();
+  }
   const reuseChat=page.getByRole('dialog',{name:'发送群消息',exact:true});
-  assert.equal(await reuseChat.getByLabel('推送正文').inputValue(),'保留草稿 🙂');
+  assert.equal(await bubbleEditor(page,reuseChat).read(),'保留草稿 🙂');
+  await reuseChat.getByLabel('消息配置文本').waitFor(); await page.keyboard.press('Escape');
   await reuseChat.getByRole('button',{name:'选择模板'}).click();
   await page.getByRole('button',{name:'使用全部 · 1 个气泡'}).click();
   await reuseChat.locator('.reuse-preview').getByText('定时发送示例').waitFor();
@@ -926,6 +976,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await reuseChat.getByLabel('消息配置文本').fill(JSON.stringify([{type:'text',text:'追加草稿'}]));
   await reuseChat.getByRole('button',{name:'追加气泡'}).click();
   await reuseChat.getByRole('button',{name:'复制气泡 2'}).waitFor();
+  await checkpoint(page, 36, '消息配置追加');
   assert.ok(await reuseChat.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   await reuseChat.getByRole('button',{name:'关闭',exact:true}).click();
   await page.getByRole('button',{name:'放弃修改'}).click();
@@ -951,6 +1002,10 @@ async function verify(page, password, screenshot, entryUrl) {
       visualViewport.dispatchEvent(new Event('resize'));
     });
     await checkComposer();
+    await page.waitForFunction(() => {
+      const tools = document.querySelector('.chat-editor .chat-tools');
+      return tools && tools.scrollWidth <= tools.clientWidth + 1;
+    });
   } finally {
     await page.evaluate(() => {
       delete visualViewport.height;
@@ -961,12 +1016,30 @@ async function verify(page, password, screenshot, entryUrl) {
   for (const [width, height] of [[844, 212], [568, 180], [320, 480], [390, 790]]) {
     await page.setViewportSize({width, height});
     await checkComposer();
+    await page.waitForFunction(() => {
+      const tools = document.querySelector('.chat-editor .chat-tools');
+      return tools && tools.scrollWidth <= tools.clientWidth + 1;
+    });
+    if (width === 320) {
+      await page.getByRole('button', {name:'更多消息工具'}).click();
+      await page.getByRole('menu').getByText('粘贴配置',{exact:true}).waitFor();
+      await page.keyboard.press('Escape');
+    }
   }
   await page.getByRole('button',{name:'返回会话列表',exact:true}).click();
   await side.waitFor();
+  await checkpoint(page, 2, '移动会话列表');
   assert.equal(await page.getByRole('log').count(),0);
   await side.locator('.chat-room[aria-pressed="true"]').click();
   await composer.waitFor();
+  await checkpoint(page, 3, '移动会话草稿');
+  const moreTools = page.getByRole('button',{name:'更多消息工具'});
+  await moreTools.click();
+  const toolsMenu = page.getByRole('menu',{name:'更多消息工具'});
+  await toolsMenu.getByText('气泡设计器',{exact:true}).waitFor();
+  assert.ok(await toolsMenu.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await page.keyboard.press('Escape');
+  assert.ok(await moreTools.evaluate(el=>document.activeElement === el));
   assert.equal(await composer.inputValue(),'保留草稿 🙂');
   await composer.fill('');
   await page.setViewportSize({width:1366,height:840});
@@ -1025,18 +1098,23 @@ async function verify(page, password, screenshot, entryUrl) {
   const promptMute = page.getByRole('alertdialog');
   await promptMute.getByText(/777.*333/).waitFor();
   await promptMute.getByRole('button',{name:'取消'}).click();
-  await page.getByText('管理成员',{exact:true}).click();
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await page.getByLabel('搜索群成员',{exact:true}).fill('');
   await chatButton('返回群详情').click();
   await page.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).click();
   await chatButton('表情').click();
   await page.getByRole('dialog',{name:'表情面板'}).getByRole('button',{name:'收藏图片'}).click();
+  assert.ok(await page.locator('.qq-emote-tabs').evaluate(row =>
+    [row, ...row.querySelectorAll('button')].every(el => el.scrollWidth <= el.clientWidth + 1)
+  ), '表情面板的标签应完整显示');
+  await checkpoint(page, 5, '收藏表情');
   await page.keyboard.press('Escape');
   await page.getByRole('dialog',{name:'表情面板'}).waitFor({state:'hidden'});
   await chatButton('会话资料').click();
   await chatButton('置顶会话').click();
   await chatButton('取消置顶').waitFor();
+  await checkpoint(page, 8, '会话资料和置顶');
   await page.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).click();
   await side.getByLabel('已置顶').waitFor();
   await chatButton('收藏消息').first().click();
@@ -1045,6 +1123,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await chatButton('取消收藏').first().click();
   await chatButton('回到最新消息').click();
   await chatButton('测试成员 的成员操作').first().click();
+  await checkpoint(page, 37, '成员操作');
   await page.getByRole('dialog').getByRole('button',{name:'提及成员'}).click();
   await chatButton('取消提及').click();
   await composer.press('@');
@@ -1061,13 +1140,19 @@ async function verify(page, password, screenshot, entryUrl) {
   await page.getByRole('button',{name:'聊天记录', exact:true}).click();
   const records = page.getByLabel('搜索聊天记录',{exact:true});
   await chatButton('筛选').click();
+  await checkpoint(page, 7, '历史筛选');
   await page.getByLabel('消息方向').selectOption('mine');
+  await chatButton('应用筛选').click();
   await page.getByRole('dialog').getByText('未找到匹配的消息',{exact:true}).waitFor();
+  await chatButton('筛选').click();
   await page.getByLabel('消息方向').selectOption('others');
+  await chatButton('应用筛选').click();
   await records.fill('网页关闭期间');
   await page.getByRole('dialog').getByText('网页关闭期间收到的群消息',{exact:true}).waitFor();
+  await checkpoint(page, 6, '历史查询');
   await page.getByRole('button',{name:'定位到原消息',exact:true}).first().click();
   await page.getByRole('log').locator('article.chat-hit').waitFor();
+  await checkpoint(page, 39, '定位原消息');
   await chatButton('聊天记录').click();
   await records.fill('私聊隔离测试');
   await page.getByText('未找到匹配的消息',{exact:true}).waitFor();
@@ -1128,7 +1213,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await infoDialog.getByRole('button',{name:'关闭',exact:true}).click();
   assert.equal(app.fixture.sends.pop().group, '777');
   for(const [name,title,platform] of [['会话好友','发送私信'],['会话群聊','发送群消息'],['频道会话','发送群消息','discord'],['话题会话','发送群消息','zulip'],['QQ好友会话','发送私信','qq-bot'],['QQ普通群','发送群消息','qq-bot'],['QQ文字频道','发送群消息','qq-bot'],['QQ频道私信','发送私信','qq-bot']]){
-    if(platform)await page.getByLabel('选择机器人',{exact:true}).selectOption(JSON.stringify([platform,'42']));
+    if(platform)await selectRobot(page,JSON.stringify([platform,'42']));
     if(platform==='zulip'){
       await side.getByText('旧版会话',{exact:true}).waitFor();
       await side.getByRole('button',{name:'更多操作 · 旧版会话'}).click();
@@ -1148,11 +1233,11 @@ async function verify(page, password, screenshot, entryUrl) {
     await page.getByRole('button',{name:'关闭发送提示',exact:true}).click();
   }
   await nav('自动化工作流');
-  await text('全部归档').click();
+  await text('历史归档').click();
   await text('全部工作流（含已删除任务）').waitFor();
   await page.getByLabel('归档状态').selectOption('success');
   await text('返回实时记录').click();
-  await text('执行记录').click();
+  await text('运行记录').click();
   await text('查看历史归档').click();
   await page.getByLabel('归档状态').selectOption('failed');
   await text('返回实时记录').click();
@@ -1161,13 +1246,13 @@ async function verify(page, password, screenshot, entryUrl) {
   await nav('数据分析');
   await page.getByText(/模拟账号列表加载失败/).waitFor();
   await text('重试读取账号').click();
+  await selectRobot(page,JSON.stringify(['onebot','42']));
   await text('每日消息量 · UTC').waitFor();
   await text('指令统计').click();
   await text('/sample').waitFor();
   await text('完成 1').waitFor();
   await text('匹配 22 / 22 项').waitFor();
-  await text('下一页', page.getByRole('navigation',{name:'分页'})).click();
-  assert.match(await page.getByRole('navigation',{name:'分页'}).getByRole('status').ariaSnapshot(), /第\s*2\s*页，共\s*2\s*页/);
+  assert.equal(await page.locator('article').filter({hasText:'完成'}).count(),22);
   const searchCommand = page.getByLabel('搜索指令或应用');
   await searchCommand.fill('SAMPLE');
   await text('/sample').waitFor();

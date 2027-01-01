@@ -1,7 +1,9 @@
+import { WindowRows } from '@/components/ui/continuous';
 import { Loading } from '@/components/ui/skeleton';
 import { useEffect, useState } from 'preact/hooks';
 import { admin } from '@/api/console';
 import { Button } from '@/components/ui/button';
+import { NativeSelect } from '@/components/ui/native-select';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useConfirm } from '@/components/ui/alert-dialog';
@@ -13,11 +15,31 @@ type Options = { account: Account; close: () => void };
 function toggle(values: string[], id: string) {
   return values.includes(id) ? values.filter((v) => v !== id) : [...values, id];
 }
-export function RateDialog({ account, close }: Options) {
+// Manual examples only. No account matching or persisted preset IDs.
+const rateExamples = [
+  { intervalMs: 3000, perMinute: 20, hint: '低频通知，例如 IRC。先确认所在网络的发言规则。' },
+  { intervalMs: 2400, perMinute: 25, hint: '小批量通知，例如未认证或认证状态未知的 QQ 机器人单聊、群聊。' },
+  { intervalMs: 2000, perMinute: 30, hint: '间隔播报，例如 Twitch 普通账号、黑盒语音已授权频道。' },
+  { intervalMs: 1250, perMinute: 48, hint: '分散到多个会话，例如已认证 QQ 机器人群聊。不要连续发往同一群。' },
+  { intervalMs: 1000, perMinute: 60, hint: '常规通知，例如钉钉企业机器人、Matrix。客服消息还需核实互动窗口和余额。' },
+  { intervalMs: 500, perMinute: 120, hint: '跨会话通知，例如 KOOK、Mattermost、Zulip、企业微信。单会话及上传另有限制。' },
+  { intervalMs: 250, perMinute: 240, hint: '多会话分发，例如 Slack、Messenger、Instagram。先确认会话权限和时间窗口。' },
+  { intervalMs: 125, perMinute: 480, hint: '多对象单聊，例如已认证 QQ 机器人私聊、Teams。QQ 群聊或未认证账号不适用。' },
+  { intervalMs: 100, perMinute: 600, hint: '跨会话分发，例如飞书、Discord、Google Chat、WhatsApp。请核对同一目标的限制。' },
+  { intervalMs: 50, perMinute: 1200, hint: '大批量分发，例如 Telegram、LINE。先核对对象授权和剩余额度。' }
+];
+
+export function RateDialog(props: Options) {
+  return <AccountRateDialog key={JSON.stringify([props.account.platform, props.account.botId])} {...props} />;
+}
+
+function AccountRateDialog({ account, close }: Options) {
   const { sessionId, can } = useConsole();
   const [rate, set] = useState<PushRate>();
   const [error, fail] = useState('');
   const [busy, lock] = useState(false);
+  const [preview, choose] = useState('');
+  const example = rateExamples.find(item => String(item.perMinute) === preview);
   const [seconds, interval] = useState('');
   const [limit, maximum] = useState('');
   const [attempt, retry] = useState(0);
@@ -66,6 +88,30 @@ export function RateDialog({ account, close }: Options) {
         {!rate && error && <Button variant='outline' onClick={() => retry(n=>n+1)}>重新读取频率</Button>}
         {rate && (
           <fieldset disabled={busy || !can('push.manageRate')} className='stack min-w-0'>
+            {can('push.manageRate') && (
+              <div className='grid min-w-0 gap-2'>
+                <div className='flex items-center gap-2'>
+                  <NativeSelect className='min-w-0 flex-1' aria-label='参考方案' value={preview}
+                    onChange={e => choose(e.currentTarget.value)}>
+                    <option value=''>查看参考方案（可选）</option>
+                    {rateExamples.map(item => (
+                      <option key={item.perMinute} value={String(item.perMinute)}>
+                        {item.intervalMs / 1000} 秒 · 每分钟 {item.perMinute} 次
+                      </option>
+                    ))}
+                  </NativeSelect>
+                  <Button type='button' variant='outline' disabled={!example} onClick={() => {
+                    if (!example) return;
+                    interval(String(example.intervalMs / 1000));
+                    maximum(String(example.perMinute));
+                    choose('');
+                  }}>填入参数</Button>
+                </div>
+                <small aria-live='polite'>{example
+                  ? '适用参考 · ' + example.hint
+                  : '方案仅供参考，选择后可预览。填入参数后仍可修改，保存才生效。'}</small>
+              </div>
+            )}
             <label>
               最小发送间隔（秒）
               <Input
@@ -95,7 +141,7 @@ export function RateDialog({ account, close }: Options) {
               />
             </label>
             <small id="push-limit-note" className={invalidLimit ? "warn" : ""}>请输入 0 至 6000 之间的整数。</small>
-            <small>0 表示关闭对应限制。队列每秒轮询一次，实际间隔可能更长。保存后对待发送内容生效。</small>
+            <small>0 关闭对应限制。频率是上限，当前队列每秒最多启动一个目标。保存会影响本账号待发送的消息。</small>
             {can('push.manageRate') && (
               <Button onClick={save} disabled={invalidSeconds || invalidLimit}>
                 保存频率
@@ -119,8 +165,7 @@ function Selector({
   change: (ids: string[]) => void;
   label: string;
 }) {
-  const [query, search] = useState(''),
-    [limit, more] = useState(50);
+  const [query, search] = useState('');
   const [onlySelected, review] = useState(false);
   const ids = new Set(selected);
   const term = query.trim().toLowerCase();
@@ -134,7 +179,7 @@ function Selector({
           {label} · {selected.length}
         </b>
         <label className='flex min-h-9 items-center gap-2'>
-          <Checkbox checked={onlySelected} onInput={() => { review(!onlySelected); more(50); }} />
+          <Checkbox checked={onlySelected} onInput={() => { review(!onlySelected);  }} />
           仅看已选
         </label>
         <Button size='sm' variant='outline' disabled={!matches.length || onlySelected}
@@ -155,26 +200,22 @@ function Selector({
         value={query}
         onInput={(e) => {
           search(e.currentTarget.value);
-          more(50);
+
         }}
       />
       <small role='status'>
-        匹配 {matches.length} 个，已显示 {Math.min(matches.length, limit)} 个
+        匹配 {matches.length} 个
         {!!outside.length && '，当前结果外已选 ' + outside.length + ' 个'}
       </small>
       <div className='max-h-52 overflow-y-auto'>
-        {matches.slice(0, limit).map((x) => (
+        {<WindowRows scope={"PushAudiencematches:"+(query)} estimate={43} rows={matches} render={(x) => (
           <label key={x.id} className='flex items-center gap-2 border-b py-2 break-all'>
             <Checkbox checked={ids.has(x.id)} onInput={() => change(toggle(selected, x.id))} />
             {x.name} · {x.id}
           </label>
-        ))}
+        )}/>}
         {!matches.length && <small>没有匹配对象</small>}
-        {matches.length > limit && (
-          <Button variant='outline' onClick={() => more(limit + 50)}>
-            显示更多
-          </Button>
-        )}
+
       </div>
     </div>
   );

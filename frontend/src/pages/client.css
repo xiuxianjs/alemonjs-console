@@ -362,49 +362,99 @@
     background: var(--client-nav);
     gap: 8px;
   }
-  .client > nav[data-state='collapsed'] [data-slot='sidebar-header'] {
-    order: 5;
+  /* The rail keeps the same row geometry in both modes. */
+  .shell.client > nav {
+    min-width: 0;
+    overflow: hidden;
+    padding: 8px 10px;
+    gap: 4px;
   }
-  .client > nav[data-state='collapsed'] .brand,
-  .client > nav[data-state='collapsed'] > small {
-    display: none;
-  }
-  .client > nav[data-state='collapsed'] .links {
+  .shell.client > nav .sidebar-actions {
+    flex: none;
     display: flex;
     flex-direction: column;
-    gap: 7px;
-    align-items: center;
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    scrollbar-width: none;
+    border-top: 1px solid var(--rail);
+    padding-top: 4px;
   }
-  .client > nav[data-state='collapsed'] .links section {
-    display: contents;
+  .shell.client > nav .sidebar-actions .theme {
+    width: 100%;
   }
-  .client > nav[data-state='collapsed'] .links button {
-    margin: 0;
-    position: relative;
-    width: 40px;
-    min-height: 40px;
-    border-radius: 11px;
+  .shell.client > nav .sidebar-actions .theme button::after {
+    content: attr(aria-label);
     flex: none;
   }
-  .client > nav[data-state='collapsed'] .links button svg {
-    width: 21px;
-    height: 21px;
-    stroke-width: 1.75;
+  .shell.client > nav .links {
+    min-height: 0;
+    padding: 0;
+    overflow: hidden auto;
+    scrollbar-width: none;
+    overscroll-behavior: contain;
   }
-  .client > nav[data-state='collapsed'] .links button span {
+  .shell.client > nav .links section {
+    border: none;
+    padding: 0;
+    margin: 0;
+  }
+  .shell.client > nav .links section + section {
+    position: relative;
+    padding-top: 26px;
+  }
+  .shell.client > nav .links section + section::before {
+    content: '';
+    position: absolute;
+    left: 10px;
+    top: 13px;
+    width: 20px;
+    height: 1px;
+    background: var(--rail);
+    opacity: 0;
+  }
+  .shell.client > nav .links section + section small {
     display: block;
     position: absolute;
-    inset: 0;
-    opacity: 0;
-    overflow: hidden;
+    top: 0;
+    left: 0;
+    line-height: 26px;
+    margin: 0;
+    padding-left: 10px;
   }
-  .client [data-route='13'] {
-    order: 10;
-    margin-top: auto !important;
+  .shell.client > nav .links section:first-child small {
+    display: none;
+  }
+  .shell.client > nav .sidebar-actions button,
+  .shell.client > nav .links button,
+  .shell.client > nav .client-more summary {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    width: 100%;
+    height: clamp(32px, calc((100dvh - 190px) / 14), 38px);
+    min-height: 32px;
+    font-size: 14px;
+    font-weight: 500;
+    padding: 0 10px;
+    margin: 0;
+    gap: 10px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .shell.client > nav :is(.sidebar-actions button, .links button, .client-more summary) svg {
+    width: 20px;
+    height: 20px;
+    flex: none;
+    stroke-width: 1.75;
+  }
+  .shell.client > nav :is(.sidebar-trigger span, .links button span, .links small, .client-more summary span) {
+    white-space: nowrap;
+    flex: none;
+  }
+  .shell.client > nav[data-state='collapsed'] .theme button::after,
+  .shell.client > nav[data-state='collapsed'] :is(.sidebar-trigger span, .links button span, .links section + section small, .client-more summary span) {
+    display: block;
+    opacity: 0;
+  }
+  .shell.client > nav[data-state='collapsed'] .links section + section::before {
+    opacity: 1;
   }
   .client > main {
     grid-area: 2/3;
@@ -416,16 +466,8 @@
     overflow: auto;
     scrollbar-width: thin;
   }
-  .client:has(> main > :is(.live-chat-card, .contact-layout)) > .client-head {
-    grid-column: 1;
-    justify-content: center;
-    padding: 0;
-  }
-  .client:has(> main > :is(.live-chat-card, .contact-layout)) > .client-head > :is(details, .client-health) {
-    display: none;
-  }
   .shell.client > main:has(> :is(.live-chat-card, .contact-layout)) {
-    grid-row: 1/3;
+    grid-row: 2;
     padding: 0;
     height: 100%;
     overflow: hidden;
@@ -677,9 +719,6 @@
   }
 }
 @media (min-width: 961px) {
-  .shell.client > nav[data-state='collapsed'] [data-slot='sidebar-header'] {
-    display: none;
-  }
   .client-more {
     position: relative;
   }
@@ -702,7 +741,7 @@
   }
   .client-more > div {
     position: fixed;
-    left: 55px;
+    left: var(--rail-width, 62px);
     bottom: 10px;
     z-index: 60;
     background: var(--card);
@@ -1454,22 +1493,11 @@ html .client dialog.console-panel[open]:is(.qq-room-drawer, .qq-room-pop, .qq-hi
   display: grid;
   gap: 8px;
 }
-.client .push-write textarea {
-  background: none;
-  box-shadow: none;
-  border: 0;
-  min-height: 100px;
-  color: inherit;
-  resize: vertical;
-}
 .client .push-shortcuts {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-}
-.client .push-shortcuts button:last-child:not([aria-label]) {
-  margin-left: auto;
 }
 .client .dialog:has(.push-write) .bubble-list {
   border: 1px solid var(--rail);
@@ -1606,5 +1634,34 @@ html .client dialog.console-panel[open]:is(.qq-room-drawer, .qq-room-pop, .qq-hi
   .client .delivery-options label,
   .client .delivery-options > div {
     gap: 6px;
+  }
+}
+
+@property --rail-width {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 62px;
+}
+@media (min-width: 961px) and (prefers-reduced-motion: no-preference) {
+  .shell.client {
+    transition: --rail-width 180ms cubic-bezier(.2, .75, .3, 1);
+  }
+  .shell.client > nav .sidebar-actions .theme button::after,
+  .shell.client > nav :is(.sidebar-trigger span, .links button span, .links small, .client-more summary span),
+  .shell.client > nav .links section + section::before {
+    transition: opacity 90ms ease;
+  }
+  .shell.client > nav[data-state='expanded'] .sidebar-actions .theme button::after,
+  .shell.client > nav[data-state='expanded'] :is(.sidebar-trigger span, .links button span, .links small, .client-more summary span) {
+    transition-delay: 60ms;
+  }
+}
+
+@media (max-width: 389px) {
+  .client .toolbar .command-actions > button {
+    padding-inline: 7px;
+  }
+  .client .toolbar .command-actions > button > svg {
+    display: none;
   }
 }

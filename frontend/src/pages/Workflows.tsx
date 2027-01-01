@@ -1,4 +1,7 @@
-import {Pane} from './Client';
+import { DetailView } from '@/components/ui/detail-view';
+import { WindowRows, More, appendRows } from '@/components/ui/continuous';
+import { useWorkspaceValue } from '@/lib/workspaceState';
+import {Pane, useAccount} from './Client';
 import { ListChecks } from 'lucide-preact';
 import { TimerLedger } from './TimerLedger';
 import { Allowed } from './shared';
@@ -8,7 +11,7 @@ import { Field, FieldGroup } from '@/components/ui/field';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { useDraft } from './drafts';
-import { Collapsible } from '@/components/ui/collapsible';
+
 import { ToggleGroup } from '@/components/ui/toggle-group';
 import { useConfirm } from '@/components/ui/alert-dialog';
 import { Switch } from '@/components/ui/switch';
@@ -63,12 +66,12 @@ const defaultsFor = (kind: Trigger['kind']) =>
   kind === 'timer'
     ? { name: '每日提醒', steps: [send('早上好，新的一天开始了！')] }
     : { name: 'Webhook 通知', steps: [send('{{payload.text}}')] };
-function draft(timer = false): Workflow {
+function makeDraft(target: Destination, timer = false): Workflow {
   return {
     id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'),
     ...defaultsFor(timer ? 'timer' : 'webhook'),
     enabled: false,
-    trigger: timer ? clock : webhook
+    trigger: { ...(timer ? clock : webhook), target }
   };
 }
 function sample(w: Workflow): FlowSample {
@@ -93,11 +96,10 @@ function Target({ value: v, set }: { value: Destination; set: (v: Destination) =
           </NativeSelect>
         )}
       </Field>
-      {(['platform', 'botId', 'targetId'] as const).map((k) => (
-        <Field key={k} label={fields[k]} required error={!v[k].trim() ? '请填写' + fields[k] : undefined}>
-          {(control) => <Input {...control} placeholder='必填' value={v[k]} onInput={(e) => set({ ...v, [k]: e.currentTarget.value })} />}
-        </Field>
-      ))}
+      <Field label={fields.targetId} required error={!v.targetId.trim() ? '请填写' + fields.targetId : undefined}>
+        {(control) => <Input {...control} placeholder='必填' value={v.targetId} onInput={(e) => set({ ...v, targetId: e.currentTarget.value })} />}
+      </Field>
+      <small>{v.botId ? '发送账号 · ' + v.platform + ' · ' + v.botId : '请先在左上角选择机器人'}</small>
     </FieldGroup>
   );
 }
@@ -161,7 +163,7 @@ function Start({ value: t, set }: { value: Trigger; set: (v: Trigger) => void })
           label='触发器类型'
           value={t.kind}
           items={(['webhook', 'timer'] as const).map((value) => ({ value, label: triggerNames[value] }))}
-          onValueChange={(kind) => set(kind === 'timer' ? clock : webhook)}
+          onValueChange={(kind) => set({ ...(kind === 'timer' ? clock : webhook), target: t.target })}
         />
       </div>
       {t.kind === 'webhook' ? (
@@ -171,6 +173,7 @@ function Start({ value: t, set }: { value: Trigger; set: (v: Trigger) => void })
         </>
       ) : (
         <>
+          <DetailView title="执行时间与日期" label={`执行时间 · ${t.at} · ${t.days.length === 7 ? '每天' : t.days.length ? '每周 ' + t.days.length + ' 天' : '未选日期'}`}>
           <div className='actions'>
             <Input type='time' aria-label='执行时间' value={t.at} onInput={(e) => set({ ...t, at: e.currentTarget.value })} />
             <small>服务器时区 · {state.timezone}</small>
@@ -189,6 +192,7 @@ function Start({ value: t, set }: { value: Trigger; set: (v: Trigger) => void })
               onValueChange={(days) => set({ ...t, days })}
             />
           </div>
+          </DetailView>
           <Target value={t.target} set={(target) => set({ ...t, target })} />
           <small>主动发送需要平台支持。启用前请核对机器人与目标 ID。</small>
         </>
@@ -458,15 +462,22 @@ function Result({ report: r }: { report: FlowReport }) {
 export default function Workflows({initialId}: {initialId?:string}) {
   const ask = useConfirm();
   const { state, sessionId, busy, save, can } = useConsole();
-  const list = state.workflows;
-  const [query, search] = useState('');
+  const {current,account} = useAccount();
+  const draft = (timer = false) => makeDraft(current ? {
+    ...blank, platform: current.Platform, botId: String(current.BotId)
+  } : blank, timer);
+  const belongs = ({trigger:{target}}: Workflow) => !!current &&
+    (target.platform === current.Platform && String(target.botId) === String(current.BotId));
+  const list = state.workflows.filter(belongs);
+  const [query, search] = useWorkspaceValue<string>('workflows.query', '');
   const matching = list.filter((x) =>
     [x.name, triggerNames[x.trigger.kind], x.trigger.kind === 'timer' ? x.trigger.at : '']
       .join(' ')
       .toLowerCase()
       .includes(query.trim().toLowerCase())
   );
-  const [w, edit] = useState(() => list.find(item => item.id === initialId) ?? list[0] ?? draft());
+  const [lastWorkflow, rememberWorkflow] = useWorkspaceValue<string>('workflow.selected', '');
+  const [w, edit] = useState(() => list.find(item => item.id === (initialId || lastWorkflow)) ?? list[0] ?? draft());
   const [input, fill] = useState(() => sample(w));
   const [examples, mock] = useState<Record<string, string>>({});
   const used = state.actions.filter((a) =>
@@ -478,6 +489,8 @@ export default function Workflows({initialId}: {initialId?:string}) {
   type Archive = { page: number; more: boolean; active: boolean; records: FlowReport[] };
   const [archive, setArchive] = useState<Archive & { filter: string; all: boolean }>();
   const [retry, setRetry] = useState<[boolean, number, string, boolean]>();
+  const [stepView, viewSteps] = useState(false);
+  const [simulate, setSimulate] = useState(false);
   const [runs, history] = useState<FlowReport[]>();
   const [error, fail] = useState('');
   const [loading, wait] = useState(false);
@@ -508,6 +521,7 @@ export default function Workflows({initialId}: {initialId?:string}) {
       return;
     request.current++;
     wait(false);
+    if (list.some(item => item.id === next.id) || force) rememberWorkflow(next.id);
     original.current = next;
     triggers.current.clear();
     defaults.current.clear();
@@ -519,6 +533,8 @@ export default function Workflows({initialId}: {initialId?:string}) {
     mark(false);
     setRetry(undefined);
     fail('');
+    setSimulate(false);
+    viewSteps(false);
     history(undefined);
     setArchive(undefined);
     base(state.revision);
@@ -541,10 +557,11 @@ export default function Workflows({initialId}: {initialId?:string}) {
       }))
     )
       return;
-    const next = remove ? list.filter((x) => x.id !== w.id) : saved ? list.map((x) => (x.id === w.id ? w : x)) : [...list, w];
+    const all = state.workflows;
+    const next = remove ? all.filter((x) => x.id !== w.id) : saved ? all.map((x) => (x.id === w.id ? w : x)) : [...all, w];
     const updated = await save('workflows', next);
     if (updated) {
-      select(updated.workflows.find((x) => x.id === w.id) ?? updated.workflows[0] ?? draft(), true);
+      select(updated.workflows.find((x) => x.id === w.id && belongs(x)) ?? updated.workflows.find(belongs) ?? draft(), true);
       base(updated.revision);
     }
   }
@@ -565,17 +582,17 @@ export default function Workflows({initialId}: {initialId?:string}) {
     try {
       if (page > 0) {
         const data = await admin<Archive>(sessionId, 'flow-history', '', {
-          archive: true,
+          archive: true, account,
           ...(all ? { all } : { flowId: w.id }),
           page,
           ...(filter ? { status: filter } : {})
         });
         if (id === request.current) {
           setArchive({ ...data, filter, all });
-          history(data.records);
+          history(old=>appendRows(old,data.records,page===1?0:old?.length??0));
         }
       } else if (realHistory) {
-        const records = await admin<FlowReport[]>(sessionId, 'flow-history', '', {});
+        const records = await admin<FlowReport[]>(sessionId, 'flow-history', '', {account});
         if (id === request.current) {
           setArchive(undefined);
           history(records.filter((r) => r.id === w.id));
@@ -594,55 +611,66 @@ export default function Workflows({initialId}: {initialId?:string}) {
       if (id === request.current) wait(false);
     }
   }
+  if (!current && !state.workflowError) return <p role='status'>请在左上角选择机器人后查看工作流。</p>;
   if (state.workflowError) return <><Alert variant='warning'>{state.workflowError}</Alert><TimerLedger /></>;
   return (
     <div className='wf'>
-      <Pane><fieldset disabled={busy} className="min-w-0 border-0 p-0"><Card className="client-tasks">
+      <Pane><fieldset disabled={busy} aria-label="自动化工作流" className="min-w-0 border-0 p-0"><Card className="client-tasks">
+        {!!list.length && (
+            <div className='actions mb-2'>
+              <SearchInput placeholder='搜索任务、触发方式或时间' value={query} onValueChange={search} />
+              {query && <small role='status'>{matching.length ? '匹配 ' + matching.length + ' 个任务' : '没有匹配的任务'}</small>}
+            </div>
+        )}
         <div className='row'>
           <div>
-            <h2>任务列表</h2>
             <small>
               {list.filter((x) => x.enabled).length} 个运行中 · {list.length} 个已保存
             </small>
           </div>
-          <TimerLedger />
           <Allowed action='workflows'>
-            <div className='actions'>
-              <Button variant='default' onClick={() => select(draft())}>
+            <div className='actions task-create'>
+              <Button onClick={() => select(draft())}>
                 ＋ Webhook
               </Button>
               <Button onClick={() => select(draft(true))}>＋ 定时任务</Button>
             </div>
           </Allowed>
         </div>
+        {!list.length && <small className="task-empty">暂无已保存的任务</small>}
         {!!list.length && (
           <>
-            <div className='actions mt-3'>
-              <SearchInput placeholder='搜索任务、触发方式或时间' value={query} onValueChange={search} />
-              {query && <small role='status'>{matching.length ? '匹配 ' + matching.length + ' 个任务' : '没有匹配的任务'}</small>}
-            </div>
             <div className='actions wfList'>
-              {matching.map((x) => (
+              {<WindowRows scope={"Workflowsmatching:"+(query)} estimate={67} rows={matching} render={(x) => (
                 <Button
                   key={x.id}
                   aria-current={x.id === w.id ? 'true' : undefined}
                   variant={x.id === w.id ? 'selected' : 'outline'}
-                  onClick={() => select(x)}
+                  onClick={() => { if (x.id !== w.id) void select(x); }}
                 >
-                  {x.enabled ? '●' : '○'} {x.name} · {x.trigger.kind === 'timer' ? x.trigger.at : triggerNames[x.trigger.kind]}
+                  <span className="workflow-entry"><b>{x.name}</b>
+                    <small>{x.enabled ? '运行中' : '已停用'} · {x.trigger.kind === 'timer' ? x.trigger.at : triggerNames[x.trigger.kind]}</small>
+                  </span>
                 </Button>
-              ))}
+              )}/>}
             </div>
           </>
         )}
       </Card></fieldset></Pane>
-      <div className="wfBody" data-history={!!runs}>
+      <div className="wfBody" data-history={!!runs} data-simulate={!runs && simulate} data-steps={stepView}>
         <div className="flow-tabs">
-          <button aria-pressed={!runs} onClick={returnToPreview}>编辑流程</button>
+          <button aria-pressed={!runs && !simulate} onClick={()=>{setSimulate(false); returnToPreview();}}>编辑流程</button>
+          <Allowed action="flow-preview"><button aria-pressed={!runs && simulate} onClick={()=>{setSimulate(true); returnToPreview();}}>模拟运行</button></Allowed>
           <Allowed action="flow-history">
             <button aria-pressed={!!runs&&!archive} disabled={loading} onClick={()=>{ if (!runs || archive) void run(true); }}>运行记录</button>
             <button aria-pressed={!!archive} disabled={loading} onClick={()=>{ if (!archive?.all) void run(true,1,'',true); }}>历史归档</button>
           </Allowed>
+          <TimerLedger />
+          {error && <Alert variant="warning"><span>{error}</span>
+            {retry && <Button variant="outline" disabled={loading} onClick={() => run(...retry)}>
+              {retry[0] ? '重新读取记录' : '重新模拟'}
+            </Button>}
+          </Alert>}
         </div>
         <div>
           {!can('workflows') && saved && (
@@ -652,10 +680,9 @@ export default function Workflows({initialId}: {initialId?:string}) {
                 {saved.enabled ? '启用' : '停用'} · {saved.trigger.kind} · {saved.steps.length} 个步骤
               </p>
               {saved.trigger.kind === 'webhook' && <Endpoint key={saved.id} id={saved.id} />}
-              <details>
-                <summary>查看配置</summary>
+              <DetailView title="查看配置">
                 <pre className='whitespace-pre-wrap break-all'>{JSON.stringify(saved, null, 2)}</pre>
-              </details>
+              </DetailView>
             </Card>
           )}
           <Allowed action='workflows'>
@@ -684,6 +711,10 @@ export default function Workflows({initialId}: {initialId?:string}) {
                   另有未保存的触发器设置 · {hidden.join('、')}。切换回对应类型可继续编辑。
                 </p>
               )}
+              <div className="workflow-views" role="group" aria-label="流程内容">
+                <button aria-pressed={!stepView} onClick={()=>viewSteps(false)}>触发条件</button>
+                <button aria-pressed={stepView} onClick={()=>viewSteps(true)}>执行步骤 · {w.steps.length}</button>
+              </div>
               <Start
                 value={w.trigger}
                 set={(trigger) => {
@@ -703,6 +734,7 @@ export default function Workflows({initialId}: {initialId?:string}) {
                 }}
               />
               {w.trigger.kind === 'webhook' && saved?.trigger.kind === 'webhook' && <Endpoint key={w.id} id={w.id} />}
+              <div className="workflow-steps">
               <Actions
                 data={{
                   trigger: w.trigger.kind,
@@ -713,7 +745,7 @@ export default function Workflows({initialId}: {initialId?:string}) {
                 items={w.steps}
                 set={(steps) => change({ steps })}
               />
-              <span className='wfEnd'>结束</span>
+              <span className='wfEnd'>结束</span></div>
             </div>
           </Allowed>
         </div>
@@ -721,20 +753,12 @@ export default function Workflows({initialId}: {initialId?:string}) {
           <Card as='aside'>
             <div className='row'>
               <h2>{runs?'执行详情':'运行检查'}</h2>
-              <Allowed action='flow-history'>
-                <Button disabled={loading} onClick={() => { if (!runs || archive) void run(true); }}>
-                  执行记录
-                </Button>
-                <Button disabled={loading} onClick={() => run(true, 1, '', true)}>
-                  全部归档
-                </Button>
-              </Allowed>
             </div>
             {runs ? (
               <>
                 <div className="actions">
-                  {can('flow-preview') && <Button onClick={returnToPreview}>← 返回模拟</Button>}
-                  <Button disabled={loading} onClick={() => archive ? run(true, archive.page, archive.filter, archive.all) : run(true)}>刷新记录</Button>
+                  {can('flow-preview') && <Button onClick={()=>{setSimulate(true);returnToPreview();}}>← 返回模拟</Button>}
+                  <Button disabled={loading} onClick={() => archive ? run(true, 1, archive.filter, archive.all) : run(true)}>刷新记录</Button>
                 </div>
                 {archive ? (
                   <>
@@ -750,13 +774,7 @@ export default function Workflows({initialId}: {initialId?:string}) {
                         <option value='failed'>运行失败</option>
                         <option value='skipped'>未触发</option>
                       </NativeSelect>
-                      <Button disabled={loading || archive.page === 1} onClick={() => run(true, archive.page - 1, archive.filter, archive.all)}>
-                        上一页
-                      </Button>
-                      <span>第 {archive.page} 页</span>
-                      <Button disabled={loading || !archive.more} onClick={() => run(true, archive.page + 1, archive.filter, archive.all)}>
-                        下一页
-                      </Button>
+
                     </div>
                     <p>{archive.all ? '全部工作流（含已删除任务）' : '当前工作流'}</p>
                     <p>{archive.active ? '保留最近 90 天的执行结果，仅展示步骤状态和耗时。' : '当前未启用归档，仅显示已保存的记录。'}</p>
@@ -770,8 +788,8 @@ export default function Workflows({initialId}: {initialId?:string}) {
                   </Button>
                 )}
                 {!runs.length && <p className="run-empty"><i aria-hidden="true"><ListChecks /></i>暂无实际执行记录</p>}
-                {runs.map((r, i) => (
-                  <Collapsible
+                {<WindowRows scope="Workflowsruns" estimate={70} rows={runs} render={(r, i) => (
+                  <DetailView title="执行详情"
                     key={JSON.stringify([r.id, r.time, i])}
                     label={
                       <>
@@ -780,8 +798,9 @@ export default function Workflows({initialId}: {initialId?:string}) {
                     }
                   >
                     <Result report={r} />
-                  </Collapsible>
-                ))}
+                  </DetailView>
+                )}/>}
+                {archive?.more && <More token={archive.page} paused={loading || !!retry} load={()=>run(true,archive.page+1,archive.filter,archive.all)}/> }
               </>
             ) : (
               can('flow-preview') && (
@@ -822,7 +841,7 @@ export default function Workflows({initialId}: {initialId?:string}) {
                     {loading ? '运行中…' : '▷ 模拟运行'}
                   </Button>
                   {result && <Result report={result} />}
-                  <Collapsible label={<>可用变量</>}>
+                  <DetailView title="可用变量">
                     <p>点击复制，粘贴到消息或插件参数中。result 代表最近一次动作的返回值。</p>
                     <div className='actions'>
                       {Object.keys(fields).map((k) => (
@@ -838,14 +857,10 @@ export default function Workflows({initialId}: {initialId?:string}) {
                         </Button>
                       ))}
                     </div>
-                  </Collapsible>
+                  </DetailView>
                 </>
               )
             )}
-            {error && <Alert variant='warning'>{error}</Alert>}
-            {error && retry && <Button variant='outline' disabled={loading} onClick={() => run(...retry)}>
-              {retry[0] ? '重新读取记录' : '重新模拟'}
-            </Button>}
           </Card>
         )}
       </div>

@@ -1,6 +1,6 @@
 import { clearViewReads } from '@/api/viewReads';
 import { observeViewport } from './viewport';
-import {ClientHeader, OverviewList, Trend, Slot, AccountChoice} from './Client';
+import {ClientHeader, OverviewList, Trend, Slot, AccountChoice, robotDirectory} from './Client';
 import type { Group } from '../../../src/features/groups/rules';
 import { RuntimeStatus } from './RuntimeStatus';
 import { SyncAlerts } from './ContactSyncPolicy';
@@ -37,7 +37,8 @@ import { useVisiblePoll } from './useVisiblePoll';
 type Session = { cardViews: string[]; administrator: boolean; actions: string[]; id: string; remainingMs: number };
 
 import { Toast, type Notice } from '@/components/ui/toast';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { WorkspaceState } from '@/lib/workspaceState';
+import { useMemo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { admin, AdminError, type State } from '@/api/console';
 import { ConsoleContext, SavingFields } from './shared';
 
@@ -143,16 +144,18 @@ function PageBoundary({ name, home, children }: { name: string; home: () => void
   );
 }
 function ConsoleApp() {
+  const [overviewView, setOverviewView] = useState(0);
   const { drafts, allow } = useDraftGuard();
   const [connectionError, setConnectionError] = useState('');
-  const commandView = useRef({ query: '', page: 0 });
+  const commandViews = useRef(new Map<string, { query: string; page: number }>());
   const socialViews = useRef(new Map<string, { bot: string; query: string; page: number; tools?: boolean; focusId?: string }>()).current;
   const [filter, setFilter] = useState('');
   const [recordSettings, openRecords] = useState(0);
   const [roomKey, resetRoom] = useState(0);
   const [host,slot]=useState<HTMLDivElement|null>(null);
   const [account,setAccount]=useState('');
-  const [clientBots,loadBots]=useState<import('@/api/contacts').Bot[]>([]);
+  const [state, update] = useState<State>();
+  const [directoryBots,loadBots]=useState<(import('@/api/contacts').Bot & {seen:number})[]>([]);
   const [room, setRoom] = useState(readGroup);
   const [joinInbox, setJoinInbox] = useState(() => location.hash === '#/requests?type=join');
   const [requested, go] = useState(routeIndex);
@@ -172,11 +175,9 @@ function ConsoleApp() {
   const origin = history.state?.pushOrigin;
   const hasOrigin = Number.isInteger(origin) && origin >= 0 && origin < pages.length && origin !== 1 && allowed(origin);
 
+  const showOverviewList = page === 0 && [1, 5, 10, 11].some(id => allowed(id));
   const availablePages = destinations.filter(item => allowed(item.id) || (item.id === 8 && (allowed(9) || allowed(10) || allowed(11))))
     .map(item => item.id === 8 && !allowed(8) ? { ...item, id: allowed(9) ? 9 : allowed(10) ? 10 : 11 } : item);
-  const shortcuts = [1, 8, 9, 10, 5, 7, 12, 2, 6, 4, 3, 13]
-    .filter(id => allowed(id) && (id !== 9 || !allowed(8)) && (id !== 10 || (!allowed(8) && !allowed(9))))
-    .slice(0, 5);
   useEffect(() => {
     if (session && !allowed(requested)) {
       history.replaceState(null, '', '#/overview');
@@ -184,13 +185,67 @@ function ConsoleApp() {
     }
   }, [session, requested]);
   const sessionId = session?.id ?? '';
+  const workspaces = useMemo(() => new Map<string,Map<string,string | number>>(), [sessionId]);
+  if (!workspaces.has(account)) workspaces.set(account, new Map());
+  const workspace = workspaces.get(account)!;
+  if (!commandViews.current.has(account)) commandViews.current.set(account,{ query:'',page:0 });
+  const workflowBots = useMemo(() => {
+    const bots = new Map<string,(typeof directoryBots)[number]>();
+    for (const workflow of state?.workflows ?? []) {
+      const {platform, botId} = workflow.trigger.target;
+      const key = JSON.stringify([platform, String(botId)]);
+      if (platform && botId && !bots.has(key)) bots.set(key, {
+        Platform:platform, BotId:String(botId), key, state:'offline', features:[], seen:0
+      });
+    }
+    return bots;
+  }, [state?.workflows]);
+  const clientBots = useMemo(() => {
+    const known = new Set(directoryBots.map(b => b.key));
+    return directoryBots.concat([...workflowBots.values()].filter(b => !known.has(b.key)));
+  }, [directoryBots, workflowBots]);
+  const current = clientBots.find(b => b.key === account);
+  const workflows = (state?.workflows ?? []).filter(({trigger:{target}}) =>
+    current && target.platform === current.Platform && String(target.botId) === String(current.BotId));
+  const [directoryRevision, reloadDirectory] = useState(0);
+  const [directoryReady, readyDirectory] = useState(false);
+  const preference = 'console.robot.' + location.pathname;
+  const directoryOwner = useRef('');
+  const access = JSON.stringify([session?.administrator,session?.actions]);
+  useEffect(() => {
+    if (!sessionId) return;
+    let live = true;
+    void robotDirectory(sessionId, can, directoryRevision > 0).then(rows => {
+      if (!live) return;
+      const owner = JSON.stringify([sessionId, access]);
+      const retain = directoryOwner.current === owner;
+      directoryOwner.current = owner;
+      let preferred = '';
+      try { preferred = sessionStorage.getItem(preference) || ''; } catch {}
+      loadBots(previous => rows.map(b => ({...b,seen:b.seen ?? 0})).concat((retain ? previous : []).filter(b => !rows.some(r => r.key === b.key))
+        .map(b => ({...b,state:'offline',features:[]}))));
+      setAccount(old => {
+        const wanted = old || preferred;
+        if (wanted) {
+          const available = rows.some(row => row.key === wanted) || workflowBots.has(wanted);
+          return available || (retain && old) ? wanted : '';
+        }
+        return rows[0]?.key || workflowBots.keys().next().value || '';
+      });
+      readyDirectory(true);
+    });
+    return () => { live=false; };
+  }, [sessionId, online, directoryRevision, access]);
   const active = useRef<Session | undefined>(undefined);
   function reset() {
     showMenu('');
     active.current = undefined;
-    commandView.current = { query: '', page: 0 };
+    commandViews.current.clear();
     socialViews.clear();
     clearViewReads();
+    readyDirectory(false);
+    directoryOwner.current = '';
+    try { sessionStorage.removeItem(preference); } catch {}
     loadBots([]);
     setAccount('');
     pending(false);
@@ -237,7 +292,6 @@ function ConsoleApp() {
     main.current?.focus({ preventScroll: true });
   }, [menu]);
   const toggleNavigation = useCallback((open: boolean) => showMenu(open ? '导航' : ''), []);
-  const [state, update] = useState<State>();
   const [busy, pending] = useState(false);
   const [notices, publish] = useState<Notice[]>([]);
   const sequence = useRef(0);
@@ -274,10 +328,65 @@ function ConsoleApp() {
   useLayoutEffect(() => {
     if (!session) return;
     document.querySelector('nav [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    main.current?.scrollTo(0,0);
+    const panel = main.current;
+    const list = host;
+    const route = 'position.' + page;
+    const y = Number(workspace.get(route) ?? 0);
+    const documentY = Number(workspace.get(route + '.viewport') ?? 0);
+    const offset = Number(workspace.get(route + '.list') ?? 0);
+    panel?.scrollTo(0, 0);
+    list?.scrollTo(0, 0);
     window.scrollTo(0, 0);
-  }, [page, session]);
+    if (!panel) return;
+    // Lazy routes may initially contain only a skeleton.
+    const restore = () => {
+      if (panel.querySelector('.skeleton-page, .workspace-editor')) return;
+      panel.scrollTop = y;
+      if (list) list.scrollTop = offset;
+      if (documentY) window.scrollTo(0, documentY);
+      if (window.scrollY >= documentY - 1 && panel.scrollTop >= y - 1 && (!list || list.scrollTop >= offset - 1)) stop();
+    };
+    const observer = new MutationObserver(restore);
+    const stop = () => observer.disconnect();
+    if (y || offset || documentY) {
+      observer.observe(panel, {subtree:true, childList:true});
+      if (list) observer.observe(list, {subtree:true, childList:true});
+      restore();
+    }
+    const timeout = window.setTimeout(stop, 1800);
+    const remember = () => {
+      if (!panel.querySelector('.workspace-editor, .skeleton-page')) {
+        workspace.set(route, panel.scrollTop);
+        workspace.set(route + '.viewport', window.scrollY);
+      }
+      if (list) workspace.set(route + '.list', list.scrollTop);
+    };
+    window.addEventListener('scroll', remember);
+    panel.addEventListener('scroll', remember);
+    list?.addEventListener('scroll', remember);
+    panel.addEventListener('wheel', stop);
+    panel.addEventListener('touchstart', stop);
+    return () => {
+      stop();
+      clearTimeout(timeout);
+      window.removeEventListener('scroll', remember);
+      panel.removeEventListener('scroll', remember);
+      list?.removeEventListener('scroll', remember);
+      panel.removeEventListener('wheel', stop);
+      panel.removeEventListener('touchstart', stop);
+    };
+  }, [page, workspace, host]);
   const [chatStart, setChatStart] = useState<{key:string;room:import('@/api/contacts').Row}>();
+  async function switchRobot(next: string) {
+    if (busy || next === account || !clientBots.some(b => b.key === next)) return;
+    if (!(await allow('切换机器人'))) return;
+    setChatStart(undefined);
+    setFilter('');
+    setRoom(undefined);
+    if (page === 11) history.replaceState(null, '', groupRoute());
+    try { sessionStorage.setItem(preference, next); } catch {}
+    setAccount(next);
+  }
   async function navigate(i: number, status = '', group?: Group, chat?: typeof chatStart) {
     if (!allowed(i) || (busy && drafts.size)) return;
     if (i !== page && !(await allow())) return;
@@ -376,10 +485,10 @@ function ConsoleApp() {
   return (
     <ConsoleContext.Provider value={{ can, administrator:session.administrator, cardViews: session.cardViews, state, sessionId, busy, save, feedback }}>
       <DraftContext.Provider value={drafts}>
-        <AccountChoice.Provider value={{account,setAccount,bots:clientBots,load:loadBots}}>
+        <AccountChoice.Provider value={{account,current,bots:clientBots,refresh:()=>reloadDirectory(n=>n+1)}}>
         <div className='shell client' data-page={page}
-          data-pane={([0,4,6,12,13].includes(page) || (page===11 && room && !joinInbox)) ? 'reserved' : undefined}>
-          <ClientHeader page={page} online={online} allowed={allowed} go={navigate} account={account} setAccount={setAccount}/>
+          data-pane={(showOverviewList || [2,3,4,6,7,12,13].includes(page) || (page===11 && room && !joinInbox)) ? 'reserved' : undefined}>
+          <ClientHeader key={account} page={page} online={online} allowed={allowed} go={navigate} account={account} setAccount={switchRobot}/>
 
           <Sidebar
             items={availablePages}
@@ -410,6 +519,7 @@ function ConsoleApp() {
           />
 
           <div className="client-slot" ref={slot}/>
+          <WorkspaceState.Provider value={workspace}>
           <Slot.Provider value={host}>
           <main
             ref={main}
@@ -417,7 +527,7 @@ function ConsoleApp() {
             aria-label={pages[page]}
             onFocusIn={(e) => {
               const field = e.target;
-              if (!(field instanceof HTMLElement) || !field.matches('input,textarea,select')) return;
+              if (!(field instanceof HTMLElement) || field.closest('dialog:modal') || !field.matches('input,textarea,select')) return;
               const bar = e.currentTarget.querySelector('.saveBar');
               if (bar)
                 requestAnimationFrame(() => {
@@ -441,16 +551,20 @@ function ConsoleApp() {
             </div>
             {feedback}
             {can('view.friends') && can('view.groups') && can('contacts.sync') && can('contacts.import') && can('push.manageLists') && (
-              <SyncAlerts />
+              <SyncAlerts key={account} />
             )}
             {page === 0 && (
               <>
-                <OverviewList go={navigate} allowed={allowed} account={account} open={room=>navigate(5,'',undefined,{key:account,room})}/>
-                <div className="overview-body"><h2 className="sr-only">运营概览</h2>
+                {showOverviewList && <OverviewList key={account} go={navigate} allowed={allowed} account={account} open={room=>navigate(5,'',undefined,{key:account,room})}/>}
+                <div className="overview-body" data-view={overviewView}>
+                {can('view.runtime') && <div className="overview-switch" role="group" aria-label="概览视图">
+                  {['运行状态','运营数据'].map((name,i)=><button key={name} aria-pressed={overviewView===i} onClick={()=>setOverviewView(i)}>{name}</button>)}
+                </div>}
+                <h2 className="sr-only">运营概览</h2>
                 {can('view.runtime') && <RuntimeStatus key={sessionId} sessionId={sessionId} />}
                 <div className="overview-panels">
                 <div className="overview-analysis">
-                {allowed(12)&&<Trend account={account} go={navigate}/>}
+                {allowed(12)&&<Trend key={account} account={account} go={navigate}/>}
                 <div className='stats'>
                   {['已启用指令', '已启用响应', '自动化任务', '图片素材'].map(
                     (title, i) =>
@@ -465,7 +579,7 @@ function ConsoleApp() {
                               [
                                 state.rules.filter((r) => r.enabled).length,
                                 state.responses.filter((r) => r.enabled).length,
-                                state.workflows.length,
+                                workflows.length,
                                 state.assets.length
                               ][i]
                             }
@@ -475,76 +589,63 @@ function ConsoleApp() {
                   )}
                 </div>
                 </div>
-                {shortcuts.length > 0 && (
-                  <Card className='client-shortcuts'>
-                    <h2>快捷操作</h2>
-                    <div className='quick-actions footer'>
-                      {shortcuts.map((i) => (
-                        <Button key={i} onClick={() => navigate(i)}>
-                          <Icon i={i} />
-                          {pages[i]}
-                        </Button>
-                      ))}
-                    </div>
-                  </Card>
-                )}
                 </div>
-                {allowed(6) && (
+                {allowed(6) && (!!workflows.length || state.workflowError) && (
                   <Card>
-                    <h2>自动化任务</h2>
-                    {state.workflows.slice(0,3).map(task=><button className="client-job" onClick={()=>navigate(6,task.id)} key={task.id}><Workflow size={17}/>{task.name}<small>{task.trigger.kind==='timer'?task.trigger.at:task.trigger.kind} · {task.enabled?'已启用':'已停用'}</small></button>)}
-                    {state.workflowError && <Alert variant='warning'>{state.workflowError}</Alert>}
-                    <div className='row footer'>
-                      <b>
-                        自动化任务 · {state.workflows.filter((w) => w.enabled).length} / {state.workflows.length} 启用
-                      </b>
-                      <Button onClick={() => navigate(6)}>
-                        管理工作流 <ArrowUpRight aria-hidden='true' />
-                      </Button>
+                    <div className="row directory-heading">
+                      <h2>自动化任务 · {workflows.filter(w => w.enabled).length} / {workflows.length} 启用</h2>
+                      <Button variant="ghost" onClick={() => navigate(6)}>管理工作流 <ArrowUpRight aria-hidden="true" /></Button>
                     </div>
+                    {workflows.slice(0,3).map(task=><button className="client-job" onClick={()=>navigate(6,task.id)} key={task.id}><Workflow size={17}/>{task.name}<small>{task.trigger.kind==='timer'?task.trigger.at:task.trigger.kind} · {task.enabled?'已启用':'已停用'}</small></button>)}
+                    {state.workflowError && <Alert variant='warning'>{state.workflowError}</Alert>}
                   </Card>
                 )}
                 </div>
                 {availablePages.length === 1 && <p>暂无可访问的业务页面，请联系管理员分配权限。</p>}
               </>
             )}
-            <PageBoundary key={page >= 8 && page <= 10 ? "contacts" : page} name={pages[page]} home={() => navigate(0)}>
+            <PageBoundary key={JSON.stringify([sessionId,account,page >= 8 && page <= 10 ? "contacts" : page])} name={pages[page]} home={() => navigate(0)}>
               <Suspense fallback={<Loading variant="page">正在加载页面…</Loading>}>
+                {(!current && ([1,5,8,9,10,11].includes(page) || !directoryReady && [2,3,6,7,12,13].includes(page))) ?
+                  (directoryReady ? <p role="status">{clientBots.length ? '上次使用的机器人不可用，请在左上角选择账号。' : '暂无可用机器人，请连接后在左上角刷新机器人列表。'}</p> : <Loading variant="page">正在读取机器人…</Loading>) : <>
                 {page === 2 && <Commands initialFilter={filter} />}
-                {page === 3 && <AppCommands view={commandView.current} />}
+                {page === 3 && <AppCommands view={commandViews.current.get(account)!} />}
                 {page === 4 && <Assets />}
-                {page === 5 && <Recent allow={allow} initial={chatStart} />}
-                {page === 1 && <PushHistory
+                {page === 5 && <Recent initial={chatStart?.key === account ? chatStart : undefined} />}
+                {page === 1 && <PushHistory focusTask={filter.startsWith('task:') ? filter.slice(5) : undefined}
                   destination={hasOrigin && [8,9].includes(origin) ? (origin === 8 ? '好友列表' : '群聊列表') : ''}
                   back={() => history.back()}
                 />}
-                {page === 11 && <GroupAdmin key={roomKey} {...(joinInbox ? {initialTab:1,requestsOnly:true} : {})} initialGroup={room}
+                {page === 11 && <GroupAdmin key={roomKey} {...(joinInbox ? {initialTab:1,requestsOnly:true} : {})} inboxAccount={current && {platform:current.Platform,botId:String(current.BotId)}}
+                  initialGroup={room && JSON.stringify([room.platform,room.botId]) === account ? room : undefined}
                   back={allowed(9) ? () => navigate(9) : undefined}
                   changeGroup={g => {
                     history.replaceState(null, '', groupRoute(g));
                     setRoom(g);
                   }} />}
-                {page === 12 && <Statistics />}
+                {page === 12 && <Statistics openSettings={allowed(13) ? () => navigate(13, 'records') : undefined} />}
                 {page === 13 && <PluginSettings key={sessionId} recordRequest={filter === 'records' ? recordSettings : 0} />}
                 {page >= 8 && page <= 10 && <Social
                   openChat={allowed(5) && can('view.chat') ? (key,room)=>navigate(5,'',undefined,{key,room}) : undefined}
-                  tabs={total => <div className="contact-tabs" role="group" aria-label="联系人分类">
+                  tabs={() => <div className="contact-tabs" role="group" aria-label="联系人分类">
                     {allowed(10) && <Button variant="ghost" aria-label="新朋友" aria-pressed={page===10 && !joinInbox} onClick={() => navigate(10)}>新朋友</Button>}
                     {allowed(11) && <Button variant="ghost" aria-label="新群聊" aria-pressed={page===10 && joinInbox} onClick={() => navigate(allowed(10) ? 10 : 11, 'join')}>新群聊</Button>}
                     <div>{['好友','群聊'].map((label,n) => allowed(n+8) &&
-                      <Button key={label} aria-label={label} aria-pressed={directoryPage===n+8} variant="ghost" onClick={() => navigate(n+8)}>{label}{directoryPage===n+8 && total != null && <span className="directory-count">{total}</span>}</Button>)}</div>
+                      <Button key={label} aria-label={label} aria-pressed={directoryPage===n+8} variant="ghost" onClick={() => navigate(n+8)}>{label}</Button>)}</div>
                   </div>}
-                  manageGroup={directoryPage === 9 && allowed(11) ? g => navigate(11, '', g) : undefined} joinInbox={page===10 && allowed(11) && joinInbox ? (platform, botId) => <Suspense fallback={<Loading>正在读取入群申请…</Loading>}><GroupAdmin key={JSON.stringify([platform,botId])} inboxAccount={{platform,botId}} initialTab={1} requestsOnly /></Suspense> : undefined} views={socialViews} key={directoryPage} showRequests={page===10 && directoryPage!==10} returnDirectory={()=>navigate(directoryPage)} mode={['friends', 'groups', 'requests'][directoryPage - 8]} />}
+                  manageGroup={directoryPage === 9 && allowed(11) ? g => navigate(11, '', g) : undefined} joinInbox={page===10 && allowed(11) && joinInbox} views={socialViews} key={directoryPage} showRequests={page===10 && directoryPage!==10} returnDirectory={()=>navigate(directoryPage)} mode={['friends', 'groups', 'requests'][directoryPage - 8]} />}
                 {page === 7 && <EventReplies />}
                 {page === 6 && (
                   <SavingFields>
                     <Workflows initialId={filter} />
                   </SavingFields>
                 )}
+                </>}
               </Suspense>
             </PageBoundary>
           </main>
           </Slot.Provider>
+          </WorkspaceState.Provider>
         </div>
         </AccountChoice.Provider>
       </DraftContext.Provider>

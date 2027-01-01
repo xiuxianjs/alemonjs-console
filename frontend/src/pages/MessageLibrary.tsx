@@ -1,3 +1,6 @@
+import { DetailView } from '@/components/ui/detail-view';
+import { WindowRows, More } from '@/components/ui/continuous';
+import { useAccount } from './Client';
 import { inlineImage, useInlineImages } from './InlineImage';
 import { useRef, useEffect, useState } from 'preact/hooks';
 import { admin, type ReplyBlock } from '@/api/console';
@@ -140,6 +143,7 @@ export function SaveTemplate({ blocks, close, initialName }: { blocks: ReplyBloc
 
 type Props = { history: boolean; choose: (blocks: ReplyBlock[]) => void; close: () => void };
 export function MessageLibrary({ history, choose, close }: Props) {
+  const {current} = useAccount();
   const { sessionId, can } = useConsole();
   const ask = useConfirm();
   const file = useRef<HTMLInputElement>(null);
@@ -164,10 +168,11 @@ export function MessageLibrary({ history, choose, close }: Props) {
   const [query, search] = useState('');
   const [page, go] = useState(0);
   const [total, count] = useState(0);
+  const [received, mark] = useState(-1);
   const [rows, show] = useState<Template[]>();
   const [revision, reload] = useState(0);
   const [error, fail] = useState('');
-  const allowed = !history || can('push.history');
+  const allowed = !history || (!!current && can('push.history'));
   useEffect(() => {
     if (!allowed) return;
     let live = true;
@@ -180,11 +185,12 @@ export function MessageLibrary({ history, choose, close }: Props) {
       }
       const result = await admin<{ items: PushMail[]; total: number }>(sessionId, 'push', '', {
         method: 'listPushes',
-        input: { grouped: true, offset: page * 10, limit: 10 }
+        input: { platform: current!.Platform, botId: String(current!.BotId), grouped: true, offset: page * 10, limit: 10 }
       });
       if (!live) return;
-      count(result.total);
-      show(
+      mark(page);
+      count(result.items.length ? result.total : 0);
+      show(old=> (page ? old??[] : []).concat(
         result.items.flatMap(row =>
           row.message?.length
             ? [
@@ -195,7 +201,7 @@ export function MessageLibrary({ history, choose, close }: Props) {
               ]
             : []
         )
-      );
+      ));
     }
     void load().catch(e => {
       if (live) fail(String(e));
@@ -203,7 +209,7 @@ export function MessageLibrary({ history, choose, close }: Props) {
     return () => {
       live = false;
     };
-  }, [sessionId, history, allowed, page, revision]);
+  }, [sessionId, history, allowed, page, revision, current?.key]);
   async function remove(item: Template) {
     if (!(await ask({ title: '删除模板？', description: item.name, action: '删除模板', destructive: true }))) return;
     try {
@@ -257,7 +263,7 @@ export function MessageLibrary({ history, choose, close }: Props) {
         <Input
           type='search'
           aria-label='搜索可复用消息'
-          placeholder={history ? '搜索本页推送内容' : '搜索模板名称或内容'}
+          placeholder={history ? '搜索已加载的推送内容' : '搜索模板名称或内容'}
           value={query}
           onInput={e => search(e.currentTarget.value)}
         />
@@ -269,33 +275,11 @@ export function MessageLibrary({ history, choose, close }: Props) {
         ) : !items ? (
           <Loading>正在读取消息…</Loading>
         ) : !items.length ? (
-          <p>{query ? '没有匹配项' : history ? '本页没有可复用的推送消息' : '暂无收藏，可在消息或单个气泡上选择「收藏模板」。'}</p>
+          <p>{query ? '没有匹配项' : history ? '没有可复用的推送消息' : '暂无收藏，可在消息或单个气泡上选择「收藏模板」。'}</p>
         ) : (
-          items.map(item => <LibraryItem key={item.name + rows!.indexOf(item)} item={item} choose={choose} remove={history ? undefined : () => remove(item)} />)
+          <WindowRows scope={"MessageLibraryitems:"+(query)} estimate={80} rows={items} render={item => <LibraryItem key={item.name + rows!.indexOf(item)} item={item} choose={choose} remove={history ? undefined : () => remove(item)} />}/>
         )}
-        {history && total > 10 && (
-          <div className='actions'>
-            <Button
-              disabled={!page || !rows}
-              onClick={() => {
-                show(undefined);
-                go(page - 1);
-              }}
-            >
-              上一页
-            </Button>
-            第 {page + 1} / {Math.ceil(total / 10)} 页
-            <Button
-              disabled={!rows || (page + 1) * 10 >= total}
-              onClick={() => {
-                show(undefined);
-                go(page + 1);
-              }}
-            >
-              下一页
-            </Button>
-          </div>
-        )}
+        {history && !error && page===received && (page+1)*10<total && <More token={page} load={()=>go(page+1)}/>}
       </div>
     </Dialog>
   );
@@ -318,14 +302,13 @@ function LibraryItem({ item, choose, remove }: { item: Template; choose: Props['
         )}
       </div>
       {list.length > 1 && (
-        <details>
-          <summary>单独选择气泡</summary>
+        <DetailView title="单独选择气泡">
           {list.map((group, i) => (
             <Button key={i} size='sm' variant='ghost' onClick={() => choose(group)}>
               气泡 {i + 1} · {group.map(summary).join(' ').slice(0, 45)}
             </Button>
           ))}
-        </details>
+        </DetailView>
       )}
     </section>
   );

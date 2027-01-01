@@ -1,9 +1,11 @@
+import { WindowRows } from '@/components/ui/continuous';
 import { Loading } from '@/components/ui/skeleton';
 import { createPortal } from 'preact/compat';
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useWorkspaceValue, useListPosition } from '@/lib/workspaceState';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ChevronDown, Pencil, Plus, RefreshCw, Trash2, Users } from 'lucide-preact';
 import { admin } from '@/api/console';
-import { Avatar } from '@/components/ui/avatar';
+import { ContactAvatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/native-select';
@@ -23,14 +25,14 @@ function sourceLabel(row: Entry) {
 const everything = '*';
 const defaultGroup = '';
 function Face({ row, scope }: { row: Entry; scope: ListScope }) {
-  return <Avatar name={row.name || row.id} openId={row.id}
-    appId={scope.platform === 'qq-bot' && scope.kind === 'friends' ? scope.botId : undefined}
-    groupId={scope.kind === 'groups' ? row.id : undefined} />;
+  return <ContactAvatar row={row} friend={scope.kind === 'friends'} platform={scope.platform} botId={scope.botId} />;
 }
 
 export function ContactBook({ loading, pushChecked, managerTools, labels, profileSlot, controls, tabs, scope, rows, selected, choose, version }: Props) {
   const { sessionId, can } = useConsole();
   const ask = useConfirm();
+  const tree=useRef<HTMLDivElement>(null);
+  useListPosition(tree,'contacts.'+scope.kind,!!rows.length);
   const friend = scope.kind === 'friends';
   const manager = friend ? '好友管理器' : '群聊管理器';
   const all = friend ? '全部好友' : '全部群聊';
@@ -49,7 +51,8 @@ export function ContactBook({ loading, pushChecked, managerTools, labels, profil
   const [destination, target] = useState(defaultGroup);
   const [revision, reload] = useState(0);
   const [notice, inform] = useState('');
-  const [folded, fold] = useState(new Set<string>());
+  const [closed, setClosed] = useWorkspaceValue<string>('contact.folders.' + JSON.stringify(scope), '[]');
+  const folded = new Set<string>(JSON.parse(closed));
   const request = (method: string, extra = {}) =>
     admin<ContactLists>(sessionId, 'push', '', { method, input: { ...scope, ...extra } });
   useEffect(() => {
@@ -92,8 +95,8 @@ export function ContactBook({ loading, pushChecked, managerTools, labels, profil
   const results = reviewingSelection ? rows.filter(row => selection.has(row.id)) : current.items.filter(x => [x.id,x.name,x.note].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const matched = new Set(results.map(row=>row.id));
   const allChecked = !!results.length && results.every(x=>selection.has(x.id));
-  const [limit, expand] = useState(60);
-  const visibleSelected = results.slice(0,limit).filter(row=>selection.has(row.id)).length;
+
+  const visibleSelected = results.filter(row=>selection.has(row.id)).length;
   const outside = checked.length - visibleSelected;
   function reset() {
     review(false);
@@ -102,7 +105,7 @@ export function ContactBook({ loading, pushChecked, managerTools, labels, profil
     edit(undefined);
     check([]);
     inform('');
-    expand(60);
+
   }
   function launch() {
     reset();
@@ -160,16 +163,16 @@ export function ContactBook({ loading, pushChecked, managerTools, labels, profil
         {assignment(selected,groups.index.get(selected) || [])}
       </>, profileSlot)}
       {!opened && status}
-      <div className="contact-tree">
+      <div className="contact-tree" ref={tree}>
         {loading && !rows.length ? <Loading>正在读取联系人…</Loading> : (groups.folders.length === 2 ? [groups.folders[0]] : folders).map(g => <div key={g.id}>
           <button className="folder-toggle" aria-expanded={!folded.has(g.id)} onClick={()=>{
             const next = new Set(folded);
             if (!next.delete(g.id)) next.add(g.id);
-            fold(next);
+            setClosed(JSON.stringify([...next]));
           }}>
-            <ChevronDown size={15} /><b>{g.name}</b>{(g.id !== everything || g.items.length !== rows.length) && <small title="当前页匹配人数">{g.items.length}</small>}
+            <ChevronDown size={15} /><b>{g.name}</b><small title="联系人数量">{g.items.length}</small>
           </button>
-          {!folded.has(g.id) && g.items.slice(0,limit).map(row=>
+          {!folded.has(g.id) && <WindowRows scope={"ContactBookg.items:"+(scope.kind+g.id)} estimate={50} rows={g.items} render={row=>
             <div key={row.id} className="book-line-entry">
 
 
@@ -177,8 +180,8 @@ export function ContactBook({ loading, pushChecked, managerTools, labels, profil
               <Face row={row} scope={scope}/>
               <span><b>{row.name || row.id}</b><small>{row.note || row.id}</small></span>
               </button>
-            </div>)}
-          {!folded.has(g.id) && g.items.length>limit && <Button variant="ghost" onClick={()=>expand(n=>n+60)}>展开更多</Button>}
+            </div>}/>}
+
         </div>)}
       </div>
       {opened && <DialogSurface aria-label={manager} className="book-window console-panel" close={()=>{if(!busy)open(false);}}>
@@ -192,7 +195,7 @@ export function ContactBook({ loading, pushChecked, managerTools, labels, profil
         <div className="book-columns">
           <aside>
             {groups.folders.map(g=><div key={g.id} className="book-folder" data-current={current.id===g.id}>
-              <button disabled={busy} onClick={()=>{review(false);filterBy(g.id);expand(60);edit(undefined);}}><span>{g.name}</span><small title="当前页匹配人数">{g.items.length}</small></button>
+              <button disabled={busy} onClick={()=>{review(false);filterBy(g.id);edit(undefined);}}><span>{g.name}</span><small title="匹配人数">{g.items.length}</small></button>
               {permitted && g.id && g.id!==everything && <>
                 <Button variant="ghost" size="icon" aria-label={'重命名 '+g.name} disabled={busy} onClick={()=>edit({id:g.id,name:g.name})}><Pencil size={14}/></Button>
                 <Button variant="ghost" size="icon" aria-label={'删除 '+g.name} disabled={busy} onClick={async()=>{
@@ -215,14 +218,14 @@ export function ContactBook({ loading, pushChecked, managerTools, labels, profil
             </form>}
             {status}
             <div className="book-line">
-              <Input type="search" disabled={reviewingSelection} aria-label="搜索管理器名单" placeholder="搜索名称、备注或 ID" value={query} onInput={e=>{search(e.currentTarget.value);expand(60);}}/>
+              <Input type="search" disabled={reviewingSelection} aria-label="搜索管理器名单" placeholder="搜索名称、备注或 ID" value={query} onInput={e=>{search(e.currentTarget.value);}}/>
               <small>匹配 {results.length} 项</small>
             </div>
             {permitted && <div className="book-line">
               {!reviewingSelection && <label><input type="checkbox" checked={allChecked} disabled={busy || !results.length} onChange={()=>check(allChecked ? checked.filter(id=>!matched.has(id)) : [...new Set([...checked,...results.map(x=>x.id)])])}/> 全选搜索结果</label>}
               {checked.length > 0 && <>
                 <span role="status">已选 {checked.length} 个，列表外 {outside} 个</span>
-                <Button variant="outline" disabled={busy} onClick={()=>{review(!reviewingSelection);expand(60);}}>
+                <Button variant="outline" disabled={busy} onClick={()=>{review(!reviewingSelection);}}>
                   {reviewingSelection ? '返回筛选结果' : '核对已选'}
                 </Button>
                 <Button variant="ghost" disabled={busy} onClick={()=>{check([]);review(false);}}>清空选择</Button>
@@ -239,7 +242,7 @@ export function ContactBook({ loading, pushChecked, managerTools, labels, profil
             </div>}
             <div className="book-rows">
               <div className="book-record"><b>昵称</b><b>备注</b><b>分组</b></div>
-              {results.slice(0,limit).map(row=>{
+              {<WindowRows scope={"ContactBookresults:"+(query)} estimate={50} rows={results} render={row=>{
                 const names=groups.index.get(row.id) || [];
                 return <div key={row.id} className="book-record">
                   <label>{permitted && <input type="checkbox" aria-label={'选择对象 '+row.id} disabled={busy} checked={selection.has(row.id)}
@@ -248,9 +251,9 @@ export function ContactBook({ loading, pushChecked, managerTools, labels, profil
                   <span>{row.note || '—'}</span>
                   {assignment(row.id,names)}
                 </div>;
-              })}
+              }}/>}
               {!results.length && <p>暂无匹配记录</p>}
-              {limit < results.length && <Button variant="ghost" onClick={()=>expand(n=>n+60)}>加载更多</Button>}
+
             </div>
           </section>
         </div>

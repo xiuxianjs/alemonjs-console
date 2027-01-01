@@ -21,6 +21,15 @@ function NativeDialog({ close, ...props }: DialogSurfaceProps) {
     el.showModal();
     return () => el.close();
   }, []);
+  // Disabling a focused submit button can leave focus on the document body.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !props['aria-busy']) return;
+    const active = document.activeElement;
+    if (active === document.body || (active && el.contains(active) && active.matches(':disabled'))) {
+      el.focus({ preventScroll: true });
+    }
+  }, [props['aria-busy']]);
   return (
     <dialog
       {...props}
@@ -76,6 +85,7 @@ export function DialogContent({ title, close, children, locked = false }: { lock
     <DialogSurface
       className='dialog border border-solid border-border rounded-surface bg-card text-card-foreground shadow-[var(--menu-shadow)]'
       aria-label={title}
+      aria-busy={locked}
       close={() => !locked && close()}
     >
       <PanelHeader className="row" title={title} close={close} disabled={locked} />

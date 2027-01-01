@@ -61,7 +61,7 @@ export default defineConfig({
         onlyExplicitManualChunks: true,
         manualChunks(id) {
           if (/\/lucide-preact\/.*\/chevron-(left|right)\.js$/.test(id)) return 'form-controls';
-          if (/\/components\/ui\/(checkbox|input-group|native-select|pagination|switch)\.tsx$/.test(id)) return 'form-controls';
+          if (/\/components\/ui\/(checkbox|input-group|native-select|switch)\.tsx$/.test(id)) return 'form-controls';
         }
       }
     }

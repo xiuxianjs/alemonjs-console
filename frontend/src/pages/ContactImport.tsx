@@ -1,3 +1,4 @@
+import { WindowRows } from '@/components/ui/continuous';
 import { useState } from 'preact/hooks';
 import { admin } from '@/api/console';
 import { Button } from '@/components/ui/button';
@@ -38,8 +39,7 @@ export function ContactImport({
     [error, fail] = useState(''),
     [preview, set] = useState<ContactPreview>(),
     [rows, update] = useState<Draft[]>([]),
-    [book, show] = useState<ManualBook>(),
-    [page, go] = useState(0);
+    [book, show] = useState<ManualBook>();
   const batch = { ...account, ids, recent: can('view.recent') };
   const call = <T,>(method: string, input: object) => admin<T>(sessionId, 'push', '', { method, input });
   async function run(action: () => Promise<void>) {
@@ -58,7 +58,7 @@ export function ContactImport({
       const result = await call<ContactPreview>('previewContactIds', batch);
       set(result);
       update(result.rows.map((r) => ({ ...r, selected: r.kind })));
-      go(0);
+
     });
   }
   const choices = rows.flatMap((r) => (r.selected ? [{ id: r.id, kind: r.selected, name: r.alias, note: r.note || undefined }] : []));
@@ -81,8 +81,8 @@ export function ContactImport({
   const entries = book
     ? [...book.friends.map((x) => ({ ...x, kind: 'friends' as const })), ...book.groups.map((x) => ({ ...x, kind: 'groups' as const }))]
     : [];
-  const count = book ? entries.length : rows.length;
-  const start = page * 30;
+
+
   return (
     <Dialog
       title='批量识别 ID'
@@ -101,14 +101,14 @@ export function ContactImport({
                 variant='outline'
                 onClick={() => {
                   show(undefined);
-                  go(0);
+
                 }}
               >
                 返回导入
               </Button>
               人工名单（{entries.length}）
             </div>
-            {entries.slice(start, start + 30).map((x) => (
+            {<WindowRows scope="ContactImportentries" estimate={70} rows={entries} render={(x) => (
               <div className='row flex-wrap' key={x.kind + x.id}>
                 <span className='break-all flex-1'>
                   {labels[x.kind]} ·{' '}
@@ -137,7 +137,7 @@ export function ContactImport({
                   移除
                 </Button>
               </div>
-            ))}
+            )}/>}
           </>
         ) : !preview ? (
           <>
@@ -159,7 +159,7 @@ export function ContactImport({
                 onClick={() =>
                   run(async () => {
                     show(await call<ManualBook>('listManualContacts', account));
-                    go(0);
+
                   })
                 }
               >
@@ -195,12 +195,12 @@ export function ContactImport({
                 跳过推测项
               </Button>
             </div>
-            {rows.slice(start, start + 30).map((r) => {
+            {<WindowRows scope="ContactImportrows" estimate={123} rows={rows} render={(r) => {
               const patch = (p: Partial<Draft>) => update(rows.map((x) => (x === r ? { ...x, ...p } : x)));
               return (
                 <div className='border-b pb-2' key={r.id}>
                   <div className='break-all'>
-                    {r.id}　
+                    {r.id}
                     <small>
                       {reasons[r.source]} {r.matched && !r.kind ? labels[r.matched] + '（不可直接推送）' : ''} {r.name}
                     </small>
@@ -238,20 +238,10 @@ export function ContactImport({
                   </div>
                 </div>
               );
-            })}
+            }}/>}
           </>
         )}
-        {count > 30 && (
-          <div className='actions'>
-            <Button disabled={!page} onClick={() => go(page - 1)}>
-              上一页
-            </Button>
-            {page + 1}/{Math.ceil(count / 30)}
-            <Button disabled={start + 30 >= count} onClick={() => go(page + 1)}>
-              下一页
-            </Button>
-          </div>
-        )}
+
         {preview && (
           <div className='actions'>
             <Button
@@ -259,7 +249,7 @@ export function ContactImport({
               onClick={() => {
                 set(undefined);
                 update([]);
-                go(0);
+
               }}
             >
               修改输入

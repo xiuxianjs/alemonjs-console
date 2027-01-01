@@ -539,7 +539,7 @@ export async function timerPanel(input: any, write: boolean, authorize: () => st
     } catch {
       /* permit inspection, disable replay */
     }
-    return ledger(jobs, input.page ?? 1, input.exceptions === true);
+    return ledger(jobs, input.page ?? 1, input.exceptions === true, input.account);
   }
   if (input.decision === 'retry') check(running < 8, '执行槽位已满，请稍后再试', 429);
   const result = decide(input, input.decision === 'review' ? [] : storedTimers(), actor);

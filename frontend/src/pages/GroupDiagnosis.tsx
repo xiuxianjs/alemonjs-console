@@ -1,3 +1,4 @@
+import { useAccount } from './Client';
 import { useState } from 'preact/hooks';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -20,7 +21,7 @@ export function GroupDiagnosis({ target }: { target?: Scope }) {
   if (!['view.commands', 'view.events', 'view.moderation', 'groups.getGroupRules'].every(can)) return null;
   return (
     <>
-      <Button type='button' onClick={() => setOpen(true)}>
+      <Button type='button' title='检查指定群的指令与回复规则是否冲突，不发送消息' onClick={() => setOpen(true)}>
         按群诊断
       </Button>
       {open && <Diagnosis target={target} close={() => setOpen(false)} />}
@@ -29,9 +30,10 @@ export function GroupDiagnosis({ target }: { target?: Scope }) {
 }
 function Diagnosis({ target, close }: { target?: Scope; close: () => void }) {
   const { sessionId } = useConsole();
+  const { current } = useAccount();
   const [scope, set] = useState({
-    platform: target?.platform ?? '',
-    botId: target?.botId ?? '',
+    platform: target?.platform ?? current?.Platform ?? '',
+    botId: target?.botId ?? current?.BotId ?? '',
     groupId: target?.groupId ?? '',
     channelId: '',
     userId: '',
@@ -62,11 +64,10 @@ function Diagnosis({ target, close }: { target?: Scope; close: () => void }) {
   return (
     <Dialog title='按群诊断' close={close}>
       <p>只检查已保存的配置，不发送消息。未指定成员或身份时，列出可能命中的规则。</p>
+      {!target && !current && <p role="status">请先在左上角选择机器人。</p>}
       <fieldset className='grid gap-3 sm:grid-cols-2' disabled={busy}>
         {(
           [
-            ['platform', '平台标识'],
-            ['botId', '机器人 ID'],
             ['groupId', '群或服务器 ID'],
             ['channelId', '频道 ID（选填）'],
             ['userId', '成员 ID（选填）']

@@ -1,3 +1,5 @@
+import { DialogContent } from '@/components/ui/dialog';
+import { DetailView } from '@/components/ui/detail-view';
 import { useConsole } from './shared';
 import { Allowed } from './shared';
 import { Community } from './Community';
@@ -54,6 +56,7 @@ function Counters({ stats }: { stats: Totals }) {
   );
 }
 export function GroupExtras({ compactAdmin, initialUser, caps, group: g, migrate, legacyGroups, request, wait, busy, move, refresh }: Props) {
+  const [pickOld, openOld] = useState(false);
   const ask = useConfirm();
   const [status, report] = useState(''),
     [data, show] = useState<Legacy>(),
@@ -198,8 +201,9 @@ export function GroupExtras({ compactAdmin, initialUser, caps, group: g, migrate
             <p>旧文件没有机器人账号。先核对目标账号，再预览对应群的数据。导入完成前不会修改本群。</p>
             <div className='rounded-lg bg-muted p-3 break-all'>目标 · {title}</div>
             {options.length > 0 && (
-              <details>
-                <summary>选择旧群 · 共 {options.length} 个</summary>
+              <>
+                <Button onClick={()=>openOld(true)}>选择旧群 · 共 {options.length} 个</Button>
+                {pickOld && <DialogContent title="选择旧群" close={()=>openOld(false)}>
                 <Input placeholder='搜索旧群 ID' value={search} onInput={(e) => find(e.currentTarget.value.trim())} />
                 <div className='grid gap-1 max-h-56 overflow-auto'>
                   {matches.slice(0, 100).map((x) => (
@@ -207,14 +211,15 @@ export function GroupExtras({ compactAdmin, initialUser, caps, group: g, migrate
                       className='truncate'
                       aria-pressed={g.groupId === x.groupId}
                       variant={g.groupId === x.groupId ? 'selected' : 'ghost'}
-                      onClick={() => move({ platform: g.platform, botId: g.botId, groupId: x.groupId }, 10)}
+                      onClick={() => { openOld(false); move({ platform: g.platform, botId: g.botId, groupId: x.groupId }, 10); }}
                     >
                       {x.groupId} · {x.imported ? '已导入' : '未导入'}
                     </Button>
                   ))}
                 </div>
                 {matches.length > 100 && <small>只显示前 100 个，请搜索群 ID。</small>}
-              </details>
+                </DialogContent>}
+              </>
             )}
             <Allowed action='groups.previewLegacyGroup'>
               <Button
@@ -255,8 +260,7 @@ export function GroupExtras({ compactAdmin, initialUser, caps, group: g, migrate
                       <p className='whitespace-pre-wrap break-all'>{data.rules.requestTemplate}</p>
                     </div>
                   )}
-                  <details>
-                    <summary>查看词条和消息</summary>
+                  <DetailView title="查看词条和消息">
                     <p>{data.rules.words.join('、') || '无词条'}</p>
                     <p>欢迎提及 · {on(data.rules.welcomeMention)}（平台支持时生效）</p>
                     <p>欢迎语 · {data.rules.welcome || '关闭'}</p>
@@ -267,7 +271,7 @@ export function GroupExtras({ compactAdmin, initialUser, caps, group: g, migrate
                     <p>
                       聊天审批 · {data.rules.ownerApproval ? '仅群主及机器人主人' : '管理员'} · 按钮 {on(data.rules.requestButtons)}
                     </p>
-                  </details>
+                  </DetailView>
                 </div>
                 <small>
                   重叠成员保留当前昵称，累计发言和最后发言时间分别取较大值。跳过 {data.ignoredRoles}{' '}
@@ -288,8 +292,7 @@ export function GroupExtras({ compactAdmin, initialUser, caps, group: g, migrate
           </>
         ) : (
           <>
-            <details open={!compactAdmin}>
-              <summary className="cursor-pointer font-semibold">平台能力</summary>
+            <DetailView title="平台能力">
             <div className='grid gap-2 sm:grid-cols-2 lg:grid-cols-3'>
               {caps.items.map((x) => (
                 <div key={x.key} className='rounded-lg bg-muted px-3 py-2 text-sm'>
@@ -300,7 +303,7 @@ export function GroupExtras({ compactAdmin, initialUser, caps, group: g, migrate
                 </div>
               ))}
             </div>
-            </details>
+            </DetailView>
             {!feature('rules') && <p>当前适配器未接入群管事件和处置流程。</p>}
             {feature('rules') && (
               <>

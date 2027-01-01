@@ -1,12 +1,12 @@
+import { More } from '@/components/ui/continuous';
+import { useWorkspaceValue } from '@/lib/workspaceState';
 import { useViewPreference } from './viewPreference';
-import {List} from './Client';
+import { DirectoryPane } from './DirectoryPane';
 import { imagesIn } from '@/contracts/bubbles';
-import { useMemo, useState, useRef } from 'preact/hooks';
+import { useMemo, useRef } from 'preact/hooks';
 import { Card } from '@/components/ui/card';
-import { NativeSelect } from '@/components/ui/native-select';
 import { FilterBar, SearchInput } from '@/components/ui/input-group';
 import { Empty } from '@/components/ui/empty';
-import { Pagination } from '@/components/ui/pagination';
 import type { State, ReplyBlock, Operation } from '@/api/console';
 import { Gallery, Upload, useConsole } from './shared';
 
@@ -48,9 +48,9 @@ export default function Assets() {
   const { state, can } = useConsole();
   const heading = useRef<HTMLHeadingElement>(null);
   const refs = useMemo(() => references(state), [state]);
-  const [query, search] = useState(''),
+  const [query, search] = useWorkspaceValue<string>('assets.query', ''),
     [filter, select] = useViewPreference<string>('assets.filter', ['', 'used', 'unused'], ''),
-    [page, go] = useState(0);
+    [page, go] = useWorkspaceValue<number>('assets.page', 0);
   const term = query.trim().toLowerCase();
   const ids = state.assets.filter(
     id => (!filter || refs.has(id) === (filter === 'used')) && [id, ...(refs.get(id) ?? [])].join(' ').toLowerCase().includes(term)
@@ -59,59 +59,32 @@ export default function Assets() {
     current = Math.max(0, Math.min(page, pages - 1));
   return (
     <Card className="client-assets">
-      <List title="素材分类" entries={['全部素材','已引用','未发现静态引用'].map((title,i)=>{
-        const value=['','used','unused'][i];
-        return {title,icon:i?'Folder':'Images',active:filter===value,hint:state.assets.filter(id=>!i||refs.has(id)===(i===1)).length+' 张图片',run:()=>{if (filter !== value) {select(value);go(0)}}};
-      })}/>
-      <div className='row'>
+      <DirectoryPane title="素材分类" label="按素材引用筛选" current={filter}
+        select={value => { select(value); go(0); }}
+        options={[['', '全部素材', state.assets.length], ['used', '已引用', state.assets.filter(id => refs.has(id)).length],
+          ['unused', '未发现静态引用', state.assets.filter(id => !refs.has(id)).length]]}>
+        <FilterBar active={!!filter || !!query} reset={() => { search(''); select(''); go(0); }}>
+          <SearchInput placeholder="搜索文件名或引用名称" value={query}
+          onValueChange={value => { search(value); go(0); }} />
+        </FilterBar>
+      </DirectoryPane>
+      <div className='row directory-heading'>
         <h2 ref={heading} tabIndex={-1}>
-          图片素材 · {ids.length}
+          {filter === 'used' ? '已引用素材' : filter === 'unused' ? '未发现静态引用' : '图片素材'} · {ids.length}
           {ids.length !== state.assets.length ? ' / ' + state.assets.length : ''}
         </h2>
-        <Upload choose={id => {
+        {filter && <small>引用统计包含已保存的指令、事件响应与工作流</small>}
+      </div>
+      <Gallery previewIds={ids} ids={ids.slice(0, (current + 1) * 24)} references={refs}>
+        <Upload tile choose={id => {
           search(id);
           select('');
           go(0);
         }} />
-      </div>
-      <p>PNG、JPEG、GIF、WebP，每张最多 5 MB。引用统计覆盖已保存的指令、事件响应与工作流。</p>
-      {!!state.assets.length && (
-        <FilterBar
-          active={!!filter || !!query}
-          reset={() => {
-            search('');
-            select('');
-            go(0);
-          }}
-        >
-          <SearchInput
-            placeholder='搜索文件名或引用名称'
-            value={query}
-            onValueChange={value => {
-              search(value);
-              go(0);
-            }}
-          />
-          <NativeSelect
-            aria-label='按素材引用筛选'
-            value={filter}
-            onChange={e => {
-              select(e.currentTarget.value);
-              go(0);
-            }}
-          >
-            <option value=''>全部素材</option>
-            <option value='used'>已引用</option>
-            <option value='unused'>未发现静态引用</option>
-          </NativeSelect>
-        </FilterBar>
-      )}
-      {ids.length ? (
-        <Gallery previewIds={ids} ids={ids.slice(current * 24, current * 24 + 24)} references={refs} />
-      ) : (
-        <Empty>{state.assets.length ? '暂无匹配的素材' : can('upload') ? '暂无素材，上传图片后可在这里预览。' : '暂无可查看的素材。'}</Empty>
-      )}
-      <Pagination pages={pages} page={current} onChange={go} start={heading} />
+      </Gallery>
+      {!ids.length && (!!state.assets.length || !can('upload')) &&
+        <Empty>{state.assets.length ? '暂无匹配的素材' : '暂无可查看的素材。'}</Empty>}
+      {current+1<pages && <More token={current} load={()=>go(current+1)} />}
     </Card>
   );
 }

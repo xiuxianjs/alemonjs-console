@@ -1,3 +1,5 @@
+import { DialogContent } from '@/components/ui/dialog';
+import { WindowRows, More } from '@/components/ui/continuous';
 import { Loading } from '@/components/ui/skeleton';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Search, ListFilter } from 'lucide-preact';
@@ -20,7 +22,8 @@ export function HistoryWindow({initialKind='全部',address, name, sender, close
   const [direction, changeDirection]=useState('');
   const [until, endDate]=useState('');
   const [date, choose] = useState('');
-  const [filters, expand] = useState(!!sender);
+  const [filters, expand] = useState<{user:string;date:string;until:string;direction:string}>();
+  const filtered = !!(author || date || until || direction);
   const [kind, tab] = useState<Category>(initialKind);
   const [items, show] = useState<Message[]>([]);
   const [more, setMore] = useState('');
@@ -92,19 +95,28 @@ export function HistoryWindow({initialKind='全部',address, name, sender, close
     </label>
     <div className="history-tabs">
       {tabs.map(key=><Button variant="ghost" key={key} aria-pressed={kind===key} onClick={()=>{tab(key);page('')}}>{key}</Button>)}
-      <Button variant="ghost" aria-pressed={filters} aria-expanded={filters} onClick={()=>expand(!filters)}>筛选<ListFilter size={14}/></Button>
+      <Button variant="ghost" aria-pressed={filtered} aria-haspopup="dialog"
+        onClick={()=>expand({user,date,until,direction})}>筛选<ListFilter size={14}/></Button>
     </div>
-    {filters && <div className="history-conditions">
-      <Input type="search" placeholder="发言人 ID" aria-label="发言人 ID" maxLength={256} value={user} onInput={e=>{select(e.currentTarget.value)}}/>
-      <Input type="date" value={date} aria-label="记录日期" title="开始日期，单独选择时查询当天" max={until || today} onInput={e=>{choose(e.currentTarget.value);page('')}}/>
-      <Input type="date" aria-label="截止日期" title="截止日期" min={date} max={today} value={until} onInput={e=>{endDate(e.currentTarget.value);page('')}}/>
-      <select aria-label="消息方向" value={direction} onChange={e=>{changeDirection(e.currentTarget.value);page('')}}>
-        <option value="">全部来源</option><option value="mine">机器人发送</option><option value="others">用户发送</option>
-      </select>
-      <Button variant="ghost" onClick={()=>{select('');submitAuthor('');choose('');endDate('');changeDirection('');page('')}}>重置</Button>
-    </div>}
+    {filters && <DialogContent title="筛选消息" close={()=>expand(undefined)}>
+      <div className="history-fields">
+        <label>发言人 ID<Input type="search" placeholder="全部成员" value={filters.user} maxLength={256} onInput={e=>expand({...filters,user:e.currentTarget.value})}/></label>
+        <label>记录日期<Input type="date" value={filters.date} max={filters.until || today} onInput={e=>expand({...filters,date:e.currentTarget.value})}/></label>
+        <label>截止日期<Input type="date" min={filters.date} max={today} value={filters.until} onInput={e=>expand({...filters,until:e.currentTarget.value})}/></label>
+        <label>消息方向<select value={filters.direction} onChange={e=>expand({...filters,direction:e.currentTarget.value})}>
+          <option value="">全部来源</option><option value="mine">机器人发送</option><option value="others">用户发送</option>
+        </select></label>
+      </div>
+      <div className="actions">
+        <Button variant="ghost" onClick={()=>expand({user:'',date:'',until:'',direction:''})}>重置</Button>
+        <Button variant="default" onClick={()=>{
+          select(filters.user);submitAuthor(filters.user.trim());choose(filters.date);
+          endDate(filters.until);changeDirection(filters.direction);page('');expand(undefined);
+        }}>应用筛选</Button>
+      </div>
+    </DialogContent>}
     <div className="history-results" ref={results} aria-busy={busy}>
-      {items.map((item,i)=>{
+      {<WindowRows scope={"live-chat/HistoryWindowitems:"+(address+needle)} estimate={100} rows={items} render={(item,i)=>{
         const stamp = new Date(item.at);
         const name=item.mine?'我':item.name || item.sender;
         return <div key={item.key}>
@@ -123,11 +135,11 @@ export function HistoryWindow({initialKind='全部',address, name, sender, close
             </div>
           </article>
         </div>;
-      })}
+      }}/>}
       {busy && !items.length && <Loading variant="messages">正在查询记录…</Loading>}
       {!busy && error && <p role="alert">{error} <Button onClick={()=>retry(i=>i+1)}>重试</Button></p>}
-      {!busy && !error && !items.length && <p>{more ? '本页未找到匹配项，可继续查看更早消息' : '未找到匹配的消息'}</p>}
-      {more && !error && <Button variant="ghost" disabled={busy} onClick={()=>page(more)}>继续查找更早消息</Button>}
+      {!busy && !error && !items.length && <p>{more ? '正在查找更早消息…' : '未找到匹配的消息'}</p>}
+      {more && !error && <More token={more} paused={busy} load={()=>page(more)}/>}
     </div>
   </DialogSurface>;
 }

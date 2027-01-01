@@ -1,3 +1,4 @@
+import { WindowRows, More, appendRows } from '@/components/ui/continuous';
 import { useEffect, useState } from 'preact/hooks';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/alert-dialog';
@@ -23,15 +24,21 @@ export default function ContactImportJobs({
   useEffect(() => {
     let live = true,
       timer: number | undefined;
-    const active = new Set<string>();
+    let rows = jobs;
+    const active = new Set(rows.filter(job => job.state === 'running' || job.state === 'queued').map(job => job.id));
     async function poll() {
       try {
-        const data = await call<{ items: ContactJob[]; total: number }>('listContactImportJobs', { offset: page * 10, limit: 10 });
+        const batches = new Set([page]);
+        rows.forEach((job,i) => { if (active.has(job.id)) batches.add(Math.floor(i/10)); });
+        for (const index of batches) {
+        const data = await call<{ items: ContactJob[]; total: number }>('listContactImportJobs', { offset: index * 10, limit: 10 });
         if (!live) return;
-        set(data.items);
+        rows = appendRows(rows, data.items, index*10, x=>x.id).concat(rows.slice((index+1)*10)).slice(0,data.total);
         count(data.total);
+        }
+        set(rows);
         let pending = false;
-        for (const job of data.items) {
+        for (const job of rows) {
           if (job.state === 'running' || job.state === 'queued') {
             active.add(job.id);
             pending = true;
@@ -76,7 +83,7 @@ export default function ContactImportJobs({
       fail(String(e));
     } finally {
       lock(false);
-      refresh((x) => x + 1);
+      go(0); refresh((x) => x + 1);
     }
   }
   async function cancel(job: ContactJob) {
@@ -100,7 +107,7 @@ export default function ContactImportJobs({
       fail(String(e));
     } finally {
       lock(false);
-      refresh((x) => x + 1);
+      go(0); refresh((x) => x + 1);
     }
   }
   return (
@@ -111,7 +118,7 @@ export default function ContactImportJobs({
           variant='outline'
           onClick={() => {
             fail('');
-            refresh((x) => x + 1);
+            go(0); refresh((x) => x + 1);
           }}
         >
           刷新进度
@@ -121,7 +128,7 @@ export default function ContactImportJobs({
         </Button>
       </div>
       {!jobs.length && <small>暂无后台任务</small>}
-      {jobs.map((job) => (
+      {<WindowRows scope="ContactImportJobsjobs" estimate={70} rows={jobs} render={(job) => (
         <div className='border-b pb-3' key={job.id}>
           <strong className='break-all'>
             {labels[job.state]} · {job.fileName || '插件导入'}
@@ -174,18 +181,8 @@ export default function ContactImportJobs({
             )}
           </div>
         </div>
-      ))}
-      {total > 10 && (
-        <div className='actions'>
-          <Button disabled={!page} onClick={() => go(page - 1)}>
-            上一页
-          </Button>
-          {page + 1}/{Math.ceil(total / 10)}
-          <Button disabled={(page + 1) * 10 >= total} onClick={() => go(page + 1)}>
-            下一页
-          </Button>
-        </div>
-      )}
+      )}/>}
+      {(page+1)*10<total && jobs.length>page*10 && <More paused={busy||!!error} token={page} load={()=>go(page+1)}/>}
       {error && <p role='alert'>{error}</p>}
     </div>
   );

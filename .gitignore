@@ -16,3 +16,6 @@ releases/
 .cache/
 coverage/
 /alemon.config.yaml
+
+# Local console authentication and state
+/alemon.config.yaml.console/

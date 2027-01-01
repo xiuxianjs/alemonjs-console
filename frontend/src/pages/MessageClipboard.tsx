@@ -6,6 +6,7 @@ import './reuse.css';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { admin, type ReplyBlock } from '@/api/console';
 import { Button } from '@/components/ui/button';
+import { DialogContent } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { useConfirm } from '@/components/ui/alert-dialog';
 import { imagesIn, splitBubbles } from '@/contracts/bubbles';
@@ -15,6 +16,7 @@ import { FormatPreview, names, problem } from './FormatFields';
 import { ClipboardPaste, LayoutTemplate, History, Star, Copy } from 'lucide-preact';
 type Props = {
   compact?: boolean;
+  onNotice?: (message: string) => void;
   blocks: ReplyBlock[];
   values?: Samples;
   initialPaste?: boolean;
@@ -41,27 +43,28 @@ const empty: ReplyBlock[] = [];
 
 const encode = (blocks: ReplyBlock[]) => JSON.stringify({ type: 'alemonjs.message', version: 1, blocks }, null, 2);
 
-export function BubbleActions({ group, index }: { group: ReplyBlock[]; index: number }) {
+export function BubbleActions({ group, index, onNotice }: { group: ReplyBlock[]; index: number; onNotice?: (message: string) => void }) {
   const [manual, setManual] = useState('');
   const [saved, save] = useState(false);
   const [notice, report] = useState('');
+  const success = onNotice ?? report;
   const { busy } = useConsole();
   async function copy() {
     const text = encode(group);
     try {
       await navigator.clipboard.writeText(text);
-      report('已复制气泡');
+      success('已复制气泡');
     } catch {
       setManual(text);
     }
   }
   return (
     <>
-      <Button size='sm' aria-label={'复制气泡 ' + index} disabled={busy} onClick={copy}>
-        复制气泡
+      <Button size='sm' title="复制气泡" aria-label={'复制气泡 ' + index} disabled={busy} onClick={copy}>
+        <Copy className="bubble-action-icon" size={16} aria-hidden="true" />复制气泡
       </Button>
-      <Button size='sm' aria-label={'收藏气泡 ' + index} disabled={busy} onClick={() => save(true)}>
-        收藏
+      <Button size='sm' title="收藏气泡" aria-label={'收藏气泡 ' + index} disabled={busy} onClick={() => save(true)}>
+        <Star className="bubble-action-icon" size={16} aria-hidden="true" />收藏
       </Button>
       {notice && <small role='status'>{notice}</small>}
       {manual && (
@@ -74,7 +77,7 @@ export function BubbleActions({ group, index }: { group: ReplyBlock[]; index: nu
           blocks={group}
           close={name => {
             save(false);
-            if (name) report('已收藏「' + name + '」');
+            if (name) success('已收藏「' + name + '」');
           }}
         />
       )}
@@ -90,7 +93,10 @@ export function MessageClipboard(props: Props) {
   const { timer, privateChat, formats } = props.readOnly ? {} : props;
   const { sessionId, busy, can } = useConsole();
   const ask = useConfirm();
-  const [mode, show] = useState<'copy' | 'paste' | undefined>(props.initialPaste ? 'paste' : undefined);
+  const [mode, show] = useState<'copy' | 'paste'>();
+  useEffect(() => {
+    if (props.initialPaste) show('paste');
+  }, [props.initialPaste]);
   const [library, browse] = useState<'history' | 'template' | 'save'>();
   // Let the designer's parent dialog enter the top layer before opening a picker.
   useEffect(() => {
@@ -109,6 +115,7 @@ export function MessageClipboard(props: Props) {
   }, [sessionId, blocks, timer, privateChat, formats, props.limit, props.other?.count, props.other?.pixels]);
   const [pending, wait] = useState(false);
   const [notice, report] = useState('');
+  const success = props.onNotice ?? report;
   const feedbackId = useId();
   const copyButton = useRef<HTMLButtonElement>(null);
   const pasteButton = useRef<HTMLButtonElement>(null);
@@ -133,7 +140,7 @@ export function MessageClipboard(props: Props) {
     const source = encode(blocks);
     try {
       await navigator.clipboard.writeText(source);
-      report('已复制消息');
+      success('已复制消息');
     } catch {
       setManual(source);
       show('copy');
@@ -194,13 +201,85 @@ export function MessageClipboard(props: Props) {
       setBlocks(result.blocks);
       change('');
       close();
-      report((append ? '已追加，现有 ' : '已填入 ') + count + ' 个气泡，仅更新当前草稿');
+      success((append ? '已追加，现有 ' : '已填入 ') + count + ' 个气泡，仅更新当前草稿');
     } catch (e) {
       report(e instanceof Error ? e.message : '无法读取消息配置');
     } finally {
       wait(false);
     }
   }
+  const feedback = notice && <small id={feedbackId} role="status">{notice}</small>;
+  const panel = mode && (
+    <div className="config-editor">
+      <div className="config-body">
+        {!picked && <small>{mode === 'copy' ? '请手动复制下方文本。' :
+          '支持消息、指令和事件配置。base64:// 和 data:image 图片会在校验时存入素材库。'}</small>}
+        {picked ? (
+          <Button size='sm' variant='link' onClick={() => pick(false)}>
+            查看配置文本
+          </Button>
+        ) : (
+          <Textarea
+            ref={editor}
+            aria-label='消息配置文本'
+            placeholder={mode === 'paste' ? '在这里粘贴配置或图片数据' : undefined}
+            aria-describedby={notice ? feedbackId : undefined}
+            rows={7}
+            value={mode === 'copy' ? manual : text}
+            aria-busy={pending}
+            readOnly={pending || mode === 'copy'}
+            onFocus={e => {
+              if (mode === 'copy') e.currentTarget.select();
+            }}
+            onInput={e => {
+              display(undefined);
+              change(e.currentTarget.value);
+              report('');
+            }}
+          />
+        )}
+        {preview && (
+          <div className='reuse-preview' aria-label='气泡预览'>
+            {splitBubbles(preview).map((group, index) => (
+              <div key={index}>
+                <small>气泡 {index + 1}</small>
+                {group.map((block, j) =>
+                  block.type === 'image' || block.type === 'canvas' ? (
+                    <ImagePreview key={j} image={block} values={props.values ?? {}} />
+                  ) : (
+                    <FormatPreview key={j} block={block} values={props.values ?? {}} />
+                  )
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        {feedback}
+      </div>
+      <div className='config-actions'>
+        {mode === 'paste' && (
+          <>
+            {!preview && (
+              <Button size='sm' disabled={busy || pending || !text.trim()} onClick={() => apply('preview')}>
+                预览配置
+              </Button>
+            )}
+            {!!blocks.length && (
+              <Button variant='default' size='sm' disabled={busy || pending || !text.trim()} onClick={() => apply('append')}>
+                追加气泡
+              </Button>
+            )}
+            <Button variant={blocks.length ? 'outline' : 'default'} size='sm' disabled={busy || pending || !text.trim()} onClick={() => apply('replace')}>
+              {pending ? '正在校验…' : (timer || props.designer) && blocks.length ? '替换当前消息' : '校验并填入消息'}
+            </Button>
+          </>
+        )}
+        <Button size="sm" variant="ghost" disabled={pending} onClick={close}>
+          {mode === 'copy' ? '完成' : '取消'}
+        </Button>
+      </div>
+    </div>
+  );
   return (
     <div className='message-reuse'>
       <div className='actions reuse-tools'>
@@ -209,14 +288,13 @@ export function MessageClipboard(props: Props) {
             size='sm'
             variant='outline'
             disabled={busy || pending}
-            title={props.compact ? '粘贴配置' : undefined}
-            aria-label={props.compact ? '粘贴配置' : undefined}
+            title={props.compact ? (timer || props.designer ? '粘贴配置' : '粘贴消息') : undefined}
+            aria-label={props.compact ? (timer || props.designer ? '粘贴配置' : '粘贴消息') : undefined}
             ref={pasteButton}
-            aria-expanded={mode === 'paste'}
+            aria-haspopup={props.designer ? undefined : 'dialog'}
             onClick={() => {
               close();
               show('paste');
-              editor.current?.focus();
             }}
           >
             {props.compact ? <ClipboardPaste size={17}/> : timer || props.designer ? '粘贴配置' : '粘贴消息'}
@@ -244,7 +322,7 @@ export function MessageClipboard(props: Props) {
           blocks={blocks}
           close={name => {
             browse(undefined);
-            if (name) report('已收藏「' + name + '」');
+            if (name) success('已收藏「' + name + '」');
           }}
         />
       )}
@@ -263,78 +341,12 @@ export function MessageClipboard(props: Props) {
           }}
         />
       )}
-      {mode && (
-        <>
-          <small>
-            {mode === 'copy' ? '请手动复制下方文本。' : '粘贴消息、单条指令或事件配置，也可直接粘贴 base64:// 或 data:image 图片。校验时图片会自动入库。'}
-          </small>
-          {picked ? (
-            <Button size='sm' variant='link' onClick={() => pick(false)}>
-              查看配置文本
-            </Button>
-          ) : (
-            <Textarea
-              ref={editor}
-              aria-label='消息配置文本'
-              aria-describedby={notice ? feedbackId : undefined}
-              rows={4}
-              value={mode === 'copy' ? manual : text}
-              disabled={pending}
-              readOnly={mode === 'copy'}
-              onFocus={e => {
-                if (mode === 'copy') e.currentTarget.select();
-              }}
-              onInput={e => {
-                display(undefined);
-                change(e.currentTarget.value);
-                report('');
-              }}
-            />
-          )}
-          {preview && (
-            <div className='reuse-preview' aria-label='气泡预览'>
-              {splitBubbles(preview).map((group, index) => (
-                <div key={index}>
-                  <small>气泡 {index + 1}</small>
-                  {group.map((block, j) =>
-                    block.type === 'image' || block.type === 'canvas' ? (
-                      <ImagePreview key={j} image={block} values={props.values ?? {}} />
-                    ) : (
-                      <FormatPreview key={j} block={block} values={props.values ?? {}} />
-                    )
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-          <div className='actions'>
-            {mode === 'paste' && (
-              <>
-                {!preview && (
-                  <Button size='sm' disabled={busy || pending || !text.trim()} onClick={() => apply('preview')}>
-                    预览配置
-                  </Button>
-                )}
-                {!!blocks.length && (
-                  <Button size='sm' disabled={busy || pending || !text.trim()} onClick={() => apply('append')}>
-                    追加气泡
-                  </Button>
-                )}
-                <Button variant='default' size='sm' disabled={busy || pending || !text.trim()} onClick={() => apply('replace')}>
-                  {pending ? '正在校验…' : (timer || props.designer) && blocks.length ? '替换当前消息' : '校验并填入消息'}
-                </Button>
-              </>
-            )}
-            <Button size='sm' variant='ghost' disabled={pending} onClick={close}>
-              收起
-            </Button>
-          </div>
-        </>
-      )}
-      {notice && (
-        <small id={feedbackId} role='status'>
-          {notice}
-        </small>
+      {!mode && feedback}
+      {props.designer ? panel : mode && (
+        <DialogContent title={mode === 'copy' ? '复制消息配置' : picked ? '预览消息' : '粘贴配置'}
+          close={close} locked={pending || busy}>
+          {panel}
+        </DialogContent>
       )}
     </div>
   );

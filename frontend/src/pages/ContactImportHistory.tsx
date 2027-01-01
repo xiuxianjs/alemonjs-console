@@ -1,3 +1,5 @@
+import { WindowRows, More, appendRows } from '@/components/ui/continuous';
+
 import { useState, useEffect } from 'preact/hooks';
 import { Input } from '@/components/ui/input';
 import type { ContactCorrection } from '../../../src/features/contacts/migrations';
@@ -39,7 +41,8 @@ export default function ContactImportHistory({ call, run, saved, focus }: Props)
   useEffect(() => {
     void run(async () => {
       view(focus && page === 0 ? { id: focus, issues: await call<ContactIssue[]>('getContactFailures', { id: focus }) } : undefined);
-      set(await call('listContactImports', { offset: page * 10, limit: 10 }));
+      const batch = await call<NonNullable<typeof data>>('listContactImports', { offset:page*10,limit:10 });
+      set(old=>({...batch,items:appendRows(old?.items,batch.items,page*10,x=>x.id)}));
     });
   }, [page, focus]);
   const undo = (item: ContactImportRecord) =>
@@ -75,7 +78,7 @@ export default function ContactImportHistory({ call, run, saved, focus }: Props)
         />
       )}
       {!details &&
-        data?.items.map((x) => (
+        <WindowRows scope="ContactImportHistory.items" estimate={70} rows={data?.items ?? []} render={(x) => (
           <div key={x.id} className='border-b pb-3'>
             <strong className='break-all'>
               {{ partial: '部分导入', imported: '已导入', failed: '失败', undone: '已撤销' }[x.status]} ·{' '}
@@ -111,28 +114,17 @@ export default function ContactImportHistory({ call, run, saved, focus }: Props)
               </Button>
             )}
           </div>
-        ))}
-      {!details && data && data.total > 10 && (
-        <div className='actions'>
-          <Button disabled={!page} onClick={() => go(page - 1)}>
-            上一页
-          </Button>
-          {page + 1}/{Math.ceil(data.total / 10)}
-          <Button disabled={(page + 1) * 10 >= data.total} onClick={() => go(page + 1)}>
-            下一页
-          </Button>
-        </div>
-      )}
+        )}/>}
+      {!details && data && (page+1)*10<data.total && data.items.length>page*10 && <More token={page} load={()=>go(page+1)}/> }
     </div>
   );
 }
 
 function CorrectionEditor({ id, issues, call, run, saved, close }: Props & { id: string; issues: ContactIssue[]; close: () => void }) {
-  const [page, go] = useState(0),
-    [changes, edit] = useState<Map<number, ContactCorrection>>(new Map()),
+  const [changes, edit] = useState<Map<number, ContactCorrection>>(new Map()),
     [overwrite, replace] = useState(false);
   const ask = useConfirm();
-  const start = page * 10;
+
   const apply = () =>
     run(async () => {
       const input = { id, changes: [...changes.values()], overwrite };
@@ -176,8 +168,8 @@ function CorrectionEditor({ id, issues, call, run, saved, close }: Props & { id:
       <small>
         失败明细仅导出未解决的行，完整审计包含已修正记录。选择需要修正的行，修改后重新校验。分组和标签可用分号分隔。文件级错误请返回重新选择文件。
       </small>
-      {issues.slice(start, start + 10).map((item, i) => {
-        const index = start + i;
+      {<WindowRows scope="ContactImportHistoryissues" estimate={70} rows={issues} render={(item, i) => {
+        const index = i;
         const value = changes.get(index);
         const code = contactIssueCode(item);
         const update = (v?: ContactCorrection) => {
@@ -247,18 +239,8 @@ function CorrectionEditor({ id, issues, call, run, saved, close }: Props & { id:
             )}
           </div>
         );
-      })}
-      {issues.length > 10 && (
-        <div className='actions'>
-          <Button disabled={!page} onClick={() => go(page - 1)}>
-            上一页
-          </Button>
-          {page + 1}/{Math.ceil(issues.length / 10)}
-          <Button disabled={start + 10 >= issues.length} onClick={() => go(page + 1)}>
-            下一页
-          </Button>
-        </div>
-      )}
+      }}/>}
+
       {changes.size > 0 && (
         <>
           <label>

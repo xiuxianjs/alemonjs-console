@@ -40,7 +40,7 @@ export function Sidebar({ items, current, select, mobileOpen, onMobileChange, he
     }
     wasOpen.current = mobileOpen;
   }, [mobileOpen]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!mobileOpen) return;
     const currentLink = drawer.current?.querySelector<HTMLElement>('[aria-current="page"]');
     currentLink?.focus({ preventScroll: true });
@@ -90,28 +90,31 @@ export function Sidebar({ items, current, select, mobileOpen, onMobileChange, he
   return (
     <>
       <nav ref={navigation} aria-label='控制台' data-slot='sidebar' data-state={compact ? 'collapsed' : 'expanded'}>
-        <div data-slot='sidebar-header'>
-          {header}
-          <Button className='sidebar-trigger' size='icon' variant='ghost' onClick={toggle} aria-label={title} title={title} aria-expanded={!compact}>
-            {compact ? <PanelLeftOpen /> : <PanelLeftClose />}
-          </Button>
-        </div>
+        {(!desktop || header) && <div data-slot='sidebar-header'>{header}</div>}
         {links}
         <Button className='menu' aria-haspopup='dialog' aria-expanded={mobileOpen} onClick={() => onMobileChange(true)}>
           <Menu aria-hidden='true' />
           导航
         </Button>
-        {compact && desktop ? (
-          <details className="client-more" key={current}
-            onFocusOut={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))e.currentTarget.open=false}}
-            onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus()}}}>
-            <summary title="更多与系统" aria-label="更多与系统"><Menu size={20}/></summary>
-            <div>
-              <div>外观主题 {bottomAction}</div>
-              {footer}
-              <Button variant="ghost" onClick={toggle}>展开导航 <PanelLeftOpen/></Button>
-            </div>
-          </details>
+        {desktop ? (
+          <div className='sidebar-actions'>
+            <Button className='sidebar-trigger' variant='ghost' onClick={toggle} aria-label={title} title={title} aria-expanded={!compact}>
+              {compact ? <PanelLeftOpen /> : <PanelLeftClose />}
+              <span>{title}</span>
+            </Button>
+            {bottomAction}
+            <details className='client-more' key={current}
+              onFocusOut={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) e.currentTarget.open = false; }}
+              onKeyDown={e => {
+                if (e.key === 'Escape') {
+                  e.currentTarget.open = false;
+                  e.currentTarget.querySelector('summary')?.focus();
+                }
+              }}>
+              <summary title='更多与系统' aria-label='更多与系统'><Menu size={20}/><span>更多与系统</span></summary>
+              <div>{footer}</div>
+            </details>
+          </div>
         ) : <>{footer}{!mobileOpen && bottomAction}</>}
       </nav>
       {mobileOpen && (

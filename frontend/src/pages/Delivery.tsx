@@ -1,12 +1,12 @@
 import { useTask } from './PushTask';
-import { useState, useLayoutEffect, useRef } from 'preact/hooks';
+import { useState, useLayoutEffect, useRef, useEffect, useMemo } from 'preact/hooks';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { admin, AdminError, type ReplyBlock } from '@/api/console';
 import { type Row, type Bot, type Snapshot } from '@/api/contacts';
-import { useDraft } from './drafts';
 import { useConsole } from './shared';
 import { useConfirm } from '@/components/ui/alert-dialog';
+import type { ContactLists } from '../../../src/features/contacts/audience';
 import type { DirectoryPreview, DirectoryReceipt } from '../../../src/features/contacts/push';
 import { AudienceDialog, RateDialog } from './PushAudience';
 import { pushNotice } from './PushHistory';
@@ -62,11 +62,12 @@ type Delivery = {
   message: string;
   notify: (value: string) => void;
   inline?: boolean;
+  changeKind?: (kind:'friends'|'groups') => void;
   startNew?: number;
   onOpen?: () => void;
   onSubmitPush?: (id:string) => void;
 };
-export function useDelivery({ inline, startNew, onOpen, bot, kind, data, pageRows, query, busy, wait, message, notify, onSubmitPush }: Delivery) {
+export function useDelivery({ inline, changeKind, startNew, onOpen, bot, kind, data, pageRows, query, busy, wait, message, notify, onSubmitPush }: Delivery) {
   const task = useTask();
   const initial = inline ? task?.initial : undefined;
   const restored = useRef(false);
@@ -88,11 +89,14 @@ export function useDelivery({ inline, startNew, onOpen, bot, kind, data, pageRow
     choose([]);
     typeId('');
     deny('');
+    modal(undefined);
+  }, [bot?.key, kind, sessionId, startNew]);
+  // The address book can browse either directory without changing the active letter.
+  useLayoutEffect(() => {
     edit(undefined);
     setBatch(undefined);
     setAudience(undefined);
-    modal(undefined);
-  }, [bot?.key, kind, sessionId, startNew]);
+  }, [bot?.key, inline ? undefined : kind, sessionId, startNew]);
   useLayoutEffect(() => {
     choose([]);
   }, [data]);
@@ -139,6 +143,7 @@ export function useDelivery({ inline, startNew, onOpen, bot, kind, data, pageRow
     setDirect(true);
     setBatch(rows);
     setAudience(preview);
+    confirmAddress();
     onOpen?.();
     edit(rows[0]);
     modal(undefined);
@@ -167,6 +172,7 @@ export function useDelivery({ inline, startNew, onOpen, bot, kind, data, pageRow
     deny('');
     setDirect(true);
     setBatch(rows.length > 1 ? rows : undefined);
+    confirmAddress();
     onOpen?.();
     edit(rows[0]);
   }
@@ -177,6 +183,20 @@ export function useDelivery({ inline, startNew, onOpen, bot, kind, data, pageRow
   const eligible = pageRows.filter(row => !row.server && !blocked(row));
   const selectedIds = new Set(selected.map(row => row.id));
   const outsidePage = selected.length - pageRows.filter(row => selectedIds.has(row.id)).length;
+  const pickPage = (
+          <Button
+            variant='outline'
+            data-keep-menu="true" disabled={busy || eligible.every(row => selectedIds.has(row.id))}
+            onClick={() => {
+              const combined = [...new Map([...selected, ...eligible].map(x => [x.id, x])).values()];
+              if (combined.length > 100) return notify('已选目标将超过 100 个，请缩小搜索范围或分批选择');
+              notify('');
+              choose(combined);
+            }}
+          >
+            选择匹配项
+          </Button>
+  );
   const actions = (<>
       {selectRows && data && (!recent || data.items.length > 0) && (
         <div className={recent ? 'actions flex-wrap mt-3' : 'book-send-actions'}>
@@ -193,21 +213,10 @@ export function useDelivery({ inline, startNew, onOpen, bot, kind, data, pageRow
             </Button>
           )}
           {canSendAll && !!query.trim() && <small>清空搜索后可选择全部{allLabel}</small>}
-          <Button
-            variant='outline'
-            data-keep-menu="true" disabled={busy || eligible.every(row => selectedIds.has(row.id))}
-            onClick={() => {
-              const combined = [...new Map([...selected, ...eligible].map(x => [x.id, x])).values()];
-              if (combined.length > 100) return notify('选择本页后会超过 100 个目标，请逐个勾选或分批推送');
-              notify('');
-              choose(combined);
-            }}
-          >
-            选择本页
-          </Button>
-          {(selected.length > 0 || !recent) && <>
+          {!inline && pickPage}
+          {!inline && (selected.length > 0 || !recent) && <>
           <span role='status' className='text-sm text-muted-foreground'>
-            {selected.length > 0 && `已选 ${selected.length} 个，当前页外 ${outsidePage} 个`}
+            {selected.length > 0 && `已选 ${selected.length} 个，筛选范围外 ${outsidePage} 个`}
           </span>
           <Button variant='outline' data-keep-menu="true" disabled={busy || !selected.length} onClick={() => choose([])}>
             清空选择
@@ -227,7 +236,7 @@ export function useDelivery({ inline, startNew, onOpen, bot, kind, data, pageRow
   </>);
   const toolbar = (
     <>
-      {(inline || !selectRows || !data) && rate}
+      {!inline && (!selectRows || !data) && rate}
       {canSend && (
         <div className='row toolbar mt-4'>
           <Textarea
@@ -257,6 +266,35 @@ export function useDelivery({ inline, startNew, onOpen, bot, kind, data, pageRow
     </>
   );
   const canTarget = (row: Row) => selectRows && !blocked(row) && !row.server;
+  function addIds() {
+    if (!canSend || busy || !ids.length || ids.length > 100) return;
+    const directory = new Map((selectRows ? data?.items : [])?.map(row => [row.id, row]));
+    const next = new Map(selected.map(row => [row.id, row]));
+    for (const id of ids) {
+      if (next.has(id)) continue;
+      const row = directory.get(id);
+      if (row && !canTarget(row)) return notify(id + ' 暂不可发送，本次未加入');
+      next.set(id, row ?? {id, name: id, note: ''});
+    }
+    if (next.size > 100) return notify('手动加入后每批最多 100 个收件人');
+    notify(next.size === selected.length ? '已在收件人名单中' : '');
+    if (next.size !== selected.length) {
+      setWhole(false);
+      choose([...next.values()]);
+    }
+    typeId('');
+  }
+  const idEntry = canSend && <div className="recipient-id">
+    <Textarea rows={1} spellcheck={false} aria-label={hint} placeholder={'输入' + hint}
+      title="多个收件人用逗号或换行分隔" value={manual} maxLength={25700} disabled={busy}
+      onInput={e => typeId(e.currentTarget.value)}
+      onKeyDown={e => {
+        if (e.key !== 'Enter' || e.isComposing || e.shiftKey) return;
+        e.preventDefault();
+        addIds();
+      }} />
+    <Button type="button" disabled={busy || !ids.length || ids.length > 100} onClick={addIds}>加入</Button>
+  </div>;
   function reviewIds(ids: string[]) {
     if (busy || !data || !ids.length || ids.length > 100) return false;
     const current = new Map(data.items.map(row => [row.id, row]));
@@ -275,7 +313,8 @@ export function useDelivery({ inline, startNew, onOpen, bot, kind, data, pageRow
     </Button>
   );
   const toggleTarget = (row:Row) => {
-    if (busy || !canTarget(row)) return;
+    if (busy || (!selectedIds.has(row.id) && !canTarget(row))) return;
+    setWhole(false);
     if (selectedIds.has(row.id)) choose(selected.filter(x => x.id !== row.id));
     else if (selected.length < 100) choose([...selected, row]);
     else notify('每批最多 100 个目标');
@@ -295,41 +334,114 @@ export function useDelivery({ inline, startNew, onOpen, bot, kind, data, pageRow
       )}
     </>
   );
-  const drafts = useRef(new Map<string, import('./DirectMessage').PushDraft>());
-  const carried=useRef<import('./DirectMessage').PushDraft | undefined>(initial && !initial.recipients.length ? initial.content : undefined);
+  const [picking, pick] = useState(false);
+  const [book, setBook] = useState<ContactLists>();
+  const [bookError, setBookError] = useState(false);
+  const [reloadBook, refetch] = useState(0);
+  useEffect(() => {
+    if (!picking || !selectRows || !bot) return;
+    let active = true;
+    setBook(undefined);
+    setBookError(false);
+    admin<ContactLists>(sessionId, 'push', '', {
+      method:'listContactLists', input:{platform:bot.Platform,botId:String(bot.BotId),kind}
+    }).then(value => { if(active) setBook(value); }, () => { if(active) setBookError(true); });
+    return () => { active = false; };
+  }, [sessionId, picking, selectRows, bot?.key, kind, reloadBook]);
+  const folders = useMemo(() => {
+    if (!picking || !selectRows) return [];
+    const rows = (data?.items ?? []).filter(row => !row.server && !blocked(row));
+    const byId = new Map(rows.map(row => [row.id,row]));
+    const groups = (book?.lists ?? []).filter(g => g.type === 'group');
+    const grouped = new Set(groups.flatMap(g => g.members));
+    const entries = groups.map(g => ({
+      id:g.id, name:g.name, rows:g.members.map(id => byId.get(id)).filter((row):row is Row => !!row)
+    }));
+    if (groups.length) entries.push({id:'',name:'未分组',rows:rows.filter(row => !grouped.has(row.id))});
+    return [{id:'*',name:'全部'+allLabel,rows},...entries];
+  },[data,book,allLabel,picking,selectRows]);
+  const [whole, setWhole] = useState(false);
+  useLayoutEffect(() => setWhole(false), [kind, data, picking]);
+  function toggleFolder(folder: typeof folders[number]) {
+    const ids = new Set(folder.rows.map(row => row.id));
+    const remove = folder.rows.every(row => selectedIds.has(row.id));
+    const next = remove ? selected.filter(row => !ids.has(row.id))
+      : [...new Map([...selected,...folder.rows].map(row => [row.id,row])).values()];
+    if (!canSendAll && next.length > 100) return notify('每批最多选择 100 个收件人');
+    setWhole(!remove && folder.id === '*');
+    choose(next);
+    notify('');
+  }
+  async function confirmRecipients() {
+    if (!bot || busy || !selected.length) return;
+    if (!canSendAll || (!whole && selected.length <= 100)) return begin(selected);
+    const directoryIds = new Set(folders[0].rows.map(row => row.id));
+    if (selected.some(row => !directoryIds.has(row.id))) return notify('含手动输入的 ID 时，每批最多 100 个收件人');
+    const groupIds = folders.slice(1).filter(f => f.id && f.rows.length && f.rows.every(row => selectedIds.has(row.id))).map(f => f.id);
+    const allRows = folders[0].rows;
+    const inGroups = new Set(folders.filter(f => groupIds.includes(f.id)).flatMap(f => f.rows.map(row => row.id)));
+    const covered = groupIds.length && selected.every(row => inGroups.has(row.id));
+    const excludeIds = covered ? [] : allRows.filter(row => !selectedIds.has(row.id)).map(row => row.id);
+    wait(true);
+    try {
+      const preview = await admin<DirectoryPreview>(sessionId,'push','',{
+        method:'previewDirectoryPush',
+        input:{platform:bot.Platform,botId:String(bot.BotId),kind,groupIds:covered ? groupIds : [],excludeIds}
+      });
+      if (preview.count !== selected.length || preview.items.some(row => !selectedIds.has(row.id))) {
+        notify('名单发生变化，请刷新后重新选择收件人');
+        return;
+      }
+      accept(preview);
+    } catch (e) { notify(String(e)); }
+    finally { wait(false); }
+  }
+  const folderChoices = <>
+    {folders.map(folder => {
+      const checked = folder.rows.length > 0 && folder.rows.every(row => selectedIds.has(row.id));
+      return <label key={folder.id} className="recipient-folder">
+        <input type="checkbox" aria-label={'选择分组 '+folder.name} checked={checked}
+          disabled={busy || !folder.rows.length} onChange={()=>toggleFolder(folder)} />
+        <span>{folder.name}</span><small>{folder.rows.length}</small>
+      </label>;
+    })}
+    {bookError && <Button variant="ghost" onClick={() => refetch(n=>n+1)}>重新读取分组</Button>}
+  </>;
+  const previousKind = useRef<'friends'|'groups'>('friends');
+  const writing = !!bot && (!!target || (inline && can('push.createPush')));
   const [generation, reset] = useState(0);
-  const draftKey = inline && target ? JSON.stringify([sessionId, bot?.key, kind, audience ? 'directory' : (batch ?? [target]).map(x=>x.id)]) : '';
-  useDraft(!!inline && ((!target && !!carried.current) || [...drafts.current].some(([id,d])=>id !== draftKey && (!!d.blocks.length || !!d.when))));
+  const [addressRevision, reviseAddress] = useState(0);
+  function chooseRecipients() {
+    previousKind.current = privateChat ? 'friends' : 'groups';
+    typeId('');
+    const current = new Map((selectRows ? data?.items : [])?.map(row => [row.id,row]));
+    const rows = batch ?? (target ? [target] : []);
+    choose(audience ? [] : rows.map(row => current.get(row.id) ?? row)
+      .filter(row => !selectRows || canTarget(row)));
+    pick(true);
+    notify('');
+  }
   useLayoutEffect(()=>{
     if(!initial || restored.current || !bot || bot.key!==initial.bot || initial.kind!==kind || !canSend || !initial.recipients.length)return;
     if(initial.audience && !canSendAll)return;
     const rows=initial.recipients.map(x=>({...x,note:''}));
-    const id=JSON.stringify([sessionId,bot.key,kind,initial.audience?'directory':rows.map(x=>x.id)]);
-    drafts.current.set(id,initial.content);
     restored.current=true;
     if(initial.audience)accept(initial.audience);
     else begin(rows);
   },[bot?.key,kind,initial,canSend]);
-  useLayoutEffect(()=>{
-    if (draftKey && carried.current) {
-      drafts.current.set(draftKey,carried.current);
-      carried.current=undefined;
-    }
-  },[draftKey]);
   const dialogs = (
     <>
-      {target && bot && (
-        <DirectMessage key={draftKey + ':' + generation} inline={inline} draft={carried.current ?? drafts.current.get(draftKey)}
-          adjustTargets={inline ? value=>{
-            carried.current={...value, requestId:Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'),extra:'',channel:''};
-            drafts.current.delete(draftKey);
-            edit(undefined);setAudience(undefined);setBatch(undefined);notify('已保留正文和发送计划，请重新选择对象');
-          }:undefined}
-          persist={inline && task ? content=>task.save({bot:bot.key,kind,content,audience,recipients:(batch??[target]).map(({id,name})=>({id,name}))}) : undefined}
-          saveDraft={inline ? value => drafts.current.set(draftKey,value) : undefined} initialPaste={recent && composer?.paste} reuseText={recent ? composer?.draft?.reuseText : undefined} initialBlocks={recent ? composer?.draft?.blocks : undefined}
+      {writing && bot && (
+        <DirectMessage key={bot.key + ':' + generation} inline={inline}
+          draft={generation === 0 ? initial?.content : undefined}
+          addressRevision={addressRevision}
+          rateControl={inline ? rate : undefined}
+          adjustTargets={inline ? chooseRecipients : undefined}
+          persist={inline && task ? content=>task.save({bot:bot.key,kind,content,audience,recipients:(batch ?? (target ? [target] : [])).map(({id,name})=>({id,name}))}) : undefined}
+          initialPaste={recent && composer?.paste} reuseText={recent ? composer?.draft?.reuseText : undefined} initialBlocks={recent ? composer?.draft?.blocks : undefined}
           bot={bot}
           target={target}
-          members={kind === 'groups' && !audience && !batch && can('view.groups') && bot.features.includes('members') &&
+          members={target && (picking ? previousKind.current : kind) === 'groups' && !audience && !batch && can('view.groups') && bot.features.includes('members') &&
             (!target.destination || target.destination.scope === 'group')
               ? () => admin<Awaited<ReturnType<import('./Markdown').MemberSource>>>(sessionId, 'social', '', {
                   op: 'members', bot: bot.key, group: target.id
@@ -340,21 +452,23 @@ export function useDelivery({ inline, startNew, onOpen, bot, kind, data, pageRow
             audience ? { adjust: () => modal('lists'), scopeLabel, label: allLabel, partial: audience.partial, updatedAt: audience.updatedAt } : undefined
           }
           direct={direct}
-          privateChat={privateChat}
-          busy={busy}
-          message={denied || message}
+          privateChat={picking ? previousKind.current === 'friends' : privateChat}
+          busy={picking ? false : busy}
+          message={picking ? '' : denied || message}
           denied={!!denied}
           close={() => {
             if (!busy) {
               deny('');
               startComposer(undefined);
-              drafts.current.delete(draftKey);
               edit(undefined);
+              if (inline) {
+                reset(n => n + 1);
+              }
               notify('');
             }
           }}
           send={async (blocks, route) => {
-            if (denied || busy) return;
+            if (!target || picking || denied || busy) return;
             wait(true);
             notify('');
             try {
@@ -404,7 +518,6 @@ export function useDelivery({ inline, startNew, onOpen, bot, kind, data, pageRow
                     topic: route?.topic
                   }
                 });
-                drafts.current.delete(draftKey);
                 onSubmitPush?.(receipt.requestId);
                 edit(undefined);
                 setAudience(undefined);
@@ -430,7 +543,6 @@ export function useDelivery({ inline, startNew, onOpen, bot, kind, data, pageRow
               });
               onSubmitPush?.(String(route?.requestId));
               if (inline && ['confirmed','pending','scheduled'].includes(r.state)) {
-                drafts.current.delete(draftKey);
                 reset(n=>n+1);
               }
               if (!inline || batch || route?.scheduleAt) edit(undefined);
@@ -480,10 +592,19 @@ export function useDelivery({ inline, startNew, onOpen, bot, kind, data, pageRow
     edit(row);
   }
   function clearSelection() {
+    setWhole(false);
     choose([]);
     typeId('');
   }
-  return { rate, toggleTarget, canTarget, activeId: !batch && target?.id, openTarget: (row:Row) => {
-    if (canTarget(row) && !busy) begin([row]);
-  }, editing: !!target && !!bot, warnings, actions, canSend, toolbar, dialogs, checkbox, singleAction, reviewIds: selectRows ? reviewIds : undefined, sendRecent, manual, selected, clearSelection, clearManual: () => typeId('') };
+  function confirmAddress() {
+    if (inline && picking) reviseAddress(n => n + 1);
+    pick(false);
+  }
+  return { picking, cancelPicker: () => {
+    if (kind !== previousKind.current) changeKind?.(previousKind.current);
+    choose([]);
+    pick(false);
+    notify('');
+  }, rate, toggleTarget, canTarget, selectedIds, pickPage, outsidePage,
+    confirmRecipients, folderChoices, idEntry, tooManyIds: ids.length > 100, editing: !!writing, warnings, actions, canSend, toolbar, dialogs, checkbox, singleAction, reviewIds: selectRows ? reviewIds : undefined, sendRecent, manual, selected, clearSelection, clearManual: () => typeId('') };
 }

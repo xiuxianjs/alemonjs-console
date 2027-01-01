@@ -48,7 +48,7 @@ import {
   type SocialDestination
 } from 'alemonjs';
 import { validateSocialBlocks, check, ConsoleError, type ReplyBlock } from 'alemonjs/panel';
-import { Op, type Model } from 'sequelize';
+import { Op, fn, col, type Model } from 'sequelize';
 import {
   previewContactCorrections,
   importContactCorrections,
@@ -707,7 +707,7 @@ export type PushMail = PushRecord & {
   batches: PushRecord[];
   runs?: { id:string; number: number; state: string; due: number }[];
 };
-export async function mailPage(input: PushList & { tasks?: boolean; category?:string; search?:string; selectedRun?:string }) {
+export async function mailPage(input: PushList & { after?:string; tasks?: boolean; category?:string; search?:string; selectedRun?:string }) {
   const { limit = 10, offset = 0 } = input;
   check(Number.isInteger(limit) && limit >= 1 && limit <= 50 && Number.isSafeInteger(offset) && offset >= 0, '分页参数无效');
   const { campaigns } = await sql();
@@ -786,7 +786,15 @@ export async function mailPage(input: PushList & { tasks?: boolean; category?:st
       filtered=filtered.filter(ids=>matching.has(ids[0]));
     }
   }
-  const page = filtered.slice(offset, offset + limit);
+  // Resolve the boundary inside this account's filtered series, never across owners.
+  // Offset callers retain their original response shape.
+  const { after } = input;
+  const streaming = after !== undefined;
+  check(!streaming || (typeof after === 'string' && after.length <= 256), '无效的推送游标');
+  const boundary = after ? filtered.findIndex(ids => ids[0] === after || runs.get(ids[0])?.some(run => run.id === after)) : -1;
+  const reset = !!after && boundary < 0;
+  const start = streaming ? boundary + 1 : offset;
+  const page = filtered.slice(start, start + limit);
   const records = new Map<string, Job>();
   const ids = page.flat();
   for (let i = 0; i < ids.length; i += 200) {
@@ -798,7 +806,8 @@ export async function mailPage(input: PushList & { tasks?: boolean; category?:st
     const message = jobs.map(job => job.savedMessage ?? job.blocks).find(Boolean);
     return { ...view({ ...root, items: jobs.flatMap(job => job.items) }), message, runs:runs.get(keys[0]), batches: jobs.map(view) };
   });
-  return { total: filtered.length, items };
+  const cursor = start + page.length < filtered.length ? page.at(-1)?.[0] : undefined;
+  return { total: filtered.length, items, ...(streaming ? { cursor: cursor ?? '', reset } : {}) };
 }
 
 export async function pushPage(input: PushList, app?: string) {
@@ -997,7 +1006,9 @@ export function pushCall(method: Method, input: any, app?: string, verifySession
           return controlSync(input, false, manage);
         case 'listContactSyncAlerts':
           manage();
-          return listContactSyncAlerts();
+          return (await listContactSyncAlerts()).filter(row =>
+            !input?.account || JSON.stringify([row.platform, String(row.botId)]) === input.account
+          );
         case 'resolveContactConflicts':
           manage();
           return resolveContactConflicts(input, manage, app);
@@ -1047,6 +1058,16 @@ export function pushCall(method: Method, input: any, app?: string, verifySession
         case 'getPush':
           return getPush(input, app);
         case 'listPushes':
+          if (!app && input.accountsOnly === true) {
+            // Only fetch one payload per distinct owner, including offline robots.
+            const { campaigns } = await sql();
+            const owners = await campaigns.findAll({ attributes: [[fn('MIN', col('id')), 'id']], group: ['owner'] });
+            const rows = await campaigns.findAll({ attributes: ['payload'], where: { id: owners.map(row => String(row.get('id'))) } });
+            return rows.map(row => {
+              const { platform, botId } = decode(row);
+              return { platform, botId };
+            });
+          }
           return !app && input.grouped === true ? mailPage(input) : pushPage(input, app);
         case 'cancelPush':
         case 'retryPush':

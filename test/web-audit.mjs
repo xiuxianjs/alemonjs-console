@@ -54,13 +54,14 @@ try {
       for (const width of [1366, 320]) {
         await page.setViewportSize({width,height:800});
         await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))));
-        // The avatar is the pointer target. The native alternative appears on keyboard focus.
+        // Only the global switcher should be available.
         if (name === '聊天室') {
-          const switcher = page.locator('.room-account-switch > summary');
+          const switcher = page.locator('.client-head summary');
           await switcher.waitFor();
           const avatar = await switcher.boundingBox();
           assert.ok(avatar.width >= 24 && avatar.height >= 24);
-          const selector = page.locator('.live-chat-card select[aria-label="选择机器人"]');
+          assert.equal(await page.locator('.live-chat-card select[aria-label="选择机器人"]').count(),0);
+          const selector = switcher;
           await selector.focus();
           const box = await selector.boundingBox();
           assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= 800);
@@ -141,14 +142,11 @@ try {
       const mobile = width === 320;
       if (mobile) await mobileNav.click();
       const rail = mobile ? drawer : page.locator('nav');
-      const more = rail.locator('.client-more > summary');
-      const compact = await more.isVisible();
-      if (compact) await more.click();
       const toggle = rail.getByRole('button',{name:/切换[浅深]色主题/});
       await toggle.waitFor();
       assert.equal(await theme.count(),1);
       const box = await toggle.boundingBox();
-      const bounds = await (compact ? rail.locator('.client-more > div') : rail).boundingBox();
+      const bounds = await rail.boundingBox();
       assert.ok(box.x >= bounds.x && box.x + box.width <= bounds.x + bounds.width + 1 &&
         box.y >= bounds.y && box.y + box.height <= 700, JSON.stringify({box,bounds}));
       const before = await themeValue();
@@ -190,18 +188,15 @@ try {
     // Test a disconnected startup without accounts cached by earlier routes.
     await page.reload();
     await page.locator('nav .links').getByText('联系人',{exact:true}).click();
-    const problem = page.getByText(/无法读取在线账号和本地名单/);
+    const problem = page.getByText(/暂无可用机器人/);
     await problem.waitFor();
-    assert.equal(await page.getByText(/未发现机器人/).count(),0);
     await page.setViewportSize({width:320,height:740});
-    await page.getByRole('group',{name:'联系人分类'}).getByRole('button',{name:'群聊',exact:true}).click();
-    await problem.waitFor();
     await page.unroute('**/api/social',failAccounts);
     await page.unroute('**/api/contacts?*',failAccounts);
-    await page.getByRole('button',{name:'刷新账号',exact:true}).click();
-    await page.getByLabel('选择机器人',{exact:true}).locator('option').first().waitFor({state:'attached'});
+    await page.locator('.client-head summary').click();
+    await page.getByRole('button',{name:'刷新机器人列表',exact:true}).click();
     await problem.waitFor({state:'hidden'});
-    await page.getByRole('group',{name:'联系人分类'}).getByRole('button',{name:'群聊',pressed:true,exact:true}).waitFor();
+    await page.locator('.contact-finder input').waitFor();
     assert.deepEqual(errors, []);
     console.log('PASS', routes.length, 'pages at 320 and 1366');
   });

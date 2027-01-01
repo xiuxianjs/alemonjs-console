@@ -1,3 +1,7 @@
+import { WindowRows } from '@/components/ui/continuous';
+import { WorkspaceEditor } from './WorkspaceEditor';
+import { useWorkspaceValue } from '@/lib/workspaceState';
+import { DirectoryEmpty, DirectoryPane } from './DirectoryPane';
 import { useViewPreference } from './viewPreference';
 import { useConfirm } from '@/components/ui/alert-dialog';
 import { CopyReply, PasteReply, draftImport, DraftBackup } from './SingleReply';
@@ -9,7 +13,7 @@ import { Allowed } from './shared';
 import { problem, summary } from './FormatFields';
 import { Item, ItemContent, ItemActions } from '@/components/ui/item';
 import { useChanged } from './drafts';
-import { Empty } from '@/components/ui/empty';
+import { MessageSquareReply as EmptyIcon } from 'lucide-preact';
 import { FilterBar, SearchInput } from '@/components/ui/input-group';
 import { ToggleGroup } from '@/components/ui/toggle-group';
 import { Switch } from '@/components/ui/switch';
@@ -19,7 +23,7 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useState } from 'preact/hooks';
 import type { EventReply, ReplyBlock } from '@/api/console';
-import { ConsoleContext, Dialog, useConsole } from './shared';
+import { ConsoleContext, useConsole } from './shared';
 import { BlockList } from './BlockList';
 
 function Edit({ initial, close }: { initial: EventReply; close: () => void }) {
@@ -51,7 +55,7 @@ function Edit({ initial, close }: { initial: EventReply; close: () => void }) {
   }
   return (
     <ConsoleContext.Provider value={{ ...context, state: { ...state, variables } }}>
-      <Dialog title={title} close={guard(close)}>
+      <WorkspaceEditor title={title} close={guard(close)}>
         <Allowed action='event-reply events-import'>
           <PasteReply event={initial.event} open={pasting} toggle={togglePaste} apply={(item, files) => {
             enable(item.enabled);
@@ -95,42 +99,40 @@ function Edit({ initial, close }: { initial: EventReply; close: () => void }) {
             </Button>
           </div>
         </fieldset>
-      </Dialog>
+      </WorkspaceEditor>
     </ConsoleContext.Provider>
   );
 }
 export default function EventReplies() {
   const { state } = useConsole();
   const [editing, edit] = useState<EventReply>();
-  const [query, search] = useState('');
+  const [query, search] = useWorkspaceValue<string>('events.query', '');
   const [status, changeStatus] = useViewPreference<string>('events.filter', ['all','enabled'], 'all');
   const activeOnly = status === 'enabled';
   const filter = (active: boolean) => changeStatus(active ? 'enabled' : 'all');
   const byEvent = new Map(state.responses.map((rule) => [rule.event, rule]));
-  const events = Object.entries(state.eventNames).filter(
+  const [category, setCategory] = useWorkspaceValue<string>('events.category', '');
+  const categories = [['', '全部事件'], ['member', '成员变动'], ['message', '消息与表情'], ['group', '群组与频道'], ['other', '通知与交互']];
+  const groupOf = (key: string) => {
+    const kind = key.replace(/^private\./, '').split('.')[0];
+    if (kind === 'member' || kind === 'friend') return 'member';
+    if (kind === 'message') return 'message';
+    if (kind === 'guild' || kind === 'channel') return 'group';
+    return 'other';
+  };
+  const candidates = Object.entries(state.eventNames).filter(
     ([key, name]) => (!activeOnly || byEvent.get(key)?.enabled) && (name + key).toLowerCase().includes(query.trim().toLowerCase())
   );
+  const events = candidates.filter(([key]) => !category || category === groupOf(key));
   if (state.legacyPending?.events) return <ReplyMigration kind='events' />;
   return (
     <Card>
-      <ReplyMigration kind='events' />
-      <GroupDiagnosis />
-      <ReplyWarnings state={state} />
-      <div className='row'>
-        <div className='actions'>
-          <h2>事件响应 · {events.length}</h2>
-          <Badge variant='secondary'>{state.responses.filter((r) => r.enabled).length} 已启用</Badge>
-          <EventTransfer
-            visible={events.map(([id]) => id)}
-            imported={() => {
-              filter(false);
-              search('');
-            }}
-          />
-        </div>
+      <DirectoryPane title="事件响应" label="事件分类" current={category} select={setCategory}
+        options={categories.map(([key, label]) => [key, label, candidates.filter(([id]) => !key || groupOf(id) === key).length])}>
         <FilterBar
-          active={activeOnly}
+          active={activeOnly || !!query || !!category}
           reset={() => {
+            setCategory('');
             filter(false);
             search('');
           }}
@@ -141,10 +143,30 @@ export default function EventReplies() {
             仅已启用
           </label>
         </FilterBar>
+      </DirectoryPane>
+      <div className="directory-results" hidden={!!editing}>
+      <ReplyMigration kind='events' />
+      <ReplyWarnings state={state} />
+      <div className='row directory-heading'>
+        <div className='actions'>
+          <h2>{categories.find(([key]) => key === category)![1]} · {events.length}</h2>
+          <Badge variant='secondary'>{events.filter(([id]) => byEvent.get(id)?.enabled).length} 已启用</Badge>
+        </div>
+        <div className="actions">
+          <GroupDiagnosis />
+          <EventTransfer
+            visible={events.map(([id]) => id)}
+            imported={() => {
+              filter(false);
+              setCategory('');
+              search('');
+            }}
+          />
+        </div>
       </div>
-      <p>每种事件可设置一条全局回复。选择「阻止传递」可避免插件重复回复。此时留空消息即可静默拦截。</p>
-      {!events.length && <Empty>没有匹配的事件</Empty>}
-      {events.map(([event, name]) => {
+
+      {!events.length && <DirectoryEmpty icon={<EmptyIcon />} title="没有匹配的事件" />}
+      {<WindowRows scope="EventRepliesevents" estimate={70} rows={events} render={([event, name]) => {
         const rule = byEvent.get(event) ?? { event, enabled: false, forward: true, blocks: [] };
         return (
           <Item key={event}>
@@ -165,7 +187,8 @@ export default function EventReplies() {
             </ItemActions>
           </Item>
         );
-      })}
+      }}/>}
+      </div>
       {editing && <Edit initial={editing} close={() => edit(undefined)} />}
     </Card>
   );

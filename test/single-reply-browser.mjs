@@ -210,7 +210,6 @@ try {
         await first.getByRole('dialog').getByRole('switch').first().click();
         await other.getByText('继续传递',{exact:true}).click();
       } else {
-        for (const tab of [first,other]) await tab.locator("summary").getByText("别名",{exact:true}).first().click();
         await alias(first).fill('/本地修改');
         await alias(other).fill('/远端修改');
       }

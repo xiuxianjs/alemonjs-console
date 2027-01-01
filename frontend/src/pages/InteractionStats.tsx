@@ -1,3 +1,4 @@
+import { WindowRows, More, appendRows } from '@/components/ui/continuous';
 import { useEffect, useState } from 'preact/hooks';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -21,11 +22,11 @@ export function InteractionStats({
     [tick, refresh] = useState(0);
   useEffect(() => {
     let current = true;
-    show(undefined);
+    if(page===1) show(undefined);
     report('');
     request<Stats>('getGroupInteraction', { ...group, period, page })
       .then(d => {
-        if (current) show(d);
+        if (current) show(old=>({...d,items:appendRows(old?.items,d.items,(d.page-1)*d.size)}));
       })
       .catch(e => {
         if (current) report(String(e));
@@ -106,24 +107,14 @@ export function InteractionStats({
           {ranking && (
             <>
               <h3 className='mt-4'>公开发言榜 · {data.total} 人</h3>
-              {data.items.map(x => (
+              {<WindowRows scope={"InteractionStatsdata.items:"+(period)} estimate={42} rows={data.items} render={x => (
                 <div className='flex gap-3 py-2 items-center border-b'>
                   <strong>{x.rank}</strong>
                   <span className='min-w-0 break-all flex-1'>{x.name}</span>
                   <b>{x.messages} 次</b>
                 </div>
-              ))}
-              {(data.page > 1 || data.total > data.size) && (
-                <div className='row mt-3'>
-                  <Button disabled={data.page === 1} onClick={() => go(data.page - 1)}>
-                    上一页
-                  </Button>
-                  <span>第 {data.page} 页</span>
-                  <Button disabled={data.page * data.size >= data.total} onClick={() => go(data.page + 1)}>
-                    下一页
-                  </Button>
-                </div>
-              )}
+              )}/>}
+              {data.page*data.size<data.total && data.page===page && <More token={page} load={()=>go(page+1)}/>}
             </>
           )}
         </>

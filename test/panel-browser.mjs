@@ -38,7 +38,6 @@ await withChrome(async page=>{
    });
    assert.deepEqual(palette,theme==='dark'?['#211e19','#1b1916','#edb77e']:['#fcfaf7','#f3f1ec','#8e4b13']);
  }
- if(name==='history')await modal.getByRole('button',{name:'筛选'}).click();
  const metrics = await modal.evaluate(el=>{
   const style=getComputedStyle(el);
   // Resolve both rgba() and color-mix() without assuming the browser's serialization.
@@ -73,6 +72,15 @@ await withChrome(async page=>{
  assert.ok(expected > 0 && expected < 255 && Math.abs(metrics.backdropAlpha - expected) <= 1, name+' backdrop differs from theme');
  assert.notEqual(metrics.surface,'rgba(0, 0, 0, 0)');
  assert.deepEqual(metrics.issue,[],name+' touch targets '+metrics.issue.join(','));
+ if(name==='history') {
+   await modal.getByRole('button',{name:'筛选'}).click();
+   const filter=page.getByRole('dialog',{name:'筛选消息'});
+   await filter.waitFor();
+   assert.ok(await filter.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+   await page.keyboard.press('Escape');
+   await filter.waitFor({state:'hidden'});
+   await page.getByRole('dialog',{name:'消息记录'}).waitFor();
+ }
  await page.keyboard.press('Escape');
  await modal.waitFor({state:'hidden'});
  }

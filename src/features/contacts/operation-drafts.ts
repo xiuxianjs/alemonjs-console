@@ -4,15 +4,22 @@ import { sql, write } from '../../infrastructure/sql.js';
 import { get, put } from './settings.js';
 
 type Draft = { id: string; revision: number; updatedAt: number; value: unknown };
-export async function manageDrafts(actor: string, method: string, input: Draft, authorize: () => void) {
+export async function manageDrafts(actor: string, method: string, input: Draft & { account?: string; accountsOnly?: boolean }, authorize: () => void) {
   const key = hash('push-drafts-v1', actor);
-  if (method === 'listPushDrafts') return get<Draft[]>(key, []);
+  const account = input?.account;
+  const belongs = (row: Draft) => !account || (row.value as {bot?: string} | null)?.bot === account;
+  if (method === 'listPushDrafts') {
+    const drafts = await get<Draft[]>(key, []);
+    if (input?.accountsOnly) return [...new Set(drafts.map(row => (row.value as {bot:string}).bot))];
+    return drafts.filter(belongs);
+  }
   check(input && validId(input.id) && Number.isSafeInteger(input.revision), '无效的草稿编号或版本');
   const { db } = await sql();
   return write(() =>
     db.transaction(async tx => {
       const drafts = await get<Draft[]>(key, [], tx);
       const existing = drafts.find(x => x.id === input.id);
+      check(!existing || belongs(existing), '当前机器人无法修改该草稿', 409);
       check((existing?.revision ?? 0) === input.revision, '草稿已在其他窗口更新，请刷新', 409);
       const next = drafts.filter(x => x.id !== input.id);
       if (method === 'savePushDraft') {
@@ -25,10 +32,10 @@ export async function manageDrafts(actor: string, method: string, input: Draft, 
           audience?: { count: number; items: unknown[]; snapshot: string };
         };
         check(
-          typeof value.bot === 'string' &&
+          typeof value.bot === 'string' && belongs(input) &&
             ['friends', 'groups'].includes(value.kind) &&
             Array.isArray(value.recipients) &&
-            value.recipients.length > 0 &&
+            (value.recipients.length > 0 || !value.audience) &&
             value.recipients.every(r => r && validId(r.id) && typeof r.name === 'string'),
           '无效的草稿对象'
         );
@@ -49,7 +56,7 @@ export async function manageDrafts(actor: string, method: string, input: Draft, 
       }
       authorize();
       await put(key, next, tx);
-      return next;
+      return next.filter(belongs);
     })
   );
 }

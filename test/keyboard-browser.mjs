@@ -18,7 +18,7 @@ const { outputFiles } = await build({
     import {Checkbox} from './frontend/src/components/ui/checkbox';
     import {TooltipButton} from './frontend/src/components/ui/tooltip';
     import {Slider} from './frontend/src/components/ui/slider';
-    import {Pagination} from './frontend/src/components/ui/pagination';
+    import {More} from './frontend/src/components/ui/continuous';
     import {SearchInput} from './frontend/src/components/ui/input-group';
     import {Chart} from './frontend/src/components/ui/chart';
     import {DataTable} from './frontend/src/components/ui/data-table';
@@ -49,7 +49,7 @@ const { outputFiles } = await build({
         <ToggleGroup label="格式" items={names.map((label,value) => ({label,value}))} value={value} onValueChange={choose} />
         <TooltipButton label="切换主题" onClick={()=>{}}>☀</TooltipButton>
         <Slider min={1} max={10} defaultValue={4} aria-label="音量"/>
-        <Pagination page={offset} pages={2} onChange={go}/>
+        <div id='continuation' style={{height:80,overflow:'auto'}} tabIndex={0}><div style={{height:500}}>名单</div>{!offset ? <More token={0} load={()=>go(1)}/> : <div>已追加名单</div>}</div>
         <SearchInput placeholder="搜索群聊" value={query} onValueChange={search}/>
         <Chart label="请求" points={points} cursor={cursor} format={n=>n+'次'} inspect={time=>inspect(time/5000)} />
         <DataTable label="记录" rows={points} columns={[{label:'时间',value:p=>p.time},{label:'次数',value:p=>p.value}]}/>
@@ -140,15 +140,11 @@ await withChrome(async page => {
     await page.keyboard.press(key);
     assert.equal(await range.inputValue(),expected);
   }
-  const next = page.getByRole('button',{name:'下一页'});
-  const prev = page.getByRole('button',{name:'上一页'});
-  await next.focus();
-  await page.keyboard.press('Enter');
-  await focused(prev);
-  assert.ok(await next.isDisabled());
-  await page.keyboard.press('Enter');
-  await focused(next);
-  assert.ok(await prev.isDisabled());
+  const region = page.locator('#continuation');
+  await region.focus();
+  await page.keyboard.press('End');
+  await page.getByText('已追加名单').waitFor();
+  await focused(region);
   const search = page.getByRole('searchbox',{name:'搜索群聊'});
   await search.fill('搜索结果为空');
   await page.keyboard.press('Escape');
@@ -172,22 +168,23 @@ await withChrome(async page => {
   assert.equal(await table.locator('tbody tr:first-child td:last-child').textContent(),'3');
   await header.click();
   assert.equal(await table.locator('tbody tr:first-child td:last-child').textContent(),'9');
-  const columns = page.getByText('显示列',{exact:true});
+  const columns = page.getByRole('button',{name:'显示列',exact:true});
+  const tableBounds = await table.boundingBox();
   const countColumn = page.getByRole('checkbox',{name:'次数'});
   await columns.focus();
   for (const key of ['Enter','Space']) {
     await page.keyboard.press(key);
     await countColumn.waitFor();
-    assert.ok(await columns.evaluate(el=>el.parentElement.open));
+    assert.deepEqual(await table.boundingBox(), tableBounds);
     await page.keyboard.press('Tab');
-    assert.ok(await page.evaluate(()=>document.activeElement.closest('details')?.open));
-    await columns.focus();
-    await page.keyboard.press(key);
+    assert.ok(await countColumn.evaluate(el=>el === document.activeElement && !!el.closest('dialog:modal')));
+    await page.keyboard.press('Escape');
     await countColumn.waitFor({state:'hidden'});
-    assert.ok(await columns.evaluate(el=>!el.parentElement.open && el===document.activeElement));
+    assert.ok(await columns.evaluate(el=>el===document.activeElement));
   }
   await page.keyboard.press('Enter');
-  await page.getByRole('checkbox',{name:'次数'}).uncheck();
+  await countColumn.uncheck();
+  await page.keyboard.press('Escape');
   assert.equal(await table.locator('th[aria-sort]').count(),0);
   assert.equal(await table.locator('tbody tr:first-child td').textContent(),'0');
   await page.addStyleTag({content:'.overflow-auto{overflow:auto} table{min-width:600px}'});

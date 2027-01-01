@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 const cli = join(dirname(createRequire(import.meta.url).resolve('@playwright/cli/package.json')), 'playwright-cli.js');
 const app = await instance(true);
+Object.assign(app.fixture.bots[0], { key: 'full', Platform: 'qq-bot', BotId: '102', features: [...app.fixture.bots[0].features, 'members', 'admin','mute','kick','card','requests','decide','rename','leave'] });
 const run = async (...args) => {
   const { stdout } = await promisify(execFile)(process.execPath, [cli, '-s=ac' + process.pid, ...args], { cwd: app.dir, timeout: 180000 });
   if (stdout.includes('### Error'))
@@ -106,7 +107,7 @@ async function verify(page, secret, entryUrl) {
       { id: 'u1', name: '测试成员', note: '', role: 'member' },
       { id: 'u2', name: '平台管理员', note: '', role: 'admin' },
       { id: 'u3', name: '保护对象', note: '', role: 'member', protected: true },
-      { id: '101', name: '自己', note: '', role: 'member' },
+      { id: '102', name: '自己', note: '', role: 'member' },
       { id: 'u5', name: '未识别', note: '' },
       { id: 'u6', name: '创群者', note: '', role: 'owner' }
     ] :
@@ -139,9 +140,9 @@ async function verify(page, secret, entryUrl) {
     const data = {
       bots: [
         {
-          key: 'bot',
-          BotId: '101',
-          Platform: 'fixture',
+          key: 'full',
+          BotId: '102',
+          Platform: 'qq-bot',
           state: 'ready',
           seen: Date.now(),
           features: [
@@ -177,7 +178,7 @@ async function verify(page, secret, entryUrl) {
   check(await page.locator('.wfBody').evaluate(el => getComputedStyle(el).display === 'grid'), 'workflow stylesheet missing');
   check((await group.getByRole('button').count()) === 2 && (await text('Webhook', group).isVisible()), 'only webhook and timer should be offered');
   await text('定时触发', group).click();
-  check(!(await page.getByLabel('发送内容').inputValue()).includes('payload.'), 'timer retained webhook example');
+  check(!(await page.getByLabel('发送内容').textContent()).includes('payload.'), 'timer retained webhook example');
   const days = page.getByRole('group', { name: '执行日期' });
   await page.setViewportSize({ width: 320, height: 730 });
   const targetId = page.locator('.wfStart').getByRole('textbox', { name: '目标 ID' });
@@ -191,6 +192,7 @@ async function verify(page, secret, entryUrl) {
   await targetId.fill('123');
   check(!(await targetId.getAttribute('aria-invalid')), 'valid field still invalid');
   await targetId.fill('');
+  await page.getByRole('button',{name:/执行时间 ·/}).click();
   await text('周一', days).press('End');
   check(await text('周日', days).evaluate(el => el === document.activeElement), 'weekday focus');
   check((await days.locator('[aria-pressed=true]').count()) === 7, 'arrow toggled a weekday');
@@ -199,6 +201,7 @@ async function verify(page, secret, entryUrl) {
   check(await days.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), 'weekday layout overflow');
   await page.keyboard.press('Space');
   await text('每天').waitFor();
+  await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1366, height: 840 });
   await text('Webhook', group).click();
   await text('定时触发', group).click();
@@ -219,7 +222,7 @@ async function verify(page, secret, entryUrl) {
   await text('Webhook', group).click();
   check(!(await guard()), 'restored trigger left dirty');
   await title.fill('保留我的草稿');
-  await page.locator('.wfStart').getByRole('textbox', { name: '机器人 ID' }).fill('bot-1');
+  await page.locator('.wfStart').getByText('发送账号 · qq-bot · 102').waitFor();
   await targetId.fill('20001');
   await text('Webhook', group).press('ArrowRight');
   await text('定时触发', group).press('ArrowLeft');
@@ -243,7 +246,7 @@ async function verify(page, secret, entryUrl) {
   await text('匹配 1 个任务').waitFor();
   check(!(await guard()), 'task filter changed draft');
   await page.route('**/api/flow-history',route => route.fulfill({status:503,json:{message:'模拟归档不可用'}}),{times:1});
-  await text('全部归档').click();
+  await text('历史归档').click();
   await page.getByRole('alert').filter({hasText:'模拟归档不可用'}).waitFor();
   check(await title.inputValue() === '保留我的草稿', 'archive error lost task');
   await text('重新读取记录').click();
@@ -262,11 +265,11 @@ async function verify(page, secret, entryUrl) {
   await archiveFilter.selectOption('failed');
   await page.waitForFunction(() => document.querySelector('[aria-label="归档状态"]').value === 'failed' &&
     !document.querySelector('[aria-label="归档状态"]').disabled);
-  await text('下一页',page.locator('aside')).click();
+  await page.locator('[data-stream-edge]').last().scrollIntoViewIfNeeded().catch(()=>{});
   await text('归档翻页失败').waitFor();
-  await text('第 1 页').waitFor();
+  check(archiveCalls.at(-1).page===2,'unexpected archive offset');
   await text('重新读取记录').click();
-  await text('第 2 页').waitFor();
+  await page.waitForFunction(()=>!document.body.innerText.includes('归档翻页失败'));
   check(archiveCalls.length === 3 && archiveCalls.slice(1).every(x=>x.all && x.page===2 && x.status==='failed' && !x.flowId),'archive retry changed scope');
   await page.unroute(pathHistory,inspectArchive);
   const enteredHistory = Promise.withResolvers();
@@ -311,6 +314,8 @@ async function verify(page, secret, entryUrl) {
     JSON.stringify(samples[1])===JSON.stringify(samples[2]),'simulation retry changed input');
   await sampleBody.fill(originalSample);
   await page.unroute('**/api/flow-preview',previewRoute);
+  await text('编辑流程').click();
+  await page.getByRole('button',{name:/^执行步骤/}).click();
   await page
     .getByRole('button', { name: /编辑图文/ })
     .first()
@@ -391,6 +396,7 @@ async function verify(page, secret, entryUrl) {
   await text('重做', canvas).click();
   check((await pieces.count()) === 1, 'remove redo failed');
   await page.setViewportSize({ width: 375, height: 812 });
+  await text('属性', canvas.getByRole('group', { name: '气泡面板' })).click();
   await canvas.locator('textarea').first().fill('欢迎加入');
   const insertName = canvas.getByRole('button', { name: '插入变量 user.name', exact: true });
   await insertName.click();
@@ -750,11 +756,11 @@ async function verify(page, secret, entryUrl) {
   await search.fill(' 对象12 ');
   await text('对象12').filter({visible:true}).last().waitFor();
   await search.fill('');
-  await text('下一页').click();
+  await text('对象30').first().scrollIntoViewIfNeeded();
   await navigate('群聊管理');
   await text('对象12').filter({visible:true}).last().waitFor();
   await navigate('好友管理');
-  await page.getByRole('navigation',{name:'分页'}).getByRole('status').filter({hasText:/第.*2.*共.*2/}).waitFor();
+  await text('对象30').first().waitFor();
   let galleryState;
   await page.route('**/api/state', async route => {
     const response = await route.fetch();
@@ -834,9 +840,9 @@ async function verify(page, secret, entryUrl) {
   check(await page.getByRole('button',{name:/查看素材/}).count() === 3);
   await navigate('应用指令');
   check(!(await text('＋ 新增指令').count()), 'custom controls in application commands');
-  await text('下一页').click();
+  await text('/demo16').scrollIntoViewIfNeeded();
   await text('/demo16').waitFor();
-  check(await text('应用指令 · 17').evaluate(el => el === document.activeElement), 'command page focus lost');
+  check(await page.locator('.app-command').count()===17,'command list not continuous');
   await navigate('素材库');
   await navigate('应用指令');
   await text('/demo16').waitFor();
@@ -858,6 +864,7 @@ async function verify(page, secret, entryUrl) {
   await text('＋ 新增指令').click();
   const newCommand = page.getByRole('dialog', { name: '新增指令' });
   await page.setViewportSize({ width: 320, height: 812 });
+  await text('回复气泡', newCommand).click();
   await text('新增气泡', newCommand).click();
   await canvas.getByLabel('气泡画布').waitFor();
   await text('取消', canvas).click();
@@ -885,6 +892,7 @@ async function verify(page, secret, entryUrl) {
       await send(cancel ? 'touchCancel' : 'touchEnd');
       await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))));
     };
+    await text('积木', canvas.getByRole('group', { name: '气泡面板' })).click();
     const toolText = canvas.getByRole('button', { name: '添加文字', exact: true });
     // Wait for the mobile panel to settle before sending viewport coordinates.
     await toolText.click({ trial: true });
@@ -1042,9 +1050,11 @@ async function verify(page, secret, entryUrl) {
   check((await scopeChoice(savedCommand, '仅群聊').getAttribute('aria-pressed')) === 'true', 'group scope did not persist');
   await page.setViewportSize({ width: 320, height: 812 });
   await scopeChoice(savedCommand, '仅私聊').click();
+  await text('回复气泡', savedCommand).click();
   check(await savedCommand.evaluate(el => el.scrollWidth <= el.clientWidth), 'mobile command scope overflow');
   await text('编辑气泡').click();
   await canvas.getByLabel('气泡画布').waitFor();
+  await text('积木', canvas.getByRole('group', { name: '气泡面板' })).click();
   await canvas.getByRole('button', { name: '添加图片', exact: true }).click();
   await text('自行设计', canvas).click();
   const studio = page.getByRole('dialog', { name: '图片设计器' });
@@ -1079,6 +1089,7 @@ async function verify(page, secret, entryUrl) {
   await canvas.waitFor({ state: 'hidden' });
   check((await page.locator('.bubble-list li').count()) === 1, 'cancel changed help bubbles');
   await text('编辑气泡', savedCommand).click();
+  await text('积木', canvas.getByRole('group', { name: '气泡面板' })).click();
   await canvas.getByRole('button', { name: '添加Markdown', exact: true }).click();
   await mdTool('图片').click();
   const urlInput = canvas.getByLabel('在线图片地址');
@@ -1116,16 +1127,13 @@ async function verify(page, secret, entryUrl) {
   const platformSelect = canvas.getByLabel('预览平台');
   await platformSelect.selectOption('qq-bot');
   check(await canvas.locator('.md-picture').evaluate(el => el.offsetWidth === 120 && el.offsetHeight === 80), 'Markdown preview dimensions');
-  const accountSelect = canvas.getByLabel('预判账号');
-  await accountSelect.selectOption('small');
-  await text('素材 22 / 100', canvas).waitFor();
-  await accountSelect.selectOption('full');
+  check(!(await canvas.getByLabel('预判账号').count()), 'unexpected local robot selector');
   await text('素材 100 / 100', canvas).waitFor();
   check((await canvas.innerText()).includes('剩余额度可能不足'), 'missing quota warning');
   await text('刷新额度', canvas).click();
   await text('额度查询失败，请重试', canvas).waitFor();
   check(!(await text('素材 100 / 100', canvas).count()), 'failed refresh kept a stale quota');
-  check((await accountSelect.inputValue()) === 'full', 'failed refresh discarded selection');
+  check((await page.locator('.client-head [aria-pressed=true]').getAttribute('data-account')) === 'full', 'failed refresh discarded selection');
   await text('刷新额度', canvas).click();
   await text('素材 100 / 100', canvas).waitFor();
   await platformSelect.selectOption('discord');

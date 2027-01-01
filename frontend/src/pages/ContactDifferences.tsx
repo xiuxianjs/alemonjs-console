@@ -1,3 +1,4 @@
+import { WindowRows, More, appendRows } from '@/components/ui/continuous';
 import { useEffect, useState } from 'preact/hooks';
 import { admin } from '@/api/console';
 import { Button } from '@/components/ui/button';
@@ -109,27 +110,25 @@ export function ContactDifferences({
   useEffect(() => {
     let live = true;
     fail('');
-    set(undefined);
-    records(undefined);
-    show(undefined);
+    if(!offset){set(undefined);records(undefined);show(undefined);}
     const query = { offset, limit: pageSize };
     const task =
       mode === 'diff'
         ? call<ContactConflicts>('listContactConflicts', query).then((r) => {
             if (!live) return;
             if (digest && r.digest !== digest) {
-              reset();
+              reset(); move(0);
               fail('名单已变化，已清除原选择，请重新核对。');
             }
             bind(r.digest);
-            set(r);
+            set(old=>({...r,items:appendRows(old?.items,r.items,offset,x=>x.id)}));
           })
         : mode === 'history'
         ? call<History>('listContactSyncRecords', query).then((r) => {
-            if (live) records(r);
+            if (live) records(old=>({...r,items:appendRows(old?.items,r.items,offset)}));
           })
         : call<Details>('getContactSyncDetails', { ...query, id }).then((r) => {
-            if (live) show(r);
+            if (live) show(old=>({...r,items:appendRows(old?.items,r.items,offset)}));
           });
     task.catch((e) => {
       if (live) fail(String(e));
@@ -276,11 +275,11 @@ export function ContactDifferences({
         {message && <p role='status'>{message}</p>}
         {!error && !data && !history && !details && <p>正在读取…</p>}
         {mode==='history' && history && !history.total && <p>暂无同步记录</p>}
-        {mode==='history' && history?.items.map((r) => (
+        {mode==='history' && <WindowRows scope="ContactDifferenceshistory?.items" estimate={70} rows={history?.items ?? []} render={(r) => (
           <div className='border-b pb-2' key={r.id}>
             {summary(r)}
           </div>
-        ))}
+        )}/>}
         {mode==='details' && details && details.record.id===id && (
           <>
             {summary(details.record)}
@@ -326,7 +325,7 @@ export function ContactDifferences({
                 </div>
               </>
             )}
-            {data.items.map((row) => (
+            {<WindowRows scope="ContactDifferencesdata.items" estimate={70} rows={data.items} render={(row) => (
               <div className='stack border-b pb-2 break-all' key={row.id}>
                 <strong>
                   {row.name} · {row.id}
@@ -357,22 +356,10 @@ export function ContactDifferences({
                   核对资料
                 </Button>
               </div>
-            ))}
+            )}/>}
           </>
         )}
-        {(offset > 0 || total > pageSize) && (
-          <div className='actions'>
-            <Button disabled={!offset} onClick={() => move(offset - pageSize)}>
-              上一页
-            </Button>
-            <small>
-              {offset / pageSize + 1} / {Math.ceil(total / pageSize)}
-            </small>
-            <Button disabled={offset + pageSize >= total} onClick={() => move(offset + pageSize)}>
-              下一页
-            </Button>
-          </div>
-        )}
+        {offset+pageSize<total && (data??history??details)?.items.length!>offset && <More token={offset} load={()=>move(offset+pageSize)}/>}
       </fieldset>
     </Dialog>
   );

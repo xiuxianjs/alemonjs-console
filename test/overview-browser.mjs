@@ -25,21 +25,21 @@ try {
       for (const width of [320, 1366]) {
         await page.setViewportSize({ width, height: 800 });
         await page.goto(app.url + '#/overview');
-        const buttons = page.locator('.quick-actions button');
-        await buttons.first().waitFor();
-        assert.deepEqual((await buttons.allTextContents()).map(t => t.trim()), [label]);
-        assert.ok(await buttons.first().evaluate(el => el.getBoundingClientRect().right <= innerWidth));
-        await buttons.first().focus();
-        await page.keyboard.press('Enter');
+        const overview = page.locator('.overview-body');
+        await overview.waitFor({state: 'attached'});
+        assert.equal(await overview.locator('.quick-actions, .client-shortcuts').count(), 0);
+        if (width === 320) await page.locator('nav .menu').click();
+        const links = page.locator(width === 320 ? '.mobile-navigation' : 'nav');
+        const target = links.getByRole('button', {name: label, exact: true});
+        await target.waitFor();
+        assert.deepEqual(await links.locator('[data-route]:not([aria-current])').evaluateAll(
+          nodes => nodes.map(node => node.getAttribute('aria-label'))), [label]);
+        await target.press('Enter');
         await page.waitForURL('**/#/' + route);
-        await buttons.first().waitFor({ state: "detached" });
-        await page.waitForFunction(() => document.readyState === 'complete');
-        await page.evaluate(() => history.back());
-        await page.waitForURL("**/#/overview");
-        await buttons.first().waitFor().catch(async err => {
-          console.log(route,width,page.url(),await page.locator('body').innerText().then(t=>t.slice(0,140)));
-          throw err;
-        });
+        await overview.waitFor({state: 'detached'});
+        await page.goBack();
+        await page.waitForURL('**/#/overview');
+        await overview.waitFor({state: 'attached'});
       }
       console.log('PASS overview', route);
     });

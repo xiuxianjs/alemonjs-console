@@ -107,40 +107,60 @@ function PreviewImage({ id, thumbnail }: { id: string; thumbnail: boolean }) {
     <small role='status'>正在加载图片…</small>
   ) : null;
 }
-export function Upload({ choose }: { choose?: (id: string) => void }) {
+const imageTypes = 'image/png,image/jpeg,image/webp,image/gif';
+export function Upload({ choose, tile = false }: { choose?: (id: string) => void; tile?: boolean }) {
   const ask = useConfirm();
   const { busy, save, can } = useConsole();
+  const [drag, setDrag] = useState(false);
+  const uploading = useRef(false);
   if (!can('upload')) return null;
+  async function upload(files: FileList | null | undefined) {
+    if (busy || uploading.current || !files?.length) return;
+    const file = files[0];
+    const reject = (description: string) => ask({ title: '无法上传图片', description });
+    if (files.length > 1) return reject('请一次拖入一张图片。');
+    if (!file.size) return reject('文件为空，请重新选择图片。');
+    if (file.type && file.type !== 'application/octet-stream' && !imageTypes.split(',').includes(file.type))
+      return reject('请选择 PNG、JPEG、WebP 或 GIF 图片。');
+    if (file.size > 5242880) return reject('图片不能超过 5 MiB');
+    uploading.current = true;
+    try {
+      const result = await save('upload', file);
+      if (result?.uploaded) choose?.(result.uploaded);
+    } finally {
+      uploading.current = false;
+    }
+  }
   return (
-    <label className={buttonVariants({ className: 'upload cursor-pointer' })}>
-      <UploadIcon aria-hidden='true' /> 上传图片
-      <input
-        type='file'
-        aria-description='支持 PNG、JPEG、WebP 和 GIF，每张最多 5 MiB'
-        accept='image/png,image/jpeg,image/webp,image/gif'
-        disabled={busy}
-        onChange={async (e) => {
-          const file = e.currentTarget.files?.[0];
+    <label className={tile ? 'upload asset-drop' : buttonVariants({ className: 'upload cursor-pointer' })}
+      data-drag={drag} aria-disabled={busy}
+      onDragOver={tile ? e => { e.preventDefault(); setDrag(!busy); } : undefined}
+      onDragLeave={tile ? () => setDrag(false) : undefined}
+      onDrop={tile ? e => {
+        e.preventDefault();
+        setDrag(false);
+        void upload(e.dataTransfer?.files);
+      } : undefined}>
+      <UploadIcon aria-hidden='true' />
+      {tile ? <><b>拖入图片或点击上传</b><small>PNG、JPEG、GIF、WebP<br />每次一张，最大 5 MiB</small></> : '上传图片'}
+      <input type='file' aria-label='上传图片' aria-description='支持 PNG、JPEG、WebP 和 GIF，每张最多 5 MiB'
+        accept={imageTypes} disabled={busy}
+        onChange={e => {
+          void upload(e.currentTarget.files);
           e.currentTarget.value = '';
-          if (!file) return;
-          if (!file.size) return void ask({ title: '无法上传图片', description: '文件为空，请重新选择图片。' });
-          if (file.type && file.type !== 'application/octet-stream' && !e.currentTarget.accept.split(',').includes(file.type))
-            return void ask({ title: '无法上传图片', description: '请选择 PNG、JPEG、WebP 或 GIF 图片。' });
-          if (file.size > 5242880) return void ask({ title: '无法上传图片', description: '图片不能超过 5 MiB' });
-          const result = await save('upload', file);
-          if (result?.uploaded) choose?.(result.uploaded);
-        }}
-      />
+        }} />
     </label>
   );
 }
 export function Gallery({
+  children,
   choose,
   selected,
   ids,
   previewIds,
   references
 }: {
+  children?: ComponentChildren;
   ids?: string[];
   previewIds?: string[];
   references?: Map<string, Set<string>>;
@@ -170,6 +190,7 @@ export function Gallery({
         }
       }}
     >
+      {children}
       {!!view && (
         <Dialog title='素材预览' close={() => show('')}>
           <div className='large'>

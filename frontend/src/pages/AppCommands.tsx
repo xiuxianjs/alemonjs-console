@@ -1,10 +1,10 @@
-import { NativeSelect } from '@/components/ui/native-select';
+import { WindowRows } from '@/components/ui/continuous';
+import { DirectoryEmpty, DirectoryPane } from './DirectoryPane';
 import { Allowed } from './shared';
-import { useRef, useState } from 'preact/hooks';
-import { Pagination } from '@/components/ui/pagination';
+import { useMemo, useRef, useState } from 'preact/hooks';
 import { Item, ItemContent, ItemActions } from '@/components/ui/item';
 import { SearchInput } from '@/components/ui/input-group';
-import { Empty } from '@/components/ui/empty';
+import { ListChecks as EmptyIcon } from 'lucide-preact';
 import { Card } from '@/components/ui/card';
 import { PermissionButton } from './Permissions';
 import { useConsole } from './shared';
@@ -13,30 +13,36 @@ export default function AppCommands({ view }: { view: { query: string; page: num
   const { state } = useConsole();
   const [query, search] = useState(view.query);
   const applicationHeading = useRef<HTMLHeadingElement>(null);
-  const [page, go] = useState(view.page);
-  const apps = Array.from(new Set(state.commands.map(c => c.app))).sort();
+
   const [selected, select] = useState(view.app ?? '');
+  const index = useMemo(() => {
+    const apps = Array.from(new Set(state.commands.map(c => c.app))).filter(Boolean).sort();
+    const labels = state.commands.map(c => [c.app, c.trigger, c.description].join(' ').toLowerCase());
+    return { apps, labels };
+  }, [state.commands]);
+  const { apps } = index;
   const app = apps.includes(selected) ? selected : '';
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const commands = state.commands.filter(c => {
-    if (app && c.app !== app) return false;
-    const content = [c.app, c.trigger, c.description].join(' ').toLowerCase();
-    return terms.every(term => content.includes(term));
-  });
-  const pages = Math.ceil(commands.length / 15);
-  const current = Math.max(0, Math.min(page, pages - 1));
+  const { matching, counts } = useMemo(() => {
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const counts = new Map<string, number>();
+    const matching = terms.length
+      ? state.commands.filter((_, i) => terms.every(term => index.labels[i].includes(term)))
+      : state.commands;
+    for (const c of matching) counts.set(c.app, (counts.get(c.app) ?? 0) + 1);
+    return { matching, counts };
+  }, [index, state.commands, query]);
+  const commands = useMemo(() => app ? matching.filter(c => c.app === app) : matching, [matching, app]);
+
   return (
     <>
-      <div className='row toolbar'>
-        <NativeSelect className="w-full sm:max-w-52" aria-label="按应用筛选指令" value={app} onChange={e => {
-          view.app = e.currentTarget.value;
-          select(view.app);
+      <DirectoryPane title="应用列表" label="按应用筛选指令" current={app}
+        options={['', ...apps].map(name => [name, name || '全部应用', name ? counts.get(name) ?? 0 : matching.length])}
+        select={value => {
+          view.app = value;
+          select(value);
           view.page = 0;
-          go(0);
+
         }}>
-          <option value="">全部应用</option>
-          {apps.map(name => <option key={name} value={name}>{name}</option>)}
-        </NativeSelect>
         <SearchInput
           placeholder='搜索指令、描述或应用'
           value={query}
@@ -44,20 +50,22 @@ export default function AppCommands({ view }: { view: { query: string; page: num
             view.query = value;
             view.page = 0;
             search(value);
-            go(0);
+
           }}
         />
-      </div>
+      </DirectoryPane>
       <Card>
-        <h2 tabIndex={-1} ref={applicationHeading}>
-          应用指令 · {commands.length}
+        <h2 className="directory-heading" tabIndex={-1} ref={applicationHeading}>
+          {app || '应用指令'} · {commands.length}
         </h2>
-        <span className='sr-only' role='status'>{terms.length || app ? '匹配 ' + commands.length + ' 条应用指令' : ''}</span>
-        <p>仅展示可枚举路由。插件内部的文本判断无法自动识别。</p>
-        {!commands.length && <Empty>{query ? '没有匹配的应用指令' : '暂无可展示的应用指令'}</Empty>}
-        {commands.slice(current * 15, current * 15 + 15).map((c,i,rows) => (
+        <span className='sr-only' role='status'>{query.trim() || app ? '匹配 ' + commands.length + ' 条应用指令' : ''}</span>
+
+        {!commands.length && <DirectoryEmpty icon={<EmptyIcon />} title={query ? '没有匹配的应用指令' : '暂无可展示的应用指令'}>
+          {query ? <button type="button" onClick={() => { view.query = ''; view.page = 0; search('');  }}>清空搜索</button> : '仅显示应用已注册的指令。'}
+        </DirectoryEmpty>}
+        {<WindowRows scope={JSON.stringify(["app-commands",app,query])} estimate={68} rows={commands} render={(c,i,rows) => (
           <div key={c.id} className="app-command">
-          {rows[i-1]?.app !== c.app && <h3>{c.app}</h3>}
+          {!app && rows[i-1]?.app !== c.app && <h3>{c.app}</h3>}
           <Item>
             <ItemContent>
               <b>{c.trigger}</b>
@@ -73,8 +81,8 @@ export default function AppCommands({ view }: { view: { query: string; page: num
             </ItemActions>
           </Item>
           </div>
-        ))}
-        <Pagination pages={pages} page={current} onChange={index => { view.page = index; go(index); }} start={applicationHeading} />
+        )}/>}
+
       </Card>
     </>
   );

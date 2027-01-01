@@ -1,8 +1,11 @@
+import { DetailView } from '@/components/ui/detail-view';
+import { WindowRows } from '@/components/ui/continuous';
+import { GroupInbox } from './GroupInbox';
 import { useTask } from './PushTask';
-import { readBots, readProfile, savedAccounts } from '@/api/viewReads';
-import {ChevronDown} from 'lucide-preact';
-import {BotAvatar, useAccount} from './Client';
-import { DialogHost } from '@/components/ui/dialog';
+import { DialogHost, DialogSurface, PanelHeader } from '@/components/ui/dialog';
+
+import {Ellipsis} from 'lucide-preact';
+import {useAccount} from './Client';
 import { ContactBook } from './ContactBook';
 import { useDelivery, ReachStatus } from './Delivery';
 import SyncPolicyButton from './ContactSyncPolicy';
@@ -16,11 +19,10 @@ import { Badge } from '@/components/ui/badge';
 import { useDraft } from './drafts';
 import { Empty } from '@/components/ui/empty';
 import { SearchInput } from '@/components/ui/input-group';
-import { Pagination } from '@/components/ui/pagination';
-import { Avatar } from '@/components/ui/avatar';
+import { Avatar, ContactAvatar } from '@/components/ui/avatar';
 import { Loading } from '@/components/ui/skeleton';
 import { Input } from '@/components/ui/input';
-import { NativeSelect } from '@/components/ui/native-select';
+
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
@@ -33,7 +35,7 @@ import { ContactImport } from './ContactImport';
 import { AudienceDialog } from './PushAudience';
 import { useConsole, Dialog } from './shared';
 const DirectMessage = lazy(() => import('./DirectMessage'));
-type Bot = { requiresMemberRole?: boolean; routingBlocked?: boolean; Platform: string; BotId: string; key: string; features: string[]; state: string; seen: number };
+type Bot = { requiresMemberRole?: boolean; requestsReadOnly?: boolean; routingBlocked?: boolean; Platform: string; BotId: string; key: string; features: string[]; state: string; seen: number };
 type Item = {
   destination?: import('@/api/contacts').Row['destination'];
   requestKind?: 'friend' | 'invitation';
@@ -112,7 +114,7 @@ function GroupPreview({ bot, id }: { bot: Bot; id: string }) {
   </>;
 }
 export default function Social({
-  openChat, pushPicker, startNew, onOpen, changeKind, onSubmitPush, invitationsOnly,
+  openChat, pushPicker, startNew, onOpen, changeKind, onSubmitPush,
   showRequests, returnDirectory, embedded,
   joinInbox,
   tabs: renderTabs,
@@ -122,14 +124,13 @@ export default function Social({
   manageGroup,
   views
 }: {
-  joinInbox?: (platform: string, botId: string) => import('preact').ComponentChildren;
+  joinInbox?: boolean;
   openChat?: (key:string,room:import('@/api/contacts').Row)=>void;
   pushPicker?: boolean;
   startNew?: number;
   onOpen?: () => void;
   changeKind?: (kind: 'friends' | 'groups') => void;
   onSubmitPush?: (id:string) => void;
-  invitationsOnly?: boolean;
   showRequests?: boolean;
   returnDirectory?: () => void;
   embedded?: boolean;
@@ -155,13 +156,12 @@ export default function Social({
   const refreshList = useRef<HTMLButtonElement>(null);
   const requestStatus = useRef<HTMLParagraphElement>(null);
   const firstAction = useRef<HTMLDivElement>(null);
-  const previous = useRef(views?.get(mode));
+  const previous = useRef(views?.get(JSON.stringify([choice.account,mode])));
   const [profileSlot, connectProfile] = useState<HTMLDivElement | null>(null);
 
-  const [accountError, setAccountError] = useState(false);
-  const [bots, setBots] = useState<Bot[]>(account ? [account] : []),
-    [key, select] = useState(account?.key ?? ''),
-    [members, enter] = useState<Item>(),
+  const bot = account ?? choice.current;
+  const key = bot?.key ?? '';
+  const [members, enter] = useState<Item>(),
     [items, set] = useState<Item[]>([]),
     [busy, wait] = useState(false),
     [message, notify] = useState(''),
@@ -169,8 +169,7 @@ export default function Social({
     [page, go] = useState(0);
   const [edit, open] = useState<{ op: string; target: Item; title: string; value?: boolean | number }>(),
     [text, type] = useState('');
-  const bot = bots.find((x) => x.key === key),
-    kind = group ? 'members' : mode;
+  const kind = group ? 'members' : mode;
   const [bookVersion, refreshBook] = useState(0);
   useEffect(() => focusContact(''), [key,q,page]);
   const [focusId, focusContact] = useState('');
@@ -188,21 +187,9 @@ export default function Social({
       wait(false);
     }
   }
-  const [identity, identify] = useState<{name?:string;avatar?:string}>();
   const [menuOpen, toggleMenu] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    let live = true;
-    identify(undefined);
-    toggleMenu(false);
-    if (key && !pushPicker && !embedded && !group && bot && bot.state !== 'offline') {
-      void readProfile(sessionId, key).then(list=>{
-        if(live) identify(list[0]);
-      }).catch(()=>{});
-    }
-    return ()=>{live=false};
-  }, [key, sessionId, bot?.state]);
   useLayoutEffect(()=>{
     if(!menuOpen)return;
     const outside = (e:Event)=>{
@@ -218,49 +205,6 @@ export default function Social({
       document.removeEventListener('keydown',escape);
     };
   },[menuOpen]);
-  const botTitle = identity?.name || (bot ? bot.Platform + ' · ' + bot.BotId : '暂无账号');
-  async function accounts(refresh = false) {
-    await run(async () => {
-      const [live, stored] = await Promise.allSettled([
-        readBots(sessionId, refresh, true),
-        mode === 'requests' && !joinInbox ? contacts<{ platform: string; botId: string; features?: string[] }[]>(sessionId, 'requestAccounts') : savedAccounts(sessionId, refresh)
-      ]);
-      const unavailable = live.status === 'rejected' && stored.status === 'rejected';
-      setAccountError(unavailable);
-      if (unavailable) throw Error('无法读取在线账号和本地名单，请检查服务连接后点击「刷新账号」。');
-      let result = live.status === 'fulfilled' ? [...live.value] : [];
-      if (live.status === 'rejected' || stored.status === 'rejected') notify('部分账号加载失败，请检查服务连接和存储配置');
-      if (stored.status === 'fulfilled') {
-        const saved = stored.value;
-        for (const a of saved)
-          if (!result.some((b) => b.Platform === a.platform && String(b.BotId) === a.botId)) {
-            result.push({
-              Platform: a.platform,
-              BotId: a.botId,
-              key: JSON.stringify([a.platform, a.botId]),
-              features: mode === 'requests' ? ['requests'] : a.features ?? [],
-              seen: 0,
-              state: 'offline'
-            });
-          }
-      }
-      if (mode === 'requests' && !joinInbox) {
-        const records = new Set(stored.status === 'fulfilled' ? stored.value.map(a => JSON.stringify([a.platform, a.botId])) : []);
-        result = result.map(b =>
-          b.features.includes('requests') || !records.has(b.key) ? b : { ...b, features: [...b.features, 'requests'], routingBlocked: true });
-      }
-      setBots(result);
-      select(
-        result.find((x) => x.key === (key || task?.initial?.bot || (!pushPicker && !group && !embedded && choice.account) || previous.current?.bot))?.key ||
-          result.find((x) => x.features.includes(mode))?.key ||
-          result[0]?.key ||
-          ''
-      );
-    });
-  }
-  useEffect(() => {
-    if (!account) void accounts();
-  }, []);
   function load(restorePage = 0, refresh = false, notice = '') {
     if (!readable || joinInbox) return;
     if (bot && (bot.features.includes(kind) || kind === 'friends' || kind === 'groups'))
@@ -301,7 +245,6 @@ export default function Social({
   }
   useEffect(() => {
     showManual(false);
-    setMulti(false);
     showDirectoryPush(false);
     set([]);
     storeSnapshot(undefined);
@@ -316,7 +259,7 @@ export default function Social({
     go(0);
     load(restore?.page);
   }, [key, kind, history]);
-  const disabled = busy || !bot || !!bot.routingBlocked || !['ready', 'observed'].includes(bot.state);
+  const disabled = busy || !bot || (kind === 'requests' && !!bot.requestsReadOnly) || !!bot.routingBlocked || !['ready', 'observed'].includes(bot.state);
   function operation(x: Item, op: string, title = names[op], value?: boolean | number): MenuAction {
     return {
       label: title,
@@ -433,12 +376,11 @@ export default function Social({
       ? { platform: bot.Platform, botId: String(bot.BotId), kind: kind as ContactProfileQuery['kind'] }
       : undefined;
   const [labelSelection,setLabelSelection] = useState<string[]>([]);
-  const [multi, setMulti] = useState(false);
   const [manualTarget, showManual] = useState(false);
   const [directoryPush, showDirectoryPush] = useState(false);
   const pushHeading = useRef<HTMLHeadingElement>(null);
   const [inviteTab, showInvites] = useState(false);
-  const invites = invitationsOnly || (inviteTab && (!can('view.moderation') || !!joinInbox));
+  const invites = inviteTab;
   useEffect(() => showInvites(false), [!!joinInbox, key]);
   const rows = items.filter(x => kind !== 'requests' || (x.requestKind ?? (x.name === '群邀请' ? 'invitation' : 'friend')) === (invites ? 'invitation' : 'friend')).filter((x) => (x.name + x.id + x.note).toLowerCase().includes(q.trim().toLowerCase()));
 
@@ -446,7 +388,6 @@ export default function Social({
   const layout = directory && readable && !!bot;
   const inbox = kind === 'requests';
   const shell = directory || inbox;
-  useEffect(()=>{if(key && shell && !account && !pushPicker && !group && !embedded)choice.setAccount(key)},[key]);
   const activeContact = layout ? rows.find(x=>x.id===focusId) ?? rows[0] : undefined;
   const selectContact = (id: string) => {
     if (showRequests) returnDirectory?.();
@@ -455,12 +396,12 @@ export default function Social({
   };
   const pageCount = Math.ceil(rows.length / 30);
   const current = Math.min(page, Math.max(0, pageCount - 1));
-  const pageRows = rows.slice(current * 30, current * 30 + 30);
+  const pageRows = rows;
   const tabs = renderTabs?.(layout ? snapshot?.stats?.total ?? snapshot?.items.length : undefined);
-  const delivery = useDelivery({ inline: pushPicker, startNew, onOpen, onSubmitPush, bot, kind, data: snapshot, pageRows, query: q, busy, wait, message, notify });
+  const delivery = useDelivery({ inline: pushPicker, changeKind, startNew, onOpen, onSubmitPush, bot, kind, data: snapshot, pageRows, query: q, busy, wait, message, notify });
   useLayoutEffect(() => {
     if (page !== current) go(current);
-    if (!joinInbox && key && !busy) views?.set(mode, { bot: key, query: q, page: current, focusId });
+    if (!joinInbox && key && !busy) views?.set(JSON.stringify([choice.account,mode]), { bot: key, query: q, page: current, focusId });
   }, [current, page, q, key, busy, mode, views, focusId]);
   const searchControl = (
                 <SearchInput
@@ -473,58 +414,78 @@ export default function Social({
                 />
   );
   useEffect(() => {
-    if (!pushPicker || !startNew) return;
-    setMulti(false);
-    showManual(false);
+    if (!pushPicker || !delivery.picking) return;
     const frame = requestAnimationFrame(()=>document.querySelector<HTMLElement>('.push-address input[type=search],.push-address textarea,.push-address .search-field input')?.focus());
     return () => cancelAnimationFrame(frame);
-  }, [startNew]);
+  }, [delivery.picking]);
   const pushAllowed = layout && can('view.push') && (delivery.canSend || can('push.manageRate'));
   const pushTitle = kind === 'friends' ? '好友推送' : '群聊推送';
   if (pushPicker) {
-    const byId = manualTarget || !readable || !snapshot?.items.length || !delivery.reviewIds;
-    return <div className="push-picker" data-writing={delivery.editing}>
-      <aside className="push-address">
-        <div className="task-picker-head"><h3>选择发送对象</h3><small>单击直接编写，选择「多选」可跨页群发</small></div>
-        <div className="push-account">
-          <NativeSelect aria-label="发送账号" value={key} disabled={busy} onChange={e=>select(e.currentTarget.value)}>
-            {bots.map(b=><option key={b.key} value={b.key}>{b.Platform} · {b.BotId}</option>)}
-          </NativeSelect>
-          <Button variant="ghost" disabled={busy} onClick={()=>accounts(true)}>刷新账号</Button>
-        </div>
+    if (task?.initial && key !== task.initial.bot) return <p role="alert">该草稿属于其他机器人，请在左上角切换账号。</p>;
+    const directoryAvailable = readable && !!delivery.reviewIds;
+    const count = delivery.selected.length;
+    const typeName = kind === 'friends' ? '好友' : '群聊';
+    const dismiss = () => { if (!busy) delivery.cancelPicker(); };
+    return <div className="push-picker">
+      {bot && delivery.dialogs}
+      {delivery.picking && <DialogSurface className="recipient-dialog" aria-label="选择收件人" close={dismiss}>
+      <aside className="push-address recipient-picker">
+        <PanelHeader title={typeName+'管理器'} close={dismiss} disabled={busy} closeLabel="取消选择" />
         <div className="push-kind">
           {(['friends','groups'] as const).map(k => <button key={k} type="button" disabled={busy} aria-label={k==='friends'?'指定好友':'指定群聊'}
             aria-pressed={kind === k} onClick={() => changeKind?.(k)}>{k === 'friends' ? '好友' : '群聊'}</button>)}
-          {delivery.reviewIds && !!snapshot?.items.length && !manualTarget && <button type="button" aria-pressed={multi} disabled={busy}
-            onClick={()=>{ if(multi) delivery.clearSelection(); setMulti(!multi); }}>{multi ? '取消多选' : '多选'}</button>}
-          {delivery.canSend && readable && !!snapshot?.items.length && delivery.reviewIds && <button type="button" disabled={busy} aria-pressed={manualTarget}
-            onClick={()=>showManual(!manualTarget)}>{manualTarget ? '从名单选择' : '指定 ID 发送'}</button>}
+          {delivery.idEntry}
         </div>
-        {task?.initial && !task.initial.recipients.length && <small>已复用正文，请重新选择收件人。发送时间和重试设置已重置。</small>}
-        {task?.initial && key && key!==task.initial.bot && <p role="alert">原发送账号不可用，请核对后重新选择。</p>}
+        {delivery.tooManyIds && <p role="alert">每批最多 100 个 ID</p>}
         {busy && !bot && <Loading>正在读取名单…</Loading>}
-        {!delivery.editing && message && <p role="status">{message}</p>}
+        {message && <p role="status">{message}</p>}
         {bot && <>
           {delivery.warnings}
-          {byId ? delivery.toolbar : <>
-            {searchControl}
-            <div className="push-targets" role="region" aria-label="推送候选名单">
-              {!pageRows.length && !busy && <Empty>没有匹配的联系人</Empty>}
-              {pageRows.map(x=><div className="book-line" key={x.id} data-active={delivery.activeId===x.id}>
-                {multi && delivery.checkbox(x)}
-                <button className="push-person" disabled={busy || !delivery.canTarget(x)} onClick={()=>multi ? delivery.toggleTarget(x) : delivery.openTarget(x)}>
-                  <Avatar name={x.name || x.id} groupId={x.id}/>
-                  <span><b>{x.name || x.id}</b><small>{x.note ? x.note+' · ' : ''}{x.id}</small>{(x.reach?.blockedReason || x.reach?.relation === 'removed' || x.reach?.proactive === 'no') && <ReachStatus row={x} privateChat={kind==='friends'}/>}</span>
-                </button>
-              </div>)}
+          {delivery.canSend && <>
+            <div className="recipient-manager" data-directory={directoryAvailable}>
+              {directoryAvailable && <div className="recipient-directory">
+                {searchControl}
+                <div className="recipient-row">
+                  <span>{q ? `搜索结果 · ${rows.length}` : typeName+'分组'}</span>
+                  {can('contacts.sync') && bot.features.includes(kind) && !snapshot?.items.length &&
+                    <Button variant="ghost" disabled={busy || disabled} onClick={()=>load(0,true)}>同步{typeName}</Button>}
+                  {!!snapshot?.items.length && (q || pageCount > 1) && delivery.pickPage}
+                </div>
+                <div className="push-targets" role="region" aria-label="推送候选名单">
+                  {!q && !!snapshot?.items.length && <div className="recipient-folders">{delivery.folderChoices}</div>}
+                  {!pageRows.length && !busy && <Empty>{q ? '没有匹配的联系人' : '暂无'+typeName+'记录'}</Empty>}
+                  {<WindowRows scope={"SocialpageRows:"+(kind+q)} estimate={48} rows={pageRows} render={x=><div className="book-line" key={x.id} data-active={delivery.selectedIds.has(x.id)}>
+                    {delivery.checkbox(x)}
+                    <button type="button" className="push-person" disabled={busy || !delivery.canTarget(x)} onClick={()=>delivery.toggleTarget(x)}>
+                      <ContactAvatar row={x} friend={kind === 'friends'} platform={bot.Platform} botId={bot.BotId}/>
+                      <span><b>{x.name || x.id}</b><small>{x.note ? x.note+' · ' : ''}{x.id}</small>{(x.reach?.blockedReason || x.reach?.relation === 'removed' || x.reach?.proactive === 'no') && <ReachStatus row={x} privateChat={kind==='friends'}/>}</span>
+                    </button>
+                  </div>}/>}
+                </div>
+
+              </div>}
+              <section className="recipient-review" aria-label="已选收件人">
+                <div className="recipient-row">
+                  <span role="status">已选 {count} 个{delivery.outsidePage > 0 && '，筛选范围外 '+delivery.outsidePage+' 个'}</span>
+                  {count > 0 && <Button variant="ghost" disabled={busy} onClick={delivery.clearSelection}>清空选择</Button>}
+                </div>
+                <div className="recipient-list">
+                  {!count && <small>{directoryAvailable ? '勾选'+typeName+'或输入 ID 加入名单' : '输入 ID 加入名单'}</small>}
+                  {delivery.selected.map(x=><button key={x.id} type="button" disabled={busy} title={x.name+' · '+x.id}
+                    aria-label={'移除 '+(x.name === x.id ? x.id : x.name+' '+x.id)} onClick={()=>delivery.toggleTarget(x)}>
+                    <ContactAvatar row={x} friend={kind === 'friends'} platform={bot.Platform} botId={bot.BotId}/><span>{x.name || x.id}</span><span aria-hidden="true">×</span>
+                  </button>)}
+                </div>
+              </section>
             </div>
-            <Pagination page={current} pages={pageCount} onChange={go} start={heading}/>
-            {multi ? delivery.actions : delivery.rate}
+            <footer className="recipient-footer">
+              <Button disabled={busy || !count || !!delivery.manual.trim()} onClick={delivery.confirmRecipients}>确认收件人（{count}）</Button>
+            </footer>
           </>}
         </>}
       </aside>
-      {!delivery.editing && <div className="push-idle"><span>选择好友或群聊，开始发送消息</span></div>}
-      {bot && delivery.dialogs}
+      </DialogSurface>}
+      {!delivery.editing && !delivery.picking && <div className="push-address">{delivery.warnings}{delivery.rate}</div>}
     </div>;
   }
   const picker = directoryPush && pushAllowed && (
@@ -544,71 +505,24 @@ export default function Social({
         {!manualTarget && delivery.actions}
         {!manualTarget && readable && <div className="push-targets" role="region" aria-label="推送候选名单">
           {!busy && readable && !pageRows.length && <Empty>{q ? '没有匹配的联系人' : '暂无可选对象'}</Empty>}
-          {pageRows.map(x=><div className="book-line" key={x.id}>
+          {<WindowRows scope={"SocialpageRows:"+(kind+q)} estimate={48} rows={pageRows} render={x=><div className="book-line" key={x.id}>
             {delivery.checkbox(x)}<Avatar name={x.name || x.id}/>
             <div className="min-w-0"><b>{x.name || x.id}</b><small>{x.note} · {x.id}</small></div>
             <ReachStatus row={x} privateChat={kind === 'friends'} />
-          </div>)}
+          </div>}/>}
         </div>}
-        {!manualTarget && <Pagination page={current} pages={pageCount} onChange={go} start={pushHeading}/>}
         {delivery.dialogs}
       </>}
     </section>
   );
 
-  return (
-    <Card className={embedded ? 'inbox-content' : shell ? 'contact-layout' + (inbox ? ' request-inbox' : !readable ? ' with-tools' : '') : ''}>
-      {pushAllowed && !directoryPush && delivery.dialogs}
-      {directoryPush && pushAllowed && <Dialog title={pushTitle} close={() => {
-        showDirectoryPush(false);
-        showManual(false);
-        delivery.clearSelection();
-      }}>{picker}</Dialog>}
-      {!shell && tabs}
-      {!embedded && <>
-        <div className={shell ? 'contact-account' : 'row contact-controls'}>
-        <div className="contact-identity" title={botTitle}>
-          <BotAvatar account={key} id={bot?.BotId} profile={identity} />
-          <strong>{identity?.name || bot?.BotId || '选择机器人'}</strong>
-          {!account && <ChevronDown aria-hidden="true" size={15}/>}
-        {!account && (
-          <div className='actions max-w-full'>
-            <NativeSelect
-              className='max-w-full'
-              aria-label='选择机器人'
-              disabled={busy}
-              value={key}
-              onChange={(e) => {
-                enter(undefined);
-                select(e.currentTarget.value);
-              }}
-            >
-              {inbox && !bots.length && <option value="">暂无可用账号</option>}
-              {bots.map((b) => (
-                <option value={b.key}>
-                  {b.Platform} · {b.BotId}
-                  {b.state === 'offline' ? '（离线）' : ''}
-                </option>
-              ))}
-            </NativeSelect>
-          </div>
-        )}
-
-        </div>
-        </div>
-        <div className="row contact-controls">
-        <h2 tabIndex={-1} ref={heading}>
-          {kind === 'friends' && ['wechat-official', 'line'].includes(bot?.Platform || '')
-            ? '关注者'
-            : kind === 'friends' && ['slack', 'mattermost', 'zulip'].includes(bot?.Platform || '')
-            ? '工作区通讯录'
-            : inbox || showRequests ? joinInbox ? '新群聊' : '新朋友' : names[kind]}{' '}
-          {!showRequests && !joinInbox && readable && bot && (q ? '· 匹配 ' : '· ') + rows.length}
-        </h2>
-        {accountError && !account && <Button disabled={busy} onClick={() => void accounts(true)}>刷新账号</Button>}
-        {inbox && !joinInbox && <Button ref={refreshList} disabled={busy || !bot?.features.includes('requests')} onClick={() => load(current, true)}>刷新列表</Button>}
-        <Button ref={trigger} style={{marginLeft:"auto"}} className="contact-menu-trigger" aria-expanded={menuOpen}
-          onClick={()=>toggleMenu(!menuOpen)}>{directory ? (kind === 'friends' ? '好友操作' : '群聊操作') : '操作'} ▾</Button>
+  const actionLabel = showRequests || inbox || !directory ? '联系人操作' : kind === 'friends' ? '好友操作' : '群聊操作';
+  const finder = (
+    <div className="contact-finder">
+      {!directoryPush && searchControl}
+      <Button ref={trigger} className="contact-menu-trigger" variant="ghost" size="icon"
+        title={actionLabel} aria-label={actionLabel} aria-expanded={menuOpen}
+        onClick={() => toggleMenu(!menuOpen)}><Ellipsis size={18} /></Button>
         <div ref={menu} className="contact-menu" hidden={!menuOpen}
           onClick={e=>{
             const action = (e.target as Element).closest('button:not([data-keep-menu])');
@@ -618,8 +532,8 @@ export default function Social({
             }
           }}>
           <DialogHost.Provider value={document.body}>
-          {bot && !inbox && <details className="contact-status">
-            <summary>账号状态与同步详情</summary>
+        {inbox && !joinInbox && <Button ref={refreshList} disabled={busy || !bot?.features.includes('requests')} onClick={() => load(current, true)}>刷新列表</Button>}
+          {bot && !inbox && <DetailView title="账号状态与同步详情">
             <div className='actions'>
             <Badge variant={!bot.routingBlocked && bot.state === 'ready' ? 'success' : 'secondary'}>
               {bot.routingBlocked ? '账号无法唯一定位，仅可读取本地记录' : bot.state === 'ready' ? '在线' : bot.state === 'observed' ? '已收到事件，连接状态未知' : bot.state}
@@ -627,13 +541,17 @@ export default function Social({
             {(kind === 'friends' || kind === 'groups') && <small>{bot.features.includes(kind) ? '支持平台同步' : '无远程列表'}</small>}
             {bot.seen > 0 ? <small>最近记录 · {new Date(bot.seen).toLocaleString()}</small> : <small>离线快照 · 只读</small>}
           </div>
-          </details>}
-          {!account && !accountError && <Button disabled={busy} onClick={() => void accounts(true)}>刷新账号</Button>}
+          </DetailView>}
         {manageGroup && (!readable || (!busy && !items.length)) && (
           <Button variant='outline' disabled={busy} onClick={() => manageGroup()}>选择已知群聊</Button>
         )}
         {showRequests && !joinInbox && <Button disabled={busy} onClick={()=>refreshGroups(n=>n+1)}>刷新申请</Button>}
         {joinInbox && <Button disabled={busy} onClick={()=>refreshGroups(n=>n+1)}>刷新列表</Button>}
+        {pushAllowed && delivery.canSend && !showRequests && <Button disabled={busy} onClick={() => {
+          delivery.clearSelection();
+          showManual(true);
+          showDirectoryPush(true);
+        }}>指定 ID 发送</Button>}
         {showRequests && directory && <div className="directory-menu-label">{names[kind]}操作</div>}
         {((bot && directory && readable && bot.features.includes(kind) && can('contacts.sync'))) &&
           <Button ref={refreshList} disabled={inbox ? busy || !bot?.features.includes('requests') : disabled} onClick={() => load(current, true)}>{showRequests ? '刷新'+names[kind]+'列表' : '刷新列表'}</Button>}
@@ -694,7 +612,27 @@ export default function Social({
         </div>
         </DialogHost.Provider>
         </div>
-      </div></>}
+    </div>
+  );
+
+  return (
+    <Card className={embedded ? 'inbox-content' : shell ? 'contact-layout' + (inbox ? ' request-inbox' : !readable ? ' with-tools' : '') : ''}>
+      {pushAllowed && !directoryPush && delivery.dialogs}
+      {directoryPush && pushAllowed && <Dialog title={pushTitle} close={() => {
+        showDirectoryPush(false);
+        showManual(false);
+        delivery.clearSelection();
+      }}>{picker}</Dialog>}
+      {!shell && tabs}
+      {!embedded && <>
+        <h2 className="sr-only" tabIndex={-1} ref={heading}>
+          {kind === 'friends' && ['wechat-official', 'line'].includes(bot?.Platform || '')
+            ? '关注者'
+            : kind === 'friends' && ['slack', 'mattermost', 'zulip'].includes(bot?.Platform || '')
+            ? '工作区通讯录'
+            : inbox || showRequests ? joinInbox ? '新群聊' : '新朋友' : names[kind]}
+        </h2>
+      </>}
       <div className={shell && !embedded ? 'contact-workspace' : 'contents'}>
                 {!embedded && (layout && bot ? <ContactBook key={key+kind} tabs={tabs}
                   pushChecked={pushAllowed && delivery.reviewIds ? ids => {
@@ -722,37 +660,26 @@ export default function Social({
             </Button>
                     }
                   </>}
-                  controls={<><div className="contact-finder">
-                    {!directoryPush && searchControl}
-                    {pushAllowed && <Button size="sm" variant="outline" disabled={busy} onClick={()=>showDirectoryPush(true)}>
-                      {delivery.canSend ? pushTitle : '推送频率'}
-                    </Button>}
-                  </div>
+                  controls={<>{finder}
                     {bot.routingBlocked && delivery.warnings}
-                    <Pagination page={current} pages={pageCount} onChange={go} start={heading} /></>}
+                    </>}
                   scope={{platform:bot.Platform,botId:String(bot.BotId),kind}}
                   loading={busy && !snapshot} profileSlot={profileSlot || undefined} rows={rows} selected={activeContact?.id || ''} choose={selectContact} version={bookVersion} labels={can('push.manageLists') ? ids => {setLabelSelection(ids);manage(true)} : undefined}/> :
-          <aside className="contact-book"><div className="contact-finder">{searchControl}</div>{tabs}</aside>)}
+          <aside className="contact-book">{finder}{tabs}</aside>)}
 
         {showRequests && <div className="contact-content" key={'inbox'+key+groupVersion}>
-          {joinInbox && can('view.requests') && <div className="actions px-4 pt-3">
-            <Button variant="ghost" aria-pressed={!invites} onClick={()=>showInvites(false)}>入群申请</Button>
-            <Button variant="ghost" aria-pressed={!!invites} onClick={()=>showInvites(true)}>群邀请</Button>
-          </div>}
-          {!bot ? <Empty>暂无可用账号</Empty> : joinInbox && !invites
-            ? joinInbox(bot.Platform,String(bot.BotId))
-            : <Social key={joinInbox ? 'invite' : 'friend'} mode="requests" embedded account={bot} invitationsOnly={!!joinInbox}/>}
+          {!bot ? <Empty>暂无可用账号</Empty> : joinInbox
+            ? <GroupInbox bot={bot} />
+            : <Social key="friend" mode="requests" embedded account={bot} />}
         </div>}
         <div hidden={!!showRequests} className={embedded ? 'inbox-body' : shell ? 'contact-content' : 'contents'}>
-      {inbox && joinInbox ? bot ? <div key={groupVersion}>{joinInbox(bot.Platform,String(bot.BotId))}</div> : <Empty>暂无可用账号</Empty> : <>
-      {inbox && !invitationsOnly && (!can('view.moderation') || !embedded) && <div className="actions px-4 pt-3">
+      {inbox && joinInbox ? bot ? <div key={groupVersion}><GroupInbox key={key} bot={bot} /></div> : <Empty>暂无可用账号</Empty> : <>
+      {inbox && (!can('view.moderation') || !embedded) && <div className="actions px-4 pt-3">
         <Button variant="ghost" aria-pressed={!invites} onClick={()=>{showInvites(false);go(0)}}>好友申请</Button>
         <Button variant="ghost" aria-pressed={invites} onClick={()=>{showInvites(true);go(0)}}>群邀请</Button>
       </div>}
-      {accountError && bot && !busy && <p role='alert'>刷新失败，当前仍显示上一次的账号信息。</p>}
       {!directoryPush && message && <p ref={requestStatus} tabIndex={-1} role='status' className='break-all'>{message}</p>}
       {busy && !bot && <Loading>正在与适配器通信…</Loading>}
-      {!bot && !busy && !accountError && <Empty>{inbox ? '暂无支持申请的账号或近期申请记录' : '未发现机器人。请等待平台连接或收到首条事件后刷新账号。'}</Empty>}
       {bot && (
         <>
           {!readable ? <p>当前账号无名单读取权限。</p> : !bot.features.includes(kind) && !directory ? (
@@ -762,7 +689,7 @@ export default function Social({
               {kind === 'requests' && (
                 <>
                   <small>保留 24 小时</small>
-                  {(bot.routingBlocked || bot.state === 'offline') && <p>当前账号仅可查看记录</p>}
+                  {(bot.requestsReadOnly || bot.routingBlocked || bot.state === 'offline') && <p>当前账号仅可查看记录</p>}
                   <label>
                     <input type='checkbox' disabled={busy} checked={history} onChange={(e) => showHistory(e.currentTarget.checked)} />{' '}
                     显示已处理申请
@@ -788,7 +715,7 @@ export default function Social({
                 <div className={activeContact ? 'contact-detail min-w-0' : 'min-w-0'}>
                   {activeContact && <h2 className="profile-title">{kind==='groups'?'群聊资料':'好友资料'}</h2>}
 
-                {(activeContact ? [activeContact] : pageRows).map((x) => (
+                {<WindowRows scope={"SocialDetail:"+(kind+q)} estimate={68} rows={(activeContact ? [activeContact] : pageRows)} render={(x) => (
                   <ListItem key={JSON.stringify([x.id, x.server])}>
 
                     <ItemContent className={'flex items-center gap-3'+(activeContact?' profile-banner':'')}>
@@ -817,8 +744,10 @@ export default function Social({
                       <div ref={connectProfile} className="profile-membership"/>
                       {kind==='groups' && !x.server && !x.manual && <GroupPreview key={key+x.id} bot={bot} id={x.id} />}
                     </div>}
-                    {activeContact && <h3 className="contact-actions-title">{kind==='groups'?'管理入口':'快捷工具'}</h3>}
+
                     <ItemActions data-request={kind === 'requests' ? true : undefined}>
+                      {kind === 'friends' && action(x, 'sendUser')}
+                      {kind === 'groups' && action(x, 'sendGroup')}
                       {pushAllowed && activeContact && delivery.singleAction(x)}
                       {scope && (
                         <Button variant='outline' disabled={busy} onClick={() => openProfile({ ...scope, id: x.id })}>
@@ -832,10 +761,8 @@ export default function Social({
                           群管理
                         </Button>
                       )}
-                      {x.manual && action(x, kind === 'friends' ? 'sendUser' : 'sendGroup')}
                       {kind === 'friends' && !x.manual && (
                         <>
-                          {action(x, 'sendUser')}
                           {more(x, [['deleteFriend']])}
                         </>
                       )}
@@ -846,7 +773,6 @@ export default function Social({
                               成员
                             </Button>
                           )}
-                          {action(x, 'sendGroup')}
                           {more(x, [['rename'], ['leave']])}
                         </>
                       )}
@@ -859,10 +785,9 @@ export default function Social({
                       )}
                     </ItemActions>
                   </ListItem>
-                ))}
+                )}/>}
                 </div>
               </div>
-              {!directory && <Pagination page={current} pages={pageCount} onChange={go} start={heading} />}
             </>
           )}
         </>
@@ -932,10 +857,7 @@ function GroupSummary({ reach }: { reach: NonNullable<Item['reach']> }) {
   const group = reach.qqGroup;
   if (!group) return null;
   return (
-    <details className='text-sm'>
-      <summary className='cursor-pointer'>
-        {[group.members != null ? group.members + ' 人' : '', group.category].filter(Boolean).join(' · ') || '群资料'}
-      </summary>
+    <DetailView title="群资料" label={<> {[group.members != null ? group.members + ' 人' : '', group.category].filter(Boolean).join(' · ') || '群资料'} </>}>
       <div className='break-all'>
         <p>群名称 {group.name || '平台未返回有效名称'}</p>
         {can('groups.getGroupInfo') && (
@@ -947,6 +869,6 @@ function GroupSummary({ reach }: { reach: NonNullable<Item['reach']> }) {
         )}
         {can('groups.getGroupBotInfo') && group.joinedAt && <p>机器人入群时间 {group.joinedAt}</p>}
       </div>
-    </details>
+    </DetailView>
   );
 }

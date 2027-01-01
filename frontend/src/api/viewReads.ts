@@ -1,49 +1,32 @@
+import { ReadCache } from '@/lib/readCache';
 import { admin } from './console';
 import { contacts, type Snapshot, type Bot } from './contacts';
 
 // Only short-lived, read-only view data. Never cache actions, permissions,
 // messages, delivery targets or editable configurations in browser storage.
-type Entry = { pending?: Promise<unknown>; value?: unknown; until: number };
-const entries = new Map<string, Entry>();
+let owner: string | undefined;
+let current = new ReadCache();
+
 export function clearViewReads() {
-  entries.clear();
+  owner = undefined;
+  current = new ReadCache();
   overview = undefined;
 }
 
-// Only the drawer's display data is reused. Administrative actions and
-// the management form always request authoritative data independently.
+function scope(session: string) {
+  if (owner !== session) {
+    clearViewReads();
+    owner = session;
+  }
+  return current;
+}
+
 export function invalidateRoomPreview(session: string, bot: string, room: string) {
-  const prefix = JSON.stringify([session, 'room-preview', bot, room]).slice(0, -1) + ',';
-  for (const key of entries.keys()) if (key.startsWith(prefix)) entries.delete(key);
+  if (owner === session) current.invalidate(['room-preview', bot, room]);
 }
 
 export function viewRead<T>(session: string, key: unknown[], read: () => Promise<T>, ttl = 10000) {
-  const id = JSON.stringify([session, ...key]);
-  const cached = () => {
-    const entry = entries.get(id);
-    return entry && entry.until > Date.now() ? entry.value as T : undefined;
-  };
-  function load(force = false): Promise<T> {
-    const existing = entries.get(id);
-    if (existing?.pending && !force) return existing.pending as Promise<T>;
-    const value = cached();
-    if (!force && value !== undefined) return Promise.resolve(value);
-    const entry: Entry = { until: 0 };
-    entries.set(id, entry);
-    if (entries.size > 48) entries.delete(entries.keys().next().value!);
-    const pending = read().then(result => {
-      entry.value = result;
-      entry.until = Date.now() + ttl;
-      entry.pending = undefined;
-      return result;
-    }, error => {
-      if (entries.get(id) === entry) entries.delete(id);
-      throw error;
-    });
-    entry.pending = pending;
-    return pending;
-  }
-  return { cached, load };
+  return scope(session).query(key, read, ttl);
 }
 
 // Contact actions require a live capability check on first entry. A passive
@@ -59,7 +42,7 @@ export function readBots(session: string, refresh = false, live = false) {
 }
 export function readProfile(session: string, bot: string, refresh = false) {
   return viewRead(session, ['profile', bot], () =>
-    admin<{name?: string; avatar?: string}[]>(session, 'social', '', { op: 'bots', bot, profile: true }), 30000
+    admin<{key?:string; name?: string; avatar?: string}[]>(session, 'social', '', { op: 'bots', bot, profile: true }), 30000
   ).load(refresh);
 }
 export function savedAccounts(session: string, refresh = false) {
@@ -72,7 +55,8 @@ export function savedAccounts(session: string, refresh = false) {
 // on polling, filtered queries, refresh, or across accounts.
 let overview: { id: string; response: Promise<Snapshot> } | undefined;
 export function recentOverview(session: string, bot: Bot, previews: boolean, consume = false) {
-  const id = JSON.stringify([session, bot.Platform, bot.BotId, previews]);
+  scope(session);
+  const id = JSON.stringify([bot.Platform, bot.BotId, previews]);
   if (consume && overview?.id === id) {
     const {response} = overview;
     overview = undefined;

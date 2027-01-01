@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Badge } from '@/components/ui/badge';
-import { NativeSelect } from '@/components/ui/native-select';
+import { useAccount } from './Client';
 import { Button } from '@/components/ui/button';
 import { admin, type ReplyBlock } from '@/api/console';
 import { useConsole } from './shared';
@@ -17,7 +17,8 @@ type Info = {
 export function MediaEstimate({ blocks, platform }: { blocks: ReplyBlock[]; platform: string }) {
   const { sessionId, can } = useConsole();
   const allowed = can('push.createPush');
-  const [bot, select] = useState('');
+  const {current,account:bot} = useAccount();
+  const matches = current?.Platform === platform && !!bot;
   const [info, setInfo] = useState<Info>();
   const [accounts, setAccounts] = useState<Info['accounts']>([]);
   const [failed, setFailed] = useState(false);
@@ -33,7 +34,7 @@ export function MediaEstimate({ blocks, platform }: { blocks: ReplyBlock[]; plat
       )
   );
   useEffect(() => {
-    if (!allowed || !uploads) return;
+    if (!allowed || !uploads || !matches) return;
     let active = true;
     setInfo(undefined);
     setFailed(false);
@@ -42,13 +43,13 @@ export function MediaEstimate({ blocks, platform }: { blocks: ReplyBlock[]; plat
     admin<Info>(sessionId, 'social', '', { op: 'mediaInfo', platform, uploads, bot, refresh: discover }).then(
       (data) => {
         if (!active) return;
-        if (!Array.isArray(data?.accounts) || data.accounts.some(account => !account?.key || account.id == null)) {
+        if (data?.bot && data.bot !== bot || !Array.isArray(data?.accounts) || data.accounts.some(account => !account?.key || account.id == null)) {
           setAccounts([]);
           setFailed(true);
           return;
         }
-        setAccounts(data.accounts);
-        if (bot && !data.accounts.some((account) => account.key === bot)) select('');
+        setAccounts(data.accounts.filter(a=>a.key===bot));
+
         setInfo(data);
       },
       () => {
@@ -61,6 +62,7 @@ export function MediaEstimate({ blocks, platform }: { blocks: ReplyBlock[]; plat
   }, [sessionId, platform, uploads, bot, revision, allowed]);
   if (!allowed) return null;
   if (!uploads) return <small role='status'>公网图片直接嵌入 Markdown，不占用素材额度</small>;
+  if (!matches) return <small>当前机器人与预览平台不匹配，无法预判额度。</small>;
   const cost = info?.estimated?.quotaCost;
   const q = info?.quota;
   const short = q?.remaining !== undefined && cost !== undefined && q.remaining < cost;
@@ -68,16 +70,6 @@ export function MediaEstimate({ blocks, platform }: { blocks: ReplyBlock[]; plat
     <div className='grid min-w-0 gap-1 text-xs' aria-label='图片发送预判'>
       <div className='flex flex-wrap items-center gap-2'>
         {accounts.length === 1 && <Badge variant='outline'>机器人 {accounts[0].id}</Badge>}
-        {accounts.length > 1 && (
-          <NativeSelect aria-label='预判账号' value={bot} onChange={(e) => select(e.currentTarget.value)}>
-            <option value=''>选择机器人</option>
-            {accounts.map((b) => (
-              <option key={b.key} value={b.key}>
-                {b.id}
-              </option>
-            ))}
-          </NativeSelect>
-        )}
         {q?.limit !== undefined && q.used !== undefined && (
           <Badge variant={short ? 'destructive' : 'secondary'}>
             素材 {q.used} / {q.limit}
@@ -89,11 +81,9 @@ export function MediaEstimate({ blocks, platform }: { blocks: ReplyBlock[]; plat
             : !info
             ? '正在查询素材额度…'
             : !accounts.length
-            ? '暂无在线机器人，无法确认素材额度'
+            ? '当前机器人不可用，无法确认素材额度'
             : info.available === false
             ? '该账号未启用 Markdown 图片'
-            : accounts.length > 1 && !bot
-            ? '选择账号查看额度'
             : cost === undefined
             ? '本地图片需上传，当前无法确认额度'
             : short

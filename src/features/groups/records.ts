@@ -29,6 +29,26 @@ export function base(g: Group, id: string, userId: string, name: string, detail:
     actor: ''
   };
 }
+// The contact inbox is scoped to one bot; never expose the approval flag.
+export async function joinInbox(owner: Pick<Group, 'platform' | 'botId'>, offset: number) {
+  if (!Number.isSafeInteger(offset) || offset < 0) throw Error('分页无效');
+  const { requests } = await sql();
+  const rows = await requests.findAll({
+    attributes: ['id', 'groupId', 'userId', 'name', 'detail', 'state', 'createdAt'],
+    where: { platform: owner.platform, botId: owner.botId },
+    order: [['createdAt', 'DESC'], ['id', 'DESC']],
+    offset,
+    limit: 50
+  });
+  return rows.map(row => {
+    const r = row.get();
+    return {
+      id: String(r.id), groupId: String(r.groupId), userId: String(r.userId),
+      name: String(r.name || r.userId), note: String(r.detail || ''), state: String(r.state), time: Number(r.createdAt)
+    };
+  });
+}
+
 export async function records(kind: Collection, input: Filter) {
   const g = group(input),
     { state = '', limit = 30, offset = 0 } = input;

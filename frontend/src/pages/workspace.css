@@ -240,12 +240,6 @@ body .client [role='switch'][aria-checked='true'] {
   padding-bottom: 8px;
 }
 :root[data-theme] {
-  .client .dialog .bubble-list textarea[aria-label='推送正文'] {
-    background: var(--card) !important;
-    border: none !important;
-  }
-}
-:root[data-theme] {
   .client .bubble-designer .inline-result .bubble {
     background: var(--accent);
     color: var(--on);
@@ -491,12 +485,6 @@ body .client [role='switch'][aria-checked='true'] > span {
 .client .dialog:has(.delivery-target) .bubble-list {
   padding-block: 7px !important;
 }
-@media (min-width: 961px) {
-  .client .dialog:has(.delivery-target) .push-write textarea[aria-label] {
-    height: 55px !important;
-    min-height: 55px !important;
-  }
-}
 .client .dialog:has(.delivery-target) .push-shortcuts {
   padding-bottom: 2px;
 }
@@ -549,39 +537,6 @@ body .client [role='switch'][aria-checked='true'] > span {
 .client .client-chart strong {
   font-variant-numeric: tabular-nums;
 }
-@media (min-width: 961px) {
-  .client:has(> main > :is(.live-chat-card, .contact-layout)) > .client-head {
-    display: none;
-  }
-  .client > main > :is(.live-chat-card, .contact-layout)::before {
-    content: '';
-    display: block;
-    height: var(--bar);
-    flex: 0 0 var(--bar);
-  }
-  .client > main > .live-chat-card.card > .toolbar,
-  .client > main > .contact-layout.card > .contact-account {
-    position: fixed;
-    inset: 0 0 auto;
-    z-index: 10;
-    width: 100%;
-    height: var(--bar);
-    margin: 0;
-    justify-content: flex-start;
-    gap: 12px;
-  }
-
-  .client .contact-account > .contact-identity {
-    margin-right: auto;
-  }
-  .client .room-account-switch .client-popup {
-    left: 9px;
-    top: var(--bar);
-  }
-  .client .contact-layout .contact-detail .profile-banner {
-    padding: 22px;
-  }
-}
 @media (max-width: 960px) {
   .client .thread-avatar {
     display: none;
@@ -606,7 +561,7 @@ body .client [role='switch'][aria-checked='true'] > span {
     top: 44px;
   }
 }
-/* All three account controls share the profile image and fallback. */
+/* Global robot profile. */
 .client .bot-avatar {
   display: block;
   position: relative;
@@ -893,38 +848,6 @@ body .client [role='switch'][aria-checked='true'] > span {
   background: var(--card);
   color: var(--ink);
 }
-.client .contact-layout.card > .contact-controls {
-  position: relative;
-  flex: 0 0 auto;
-  min-height: 54px;
-  background: var(--card);
-  color: var(--ink);
-  border-bottom: 1px solid var(--rail);
-  padding: 8px 16px;
-  gap: 8px;
-}
-.client .contact-layout.card > .contact-controls > h2 {
-  display: block;
-  color: var(--ink);
-  opacity: 1;
-  font-size: 15px;
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.client .contact-layout.card > .contact-controls > button {
-  background: var(--field);
-  color: var(--ink);
-  border: 1px solid var(--rail);
-  padding: 6px 12px;
-  min-height: 32px;
-}
-.client .contact-layout.card > .contact-controls > button:hover {
-  color: var(--accent);
-  background: var(--active);
-}
 .client .room-sync {
   display: flex;
   align-items: center;
@@ -947,13 +870,6 @@ body .client [role='switch'][aria-checked='true'] > span {
   .client .contact-layout.card > .contact-account {
     height: 0;
     min-height: 0;
-  }
-  .client .contact-layout.card > .contact-controls {
-    padding: 6px 10px;
-    min-height: 44px;
-  }
-  .client .contact-layout.card > .contact-controls > button {
-    padding: 4px 8px;
   }
 }
 
@@ -1054,11 +970,6 @@ body .client [role='switch'][aria-checked='true'] > span {
 .client .overview-analysis:not(:has(.client-trend, .stats button)) {
   display: none;
 }
-@media (min-width: 1120px) {
-  .client .overview-panels:has(.client-shortcuts):has(.client-trend, .stats button) {
-    grid-template-columns: minmax(0, 1fr) clamp(220px, 21vw, 282px);
-  }
-}
 .client .overview-body .client-trend {
   margin: 0 0 18px;
   background: transparent;
@@ -1093,36 +1004,8 @@ body .client [role='switch'][aria-checked='true'] > span {
   align-items: center;
   margin: 0 0 12px;
 }
-.client .overview-body .quick-actions {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  margin: 0;
-  gap: 4px;
-  border: 0;
-  padding: 0;
-}
-.client .quick-actions button {
-  background: transparent;
-  border: none;
-  border-radius: 8px;
-  color: var(--ink);
-  justify-content: flex-start;
-  height: auto;
-  min-height: 48px;
-  padding: 8px 12px;
-  gap: 10px;
-}
-.client .quick-actions button svg {
-  color: var(--dim);
-  width: 18px;
-  height: 18px;
-}
-.client .quick-actions button:hover:not(:disabled),
 .client .overview-body .stats button:hover:not(:disabled) {
   background: var(--row-hover) !important;
-}
-.client .quick-actions button:hover:not(:disabled) svg {
-  color: var(--accent);
 }
 .client .overview-body .robot-monitor :is(dt, small, p) {
   color: var(--dim);
@@ -1170,9 +1053,6 @@ body .client [role='switch'][aria-checked='true'] > span {
   .client .overview-analysis {
     padding: 14px !important;
   }
-  .client .overview-body .quick-actions {
-    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
-  }
 }
 .client .overview-body .client-trend > .row:last-child {
   flex-wrap: nowrap;
@@ -1191,9 +1071,6 @@ body .client [role='switch'][aria-checked='true'] > span {
   }
   .client .overview-body .client-trend > .row:last-child small:nth-child(even) {
     display: none;
-  }
-  .client .overview-body .quick-actions {
-    grid-template-columns: minmax(0, 1fr);
   }
   .client .overview-body .robot-monitor header {
     margin-bottom: 8px;
@@ -1457,4 +1334,516 @@ body .client [role='switch'][aria-checked='true'] > span {
 @media (forced-colors: active) {
   .shell.client :is(button, input, textarea, select) { border: 1px solid ButtonText; }
   .shell.client :is([aria-current='page'], [aria-pressed='true']) { outline: 2px solid Highlight; }
+}
+
+/* Tool directories use the same list and reading surfaces as message push. */
+.directory-pane {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.client .directory-pane .search-field {
+  width: 100%;
+  min-width: 0;
+  background: var(--field);
+}
+.client .directory-pane .filter-bar {
+  margin: 0;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.client .directory-pane .filter-bar .search-field {
+  flex: 1 0 100%;
+}
+.client .directory-pane .filter-bar button:not(.search-field button) {
+  font-size: 12px;
+  padding-inline: 5px;
+}
+.directory-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+}
+.client .directory-options button {
+  justify-content: space-between;
+  height: 40px;
+  padding: 0 12px;
+  background: transparent;
+  border: 0;
+  min-width: 0;
+}
+.client .directory-options button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.client .directory-options button:hover { background: var(--row-hover); }
+.client .directory-options button[aria-pressed='true'] {
+  background: var(--active);
+  color: var(--link);
+}
+.client .directory-options button small { color: inherit; font-variant-numeric: tabular-nums; }
+.client .client-tasks .task-create {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 5px;
+  width: 100%;
+}
+.client .task-create button {
+  padding-inline: 2px;
+  font-size: 13px;
+}
+.client .task-empty {
+  display: block;
+  text-align: center;
+  margin-top: 24px;
+}
+.client .client-pane .client-tasks .row > div > small { padding-inline: 8px; }
+.client .directory-heading,
+.client .directory-heading h2 {
+  margin: 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.client .directory-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--rail);
+  padding-block: 10px;
+  min-height: 58px;
+  margin-bottom: 12px;
+}
+.client .wf .flow-tabs { align-items: center; gap: 12px; min-height: 58px; }
+.client .wf .flow-tabs button { font-size: 13px; }
+.client .wf .flow-tabs button[data-slot='button'] { margin-left: auto; color: var(--dim); }
+:root[data-theme] .shell.client:is([data-page='2'],[data-page='3'],[data-page='4'],[data-page='7'],[data-page='6'],[data-page='12']) > main {
+  background: var(--card);
+  padding: 0 clamp(14px, 2vw, 26px) 32px;
+}
+:root[data-theme] .shell.client:is([data-page='2'],[data-page='3'],[data-page='4'],[data-page='7'],[data-page='6'],[data-page='12']) > main > .card,
+:root[data-theme] .shell.client[data-page='2'] > main > .directory-results > .card,
+:root[data-theme] .shell.client[data-page='6'] > main > .wf .wfBody {
+  border: 0;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.client .directory-pane > select.directory-mobile { display: none; }
+@media (max-width: 960px) {
+  .client .directory-pane { width: 100%; gap: 6px; }
+  .client .directory-pane > select.directory-mobile { display: block; width: 100%; }
+  .client .directory-options { display: none; }
+  .client .client-slot:has(.directory-pane) { max-height: 40dvh; }
+  .client .directory-pane .filter-bar { gap: 4px; }
+  .client .task-empty { display: none; }
+}
+
+.directory-empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 10px;
+  margin: clamp(40px, 13vh, 125px) auto;
+  max-width: 32em;
+}
+.directory-empty > svg { color: var(--link); width: 30px; height: 30px; stroke-width: 1.6; }
+.directory-empty small { line-height: 1.6; color: var(--dim); }
+@media (max-width: 960px) {
+  .client .client-pane .stats-views {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .client .client-pane .stats-views button {
+    min-height: 36px;
+    padding: 6px 2px;
+    justify-content: center;
+    gap: 4px;
+  }
+  .client .directory-pane {
+    grid-template-columns: minmax(0, 1fr) minmax(88px, 32%);
+    align-items: start;
+  }
+}
+@media (max-width: 380px) {
+  .client .stats-views svg { display: none; }
+}
+.client .directory-empty > b { font-size: 15px; line-height: 1.5; font-weight: 600; }
+
+.client .client-assets .gallery .asset-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: 166px;
+  gap: 9px;
+  padding: 14px 8px;
+  border: 1px dashed var(--dim);
+  border-radius: 10px;
+  background: var(--client-list);
+  color: var(--ink);
+  cursor: pointer;
+}
+.client .asset-drop > * { pointer-events: none; }
+.client .asset-drop b { font-size: 14px; font-weight: 500; }
+.client .asset-drop small { color: var(--dim); font-size: 12px; line-height: 1.6; }
+.client .asset-drop svg { width: 24px; height: 24px; color: var(--link); }
+.client .client-assets .gallery .asset-drop:is(:hover,:focus-within,[data-drag='true']) {
+  border-color: var(--link);
+  background: var(--active);
+}
+.client .asset-drop[aria-disabled='true'] { opacity: .6; cursor: wait; }
+.group-inbox { padding: 16px; overflow-wrap: anywhere; }
+
+/* Keep the editor in the same reading column as its list. */
+.client .directory-results:not([hidden]) { display: contents; }
+.client .directory-results[hidden] { display: none; }
+:root .shell.client main dialog.workspace-editor[open] {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  inset: auto;
+  width: 100%;
+  max-width: none;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  color: var(--ink);
+  background: var(--card);
+  overflow: visible;
+  gap: 12px;
+}
+.client main:has(.workspace-editor) { background: var(--card); }
+.client .workspace-editor > header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--rail);
+}
+.client .workspace-editor > header h2 { font-size: 16px; margin: 0; }
+.client .workspace-editor .saveBar {
+  position: sticky;
+  bottom: 0;
+  background: var(--card);
+  z-index: 2;
+  border-top: 1px solid var(--rail);
+  padding-block: 10px;
+}
+.client .client-tasks .wfList button:has(.workflow-entry) {
+  height:auto;
+  padding:10px;
+  white-space:normal;
+  text-align:left;
+}
+.client .workflow-entry { display:grid; gap:3px; width:100%; overflow-wrap:anywhere; }
+.client .workflow-entry b { font-weight:500; }
+.client .workflow-entry small { color:var(--dim); font-size:12px; }
+.client .client-settings .settings-secondary { justify-content:flex-end; }
+
+.client .directory-pane > select {width:100%; min-width:0}
+.client .command-batch { justify-content:flex-end; padding-bottom:8px }
+.client .directory-pane .directory-options button[aria-pressed=true] { font-weight:600 }
+.client .client-assets .directory-heading {margin-top:0}
+@media (max-width:960px) {
+  .client .client-pane .directory-pane:has([aria-label='自定义指令状态']) {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+  .client .directory-pane:has([aria-label='自定义指令状态']) .search-field {grid-column:1/-1}
+}
+
+.client main:has(.workspace-editor) > .feedback {display:none}
+.client .workspace-editor > .feedback {order:-1; margin:0}
+
+/* A workspace switches views in place. Only its data region owns list scrolling. */
+.shell.client .detail-trigger {
+  display: inline-flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  text-align: left;
+}
+.detail-trigger > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.shell.client dialog.dialog:has(> .detail-body) {
+  width: min(560px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  white-space: normal;
+  background: var(--card);
+  color: var(--ink);
+}
+.shell.client dialog.dialog > .detail-body {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  display: grid;
+  flex: 1 1 auto;
+  gap: 10px;
+  grid-template-columns: minmax(0,1fr);
+}
+.detail-body pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.client .detail-body :is(.monitor-line, dl > div) { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.client .detail-body dl { display: grid; gap: 8px; }
+.shell.client :is(.overview-switch,.workflow-views,.editor-views) {
+  display: none;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+}
+.shell.client :is(.overview-switch,.workflow-views,.editor-views) button {
+  font-size: 13px;
+  min-height: 34px;
+  flex: 1;
+  border-radius: var(--radius-control);
+  color: var(--dim);
+}
+.shell.client :is(.overview-switch,.workflow-views,.editor-views) button[aria-pressed=true] {
+  background: var(--active);
+  color: var(--link);
+}
+.shell.client .client-settings > fieldset > .card[hidden],
+.shell.client .wf .wfBody[data-history=false][data-simulate=false] > aside,
+.shell.client .wf .wfBody[data-simulate=true] > div:not(.flow-tabs) { display: none; }
+.shell.client .client-settings > fieldset { grid-template-columns: minmax(0,1fr); margin:0; padding:0; }
+.shell.client .client-settings .settings-overview { display:grid; gap:12px; }
+.shell.client .client-settings .sync-account-list { overflow:auto; max-height: 24dvh; display:grid; gap:6px; }
+.shell.client .client-settings .sync-account-list:empty { display:none; }
+.shell.client .client-settings > fieldset > .card { gap:10px; }
+.shell.client .client-settings .change-caption { font-size:12px; overflow-wrap:anywhere; }
+.shell.client .wf .wfBody { min-width:0; gap:8px; align-content:start; }
+.shell.client .wf .wfBody > aside { position:static; max-height:none; margin:0; padding-block:6px; }
+.shell.client .wf .wfBody > .flow-tabs { min-height:40px; padding:0; flex-wrap:wrap; gap:4px; }
+.shell.client .wf .wfBody > .flow-tabs button { white-space:nowrap; min-height:34px; }
+.shell.client .wf .wfBody .wfBoard { padding:10px; }
+.shell.client .wf .wfBar { padding:8px 10px; }
+.shell.client .wf .workflow-steps { display:grid; gap:8px; min-width:0; }
+.shell.client .workflow-steps > .wfNode { margin:0; }
+.shell.client .wf .workflow-views { display:flex; margin-bottom:8px; }
+.shell.client .wfBody[data-steps=false] .workflow-steps,
+.shell.client .wfBody[data-steps=true] .wfBoard > :is(.wfStart,.wfHook) { display:none; }
+.shell.client .wfBody[data-steps=true] .workflow-steps { max-height:calc(100dvh - 310px); overflow:auto; }
+.shell.client .wf .wfBody .wfNode { gap:8px; padding:10px; }
+.shell.client .wf .wfBody .wfAdd { position:sticky; bottom:0; background:var(--card); padding:6px; }
+.shell.client .wf .wfBody .wfEnd { display:none; }
+
+.shell.client main:has(> .card > .directory-results:not([hidden])) > .card > .directory-results {
+  max-height:calc(100dvh - var(--bar, 52px) - 84px);
+  overflow:auto;
+  overscroll-behavior:contain;
+}
+.shell.client .directory-results > .directory-heading {
+  position:sticky;
+  top:0;
+  background:var(--card);
+  z-index:2;
+  margin:0;
+  padding-block:6px;
+}
+.shell.client .workspace-editor .bubble-list:not([data-compact=true]) { min-width:0; }
+.shell.client .workspace-editor .saveBar { margin:0; flex:none; }
+.shell.client .workspace-editor .message-settings { min-height:0; }
+.shell.client .workspace-editor .message-settings > :is(.stack,[data-slot=field-group]) { min-width:0; gap:10px; }
+@media (max-width:960px), (max-height:730px) {
+  .shell.client .overview-body:has(.robot-monitor) .overview-switch { display:flex; }
+  .shell.client .overview-body:has(.robot-monitor)[data-view="0"] > :not(.overview-switch,.robot-monitor,.sr-only),
+  .shell.client .overview-body[data-view="1"] > .robot-monitor { display:none; }
+  .shell.client .overview-body .robot-monitor { padding:12px; gap:12px; }
+  .shell.client .overview-body .robot-monitor header { gap:6px; }
+  .shell.client .overview-body .stats { gap:6px; }
+  .shell.client .overview-body .stats button { min-height:48px; padding:6px; }
+  .shell.client .overview-body .client-trend { padding:8px; }
+  .shell.client .overview-body {gap:10px;}
+}
+@media (max-width:960px) {
+  .shell.client .client-settings .mobile-caption { display:block; max-width:138px; font-size:14px; }
+  .shell.client .client-settings :is(.section-caption,fieldset > .card > h3:first-child) { display:none; }
+  .shell.client .client-settings > .card { padding:8px; gap:6px; }
+  .shell.client .client-settings .settings-secondary { gap:4px; }
+  .shell.client .client-settings > fieldset > .card { padding:10px; gap:7px; }
+  .shell.client .client-settings .plugin-access { gap:8px; }
+  .shell.client .client-settings .plugin-access .settings-box { max-height: 25dvh; overflow:auto; }
+  .shell.client .client-settings .sync-account-list { max-height: 16dvh; }
+  .shell.client .client-settings > .card button { font-size:12px; padding-inline:6px; min-height:32px; }
+  .shell.client .client-settings .plugin-access input { min-width:0; flex:1; }
+  .shell.client .wf .wfBody > .flow-tabs button { font-size:12px; padding-inline:5px; margin:0; }
+  .shell.client .wf .wfBody .wfBar { gap:4px; padding:4px; }
+  .shell.client .wf .wfBody .wfBar > input { min-width:100px; }
+  .shell.client .wf .wfBody .wfNode { padding:6px; }
+  .shell.client .wf .wfBody .wfBoard { padding:6px; }
+  .shell.client .wf .wfBody .wfStart textarea { min-height:56px; height:64px; }
+  .shell.client .wf .wfBody .wfStart { gap:6px; }
+  .shell.client main:has(> .card > .directory-results:not([hidden])) > .card { padding-block:6px; }
+}
+@media (max-width:820px), (max-height:720px) {
+  :root .shell.client main dialog.workspace-editor[open] { gap:6px; }
+  .shell.client .workspace-editor > .editor-views { display:flex; }
+  .shell.client .workspace-editor:not(:has(.bubble-list)) > .editor-views { display:none; }
+  .shell.client .workspace-editor[data-view="0"] .message-settings .bubble-list:not(:has(dialog[open])),
+  .shell.client .workspace-editor[data-view="1"] .message-settings:has(.bubble-list) > :is(.stack,[data-slot=field-group]) > :not(.bubble-list):not(:has(dialog[open])) { display:none; }
+  .shell.client .workspace-editor .message-settings { padding-block:4px; }
+  .shell.client .workspace-editor .command-fields [data-slot=field-group] { display:flex; flex-direction:column; }
+  .shell.client .workspace-editor > header {min-height:38px;}
+  .shell.client .workspace-editor .saveBar {min-height:42px; padding:4px 0;}
+  .shell.client .workspace-editor .stack.mb-3 {margin:0;}
+}
+.shell.client main > .card > .directory-results:not([hidden]) {
+  display:block;
+  max-height: calc(100dvh - var(--bar,52px) - 94px);
+  overflow-y:auto;
+}
+.shell.client .workspace-editor > .saving-fields > .stack.mb-3 { margin-bottom:0; }
+.shell.client .history-fields, .shell.client .history-fields label { display:grid; min-width:0; gap:6px; }
+.shell.client dialog.dialog:has(.history-fields) { width:min(400px,calc(100vw - 24px)); }
+.shell.client .history-fields :is(input,select) { width:100%; min-width:0; }
+.shell.client .qq-member-actions fieldset { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.shell.client .qq-member-actions select { grid-column:1/-1; }
+.shell.client .permission-views { display:none; }
+@media(max-height:760px),(max-width:640px) {
+  .shell.client .permission {gap:10px; margin:0;}
+  .shell.client .permission-views {display:flex;gap:4px;}
+  .shell.client .permission-views button {padding:6px 4px;flex:1;font-size:13px;border-radius:6px;}
+  .shell.client .permission-views button[aria-pressed=true] {background:var(--active);color:var(--link);}
+  .shell.client .permission .fieldgrid {gap:8px;}
+  .shell.client .permission[data-step="0"] :is(.fieldgrid,p:last-of-type),
+  .shell.client .permission:not([data-step="0"]) > :is(.actions,.grid,p:first-of-type),
+  .shell.client .permission[data-step="1"] label[data-section="2"],
+  .shell.client .permission[data-step="2"] label[data-section="1"] {display:none;}
+  .shell.client .permission p {font-size:12px;}
+  .shell.client .permission .row {gap:6px;}
+  .shell.client .permission .row button {padding-inline:7px;}
+}
+.sync-sections[hidden], .sync-sections [hidden], .client-settings fieldset > .card[hidden] {display:none !important;}
+.sync-sections .stack {gap:10px;}
+.sync-sections .sync-targets, .sync-sections .sync-records {
+  max-height: min(46dvh,420px); overflow:auto; overscroll-behavior:contain;
+}
+.sync-sections .sync-records { display:grid; gap:10px; }
+.sync-sections label { min-width:0; }
+.sync-sections :is(input,select) {max-width:100%;min-width:0;}
+dialog.dialog:has(.sync-sections) {width:min(650px,calc(100vw - 24px));}
+@media(max-width:960px) {
+  .shell.client main:has(> .card > .directory-results:not([hidden])) > .card > .directory-results {max-height:calc(100dvh - var(--bar,44px) - 148px);}
+  .shell.client main:has(> .workspace-editor) {padding-block:4px;}
+}
+
+/* Keep authorization controls outside the scrolling grant list. */
+.shell.client .client-settings .plugin-access { padding:0; gap:8px; }
+.shell.client .client-settings .plugin-access .settings-box {
+  margin:0;
+  overflow:auto;
+  max-height:clamp(84px, 100dvh - 575px, 300px);
+}
+.shell.client .client-settings .plugin-access > label {
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+.shell.client .client-settings .plugin-access > label select { min-width:0; flex:1; }
+.shell.client .wf .wfBody .wfStart .detail-trigger { justify-content:space-between; }
+@media(max-width:760px) {
+  .shell.client .client-settings .plugin-access > h3 { display:none; }
+  .shell.client .client-settings .plugin-access { gap:5px; }
+  .shell.client .client-settings .mobile-caption { max-width:110px; padding-inline:4px; }
+  .shell.client .client-settings > .card > .flex { gap:4px; }
+  .shell.client .client-settings .plugin-access .settings-box { max-height:clamp(78px, 100dvh - 550px, 260px); }
+  .shell.client .wfBody[data-steps=true] .workflow-steps { max-height:calc(100dvh - 430px); }
+  .shell.client .wf .wfBody > .flow-tabs { gap:2px; }
+  .shell.client main .wf .wfBody { gap:4px; }
+  .shell.client .wf .wfBody > .flow-tabs button { padding-inline:3px; }
+  .shell.client .wf .wfBody .wfStart > small { font-size:12px; }
+  .shell.client main > dialog.workspace-editor[open] .message-settings { padding-block:0; }
+}
+@media (max-width:760px) {
+  :root[data-theme] .shell.client[data-page='6'] > main:has(.wf) { padding-bottom:4px; }
+}
+
+/* Keep identity actions reachable when the account list grows. */
+.client .client-head .robot-menu {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: min(620px, calc(100dvh - var(--bar) - 20px));
+  padding: 10px;
+  overflow: hidden;
+}
+.robot-menu > small { padding: 4px 8px; }
+.robot-options {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 4px;
+}
+.client .robot-options .account-option { width: 100%; padding: 8px; }
+.robot-menu .robot-tools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  padding-top: 6px;
+  border-top: 1px solid var(--rail);
+}
+.client .robot-tools button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  min-height: 36px;
+  padding: 4px;
+}
+.client .robot-menu button:focus-visible { outline-offset: -2px; }
+.client .room-heading, .client .settings-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.client .room-heading > div:first-child { flex: 1 1 220px; }
+.client .settings-heading h2 { flex: 1; min-width: 0; }
+.client .settings-heading .settings-read { display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 960px) {
+  .client .robot-tools button { min-height: 44px; }
+  .client .settings-heading .settings-read span { display:none; }
+  .client .settings-heading .settings-read { min-width: 36px; }
+  .client .settings-heading .mobile-caption { max-width: 100%; }
+}
+@media (max-height: 370px) {
+  .client .client-head .robot-menu { display: block; overflow-y: auto; }
+}
+
+/* The draft and its actions share a stable workspace with the rule fields. */
+@media (min-width:821px) and (min-height:721px) {
+  .shell.client .workspace-editor .command-fields > .stack:has(> .bubble-list) {
+    display:grid;
+    grid-template-columns:minmax(210px, 1fr) minmax(0, 1.75fr);
+    align-items:start;
+  }
+  .shell.client .workspace-editor .command-fields > .stack > .bubble-list {
+    grid-column:2;
+    grid-row:1 / span 5;
+  }
+}
+.shell.client .workspace-editor .bubble-list { gap:6px; padding:6px; }
+.shell.client .workspace-editor .bubble-list > .message-reuse { padding:0; margin:0; }
+.shell.client .workspace-editor .bubble-list > .message-reuse > .reuse-tools { gap:4px; }
+.shell.client .workspace-editor .bubble-list > .message-reuse > .reuse-tools > button {
+  padding-inline:6px;
+  font-size:12px;
+}
+@media (max-width:820px), (max-height:720px) {
+  .shell.client .workspace-editor .bubble-list > .bubble-rows {
+    height:clamp(108px, calc(100dvh - 535px), 240px);
+  }
 }

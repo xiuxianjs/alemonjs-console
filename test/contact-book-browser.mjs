@@ -1,3 +1,4 @@
+import { checkpoint } from './surface-review.mjs';
 import { instance } from './instance.mjs';
 import { withChrome } from './chrome.mjs';
 import assert from 'node:assert/strict';
@@ -39,16 +40,20 @@ try {
       await side.getByText(name,{exact:true}).first().click();
       assert.equal(await side.getByRole('checkbox').count(),0);
       await page.locator('.contact-detail').getByText(name,{exact:true}).first().waitFor();
+      await checkpoint(page, 10, '分组与联系人详情');
       assert.doesNotMatch(await page.locator('.contact-layout').innerText(),
         /名单更新|暂无本地快照|消息送达信息|主动消息|首次记录|最近更新|资料更新|平台通讯录/);
       for (const inbox of ['新朋友','新群聊']) {
         await click(inbox);
         await page.getByRole('button',{name:tab+'管理器',exact:true}).waitFor();
         await page.getByRole('button',{name:tab,exact:true,pressed:true}).waitFor();
-        await page.locator('.contact-menu-trigger').waitFor();
+        await page.locator('.contact-finder .contact-menu-trigger').waitFor();
+        assert.equal(await page.locator('.contact-layout > .contact-controls').count(), 0);
       }
-      await click('群邀请');
-      await click('入群申请');
+      await page.locator('.group-inbox').waitFor();
+      assert.equal(await page.getByRole('button', {name: /^(群邀请|入群申请)$/}).count(), 0);
+      assert.equal(await page.locator('.contact-finder button').filter({hasText: /推送/}).count(), 0);
+      assert.equal(await page.locator('.directory-count').count(), 0);
       await side.getByText(name,{exact:true}).first().click();
       await click('发消息');
       await page.waitForURL('**/#/chat');

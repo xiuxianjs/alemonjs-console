@@ -1,10 +1,11 @@
 import { Loading } from '@/components/ui/skeleton';
 import { viewRead } from '@/api/viewReads';
-import { Avatar } from '@/components/ui/avatar';
+import { DialogContent } from '@/components/ui/dialog';
+import { ContactAvatar } from '@/components/ui/avatar';
 import { admin } from '@/api/console';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/native-select';
-import { useEffect, useState, useLayoutEffect } from 'preact/hooks';
+import { useEffect, useState, useLayoutEffect, useRef } from 'preact/hooks';
 import { Button } from '@/components/ui/button';
 import type { ReplyBlock } from '@/api/console';
 import { ConsoleContext, Dialog, useConsole } from './shared';
@@ -13,11 +14,10 @@ import { BlockList } from './BlockList';
 import { problem } from './FormatFields';
 import type { Samples } from './CanvasPreview';
 
-import { useTask } from './PushTask';
+import { TaskBack, useTask } from './PushTask';
 import { splitBubbles } from '@/contracts/bubbles';
-import { summary } from './FormatFields';
-import { ImagePreview } from './ImageFields';
-import { ArrowLeft, Clock3 } from 'lucide-preact';
+import { PushBubble } from './PushBubble';
+import { X, Clock3 } from 'lucide-preact';
 
 export type PushDraft = {
   name?: string;
@@ -30,27 +30,26 @@ export type PushDraft = {
   extra: string;
   channel: string;
 };
-function ComposerPage({ title, close, children }: Parameters<typeof Dialog>[0]) {
+function ComposerPage({ title, children }: Parameters<typeof Dialog>[0]) {
   return (
     <section aria-label={title} className='push-compose'>
-      <button className='push-back' aria-label='返回选择对象' title='返回选择对象' onClick={close}>
-        <ArrowLeft size={18} />
-      </button>
+
       {children}
     </section>
   );
 }
 type Props = {
   inline?: boolean;
-  adjustTargets?: (draft: PushDraft) => void;
+  adjustTargets?: () => void;
   persist?: (body: PushDraft) => Promise<void>;
   draft?: PushDraft;
-  saveDraft?: (draft: PushDraft) => void;
+  addressRevision?: number;
+  rateControl?: import('preact').ComponentChildren;
   initialPaste?: boolean;
   reuseText?: string;
   initialBlocks?: ReplyBlock[];
   bot: { Platform: string; BotId: string };
-  target: { id: string; name: string; destination?: import('alemonjs').SocialDestination };
+  target?: { id: string; name: string; destination?: import('alemonjs').SocialDestination };
   privateChat: boolean;
   members?: import('./Markdown').MemberSource;
   busy: boolean;
@@ -67,7 +66,8 @@ export default function DirectMessage({
   adjustTargets,
   persist,
   draft,
-  saveDraft,
+  addressRevision = 0,
+  rateControl,
   reuseText,
   initialPaste,
   initialBlocks,
@@ -94,21 +94,22 @@ export default function DirectMessage({
   const term = recipientQuery.trim().toLowerCase();
   const matches = batch?.filter(row => row.name.toLowerCase().includes(term) || row.id.includes(term)) ?? [];
   const [blocks, set] = useState<ReplyBlock[]>(draft?.blocks ?? initialBlocks ?? []);
+  const targetId = target?.id ?? '';
   const variables = [
     { key: 'platform', title: '平台', example: bot.Platform },
     { key: 'bot.id', title: '机器人 ID', example: bot.BotId },
-    { key: 'target.id', title: '目标 ID', example: target.id }
+    { key: 'target.id', title: '目标 ID', example: targetId }
   ];
   const [values, sample] = useState<Samples>(() => Object.fromEntries(variables.map(v => [v.key, v.example])));
   const guard = useChanged(inline ? undefined : blocks);
 
-  const server = !privateChat && ['discord', 'kook', 'qq-bot'].includes(bot.Platform) && !direct;
-  const room = !privateChat && bot.Platform === 'heybox';
-  const stream = !privateChat && bot.Platform === 'zulip';
+  const server = !!target && !privateChat && ['discord', 'kook', 'qq-bot'].includes(bot.Platform) && !direct;
+  const room = !!target && !privateChat && bot.Platform === 'heybox';
+  const stream = !!target && !privateChat && bot.Platform === 'zulip';
   const [channels, setChannels] = useState<{ id: string; name: string }[]>([]);
   const [channel, choose] = useState(draft?.channel ?? '');
   const [status, report] = useState('正在读取文字频道…');
-  const saved = target.destination;
+  const saved = target?.destination;
   const [extra, change] = useState(draft?.extra ?? (room ? saved?.guildId : stream ? saved?.topic : undefined) ?? '');
   useEffect(() => {
     if (!server) return;
@@ -116,7 +117,7 @@ export default function DirectMessage({
     admin<{ id: string; name: string }[]>(context.sessionId, 'social', '', {
       op: 'channels',
       bot: JSON.stringify([bot.Platform, bot.BotId]),
-      group: target.id
+      group: targetId
     })
       .then(rows => {
         if (!live) return;
@@ -129,16 +130,16 @@ export default function DirectMessage({
     return () => {
       live = false;
     };
-  }, [server, bot.Platform, bot.BotId, target.id, context.sessionId]);
+  }, [server, bot.Platform, bot.BotId, targetId, context.sessionId]);
   const route =
     saved?.scope === 'direct'
       ? { directSession: true }
       : saved?.scope === 'channel' && !room
         ? { channel: true, guildId: saved.guildId }
         : server
-          ? { channel: true, group: channel, guildId: target.id }
+          ? { channel: true, group: channel, guildId: targetId }
           : room
-            ? { channel: true, group: direct ? target.id : extra.trim(), guildId: direct ? extra.trim() : target.id }
+            ? { channel: true, group: direct ? targetId : extra.trim(), guildId: direct ? extra.trim() : targetId }
             : stream && extra.trim()
               ? { topic: extra.trim() }
               : direct && !privateChat && ['kook', 'discord'].includes(bot.Platform)
@@ -179,21 +180,37 @@ export default function DirectMessage({
     };
   }, [context.sessionId, bot.Platform, bot.BotId, scope, attempt]);
   const acknowledged = inline && !denied && /^(平台已确认发送|已加入推送队列|已创建定时推送)/.test(message);
-  const title = privateChat ? '发送私信' : '发送群消息';
+  const title = !target ? '待推送' : privateChat ? '发送私信' : '发送群消息';
   const destinationType = scope === 'direct' ? '频道私信' : scope === 'channel' ? '文字频道' : privateChat ? '用户私信' : stream ? '订阅流' : '群聊';
   const locked = busy || context.busy || !!task?.saving;
   const [when, setWhen] = useState(draft?.when ?? ''),
     [retries, setRetries] = useState(draft?.retries ?? 0);
-  const [requestId] = useState(() => draft?.requestId ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'));
+  const [requestId, renew] = useState(() => draft?.requestId ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'));
   const content = { blocks, when, retries, requestId, extra, channel, name, days, times };
   const isSaved =
     task?.saved &&
+    task.saved.value.recipients.length === (batch?.length ?? (target ? 1 : 0)) &&
     task.saved.value.bot === JSON.stringify([bot.Platform, String(bot.BotId)]) &&
     JSON.stringify(task.saved.value.content) === JSON.stringify(content);
+  const previousAddress = useRef(addressRevision);
   useLayoutEffect(() => {
-    saveDraft?.(content);
-  }, [blocks, when, retries, extra, channel, requestId, name, days, times]);
-  const [options, setOptions] = useState(false);
+    if (previousAddress.current === addressRevision) return;
+    previousAddress.current = addressRevision;
+    renew(Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'));
+    choose('');
+    change('');
+    setRecipientQuery('');
+    sample(v => ({...v, 'target.id': targetId}));
+  }, [addressRevision, targetId]);
+  const [options, setOptions] = useState<{when:string; days:number; times:number; retries:number}>();
+  function cancelOptions() {
+    if (!options) return;
+    setWhen(options.when);
+    repeat(options.days);
+    count(options.times);
+    setRetries(options.retries);
+    setOptions(undefined);
+  }
   const inlineGuard = useDraft(!!inline && !isSaved && (!!blocks.length || !!when || !!name));
   const scheduleAt = when ? new Date(when).getTime() : 0;
   const invalidRepeat = !!days && (!when || !Number.isInteger(times) || times < 2 || times > 52);
@@ -207,24 +224,87 @@ export default function DirectMessage({
         guildId: route?.guildId
       }));
 
-  const checkList = batch && (
-    <details className='check-list'>
-      <summary>核对推送对象（{batch.length}）</summary>
-      <label className='block my-2'>
-        查找收件人
-        <Input type='search' placeholder='输入名称或 ID 核对' value={recipientQuery} onInput={e => setRecipientQuery(e.currentTarget.value)} />
-      </label>
-      <p role='status'>
-        匹配 {matches.length} 个，发送范围仍为 {batch.length} 个
-      </p>
-      <div className='max-h-44 overflow-auto break-all' tabIndex={0} aria-label='收件人名单' role='region'>
-        {matches.map(x => (
-          <p key={x.id}>
-            {x.name} · {x.id}
-          </p>
-        ))}
+  const settings = (<>
+    <div className={inline ? 'schedule-fields' : 'delivery-options'}>
+      <div>
+        <span>发送账号　<b>{bot.Platform} · {bot.BotId}</b></span>
+        {inline && rateControl}
       </div>
-    </details>
+      {!inline && rateControl}
+      <label>
+        <span>
+          发送时间（本地）<small>{when ? '定时发送' : '立即发送'}</small>
+        </span>
+        <Input type='datetime-local' value={when} onInput={e => setWhen(e.currentTarget.value)} />
+      </label>
+      {inline && (
+        <label>
+          重复
+          <NativeSelect aria-label='重复周期' value={days} onChange={e => repeat(Number(e.currentTarget.value))}>
+            <option value='0'>单次</option>
+            <option value='1'>每天</option>
+            <option value='7'>每周</option>
+          </NativeSelect>
+        </label>
+      )}
+      {!!days && (
+        <label>
+          共 <Input type='number' aria-label='总发送次数' min={2} max={52} value={times} onInput={e => count(Number(e.currentTarget.value))} /> 次
+        </label>
+      )}
+      {when && (
+        <Button
+          variant='outline'
+          onClick={() => {
+            setWhen('');
+            repeat(0);
+          }}
+        >
+          改为立即发送
+        </Button>
+      )}
+      <label>
+        发送前失败重试
+        <NativeSelect aria-label='发送前失败重试' value={retries} onChange={e => setRetries(Number(e.currentTarget.value))}>
+          {[0, 1, 2, 3, 4, 5].map(n => (
+            <option value={n}>{n ? n + ' 次' : '不自动重试'}</option>
+          ))}
+        </NativeSelect>
+      </label>
+    </div>
+    {invalidRepeat && <p className='warn'>请选择首次发送时间和 2 至 52 次的总次数</p>}
+    {options && !!days && !invalidRepeat && (
+      <small>
+        固定当前名单，每 {days * 24} 小时一次，末次 {new Date(scheduleAt + (times - 1) * days * 86400000).toLocaleString()}
+      </small>
+    )}
+    {invalidTime && <p className='warn'>请选择未来的时间</p>}
+  </>);
+  const [checking, check] = useState(false);
+  const checkList = batch && (
+    <>
+      <Button variant="ghost" size="sm" className="check-list" type="button" aria-haspopup="dialog" onClick={() => check(true)}>
+        核对推送对象（{batch.length}）
+      </Button>
+      {checking && <DialogContent title="核对收件人" close={() => check(false)}>
+        <div className="recipient-check">
+          <label className='block my-2'>
+            查找收件人
+            <Input type='search' placeholder='输入名称或 ID 核对' value={recipientQuery} onInput={e => setRecipientQuery(e.currentTarget.value)} />
+          </label>
+          <p role='status'>
+            匹配 {matches.length} 个，发送范围仍为 {batch.length} 个
+          </p>
+          <div className='max-h-44 overflow-auto break-all' tabIndex={0} aria-label='收件人名单' role='region'>
+            {matches.map(x => (
+              <p key={x.id}>
+                {x.name && x.name !== x.id ? x.name + ' · ' + x.id : x.id}
+              </p>
+            ))}
+          </div>
+        </div>
+      </DialogContent>}
+    </>
   );
   return (
     <ConsoleContext.Provider value={{ ...context, state: { ...context.state, variables } }}>
@@ -232,9 +312,11 @@ export default function DirectMessage({
         {inline ? (
           <>
             <div className='task-title'>
+              {!target && <span className="mail-pending">待推送</span>}
+              {task && <TaskBack onBack={task.backToList} />}
               <Input
                 aria-label='任务名称'
-                placeholder='任务名称，例如周五活动提醒'
+                placeholder='主题（仅自己可见）'
                 maxLength={80}
                 value={name}
                 disabled={locked}
@@ -248,18 +330,15 @@ export default function DirectMessage({
               <span title={bot.Platform + ' · ' + bot.BotId}>
                 {bot.Platform} · {bot.BotId}
               </span>
-              <b>
-                {batch
-                  ? batch
-                      .slice(0, 3)
-                      .map(x => x.name || x.id)
-                      .join('、') + (batch.length > 3 ? '…' : '')
-                  : target.name || target.id}
-              </b>
+              <button type="button" className="recipient-field" aria-haspopup="dialog"
+                aria-label="收件人" disabled={locked || !!denied} onClick={() => adjustTargets?.()}>
+                <span>收件人</span>
+                <b>{batch ? batch.slice(0, 3).map(x => x.name || x.id).join('、') + (batch.length > 3 ? ' 等 ' + batch.length + ' 个' : '')
+                  : target ? target.name || target.id : '点击选择好友或群聊'}</b>
+                <span aria-hidden="true">＋</span>
+              </button>
               {checkList}
-              <Button variant='ghost' disabled={locked || !!denied} onClick={() => adjustTargets?.(content)}>
-                修改对象
-              </Button>
+              {denied && <button type="button" aria-label="放弃当前推送" onClick={inlineGuard(close)}><X size={17}/></button>}
             </header>
             {task?.savedError && <p role='alert'>{task.savedError}</p>}
             <div className='push-stream' aria-label='消息预览'>
@@ -268,27 +347,19 @@ export default function DirectMessage({
                 .reverse()
                 .map((group, i) => (
                   <article key={i}>
-                    <div>
-                      {group.map((block, n) =>
-                        block.type === 'image' || block.type === 'canvas' ? (
-                          <ImagePreview key={n} image={block} values={values} />
-                        ) : (
-                          <span key={n}>{summary(block)}</span>
-                        )
-                      )}
-                    </div>
+                    <PushBubble group={group} values={values} />
                   </article>
                 ))}
-              {!blocks.length && <small>输入消息或选择模板，预览发送效果</small>}
+              {!blocks.length && <small>新增气泡或选择模板，预览发送效果</small>}
             </div>
           </>
         ) : (
           <>
             <h3>发送对象</h3>
             <div className='delivery-target'>
-              {(batch || [target]).slice(0, 5).map(row => (
+              {(batch || (target ? [target] : [])).slice(0, 5).map(row => (
                 <div key={row.id} className='target-row'>
-                  <Avatar name={row.name || row.id} groupId={row.id} />
+                  <ContactAvatar row={row} friend={privateChat} platform={bot.Platform} botId={bot.BotId} />
                   <b>{row.name || row.id}</b>
                   {row.name && row.name !== row.id && <small>ID {row.id}</small>}
                 </div>
@@ -332,7 +403,7 @@ export default function DirectMessage({
           <div
             className='message-settings'
             onKeyDown={e => {
-              if (inline && e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && (e.target as Element).matches('textarea[aria-label=推送正文]')) {
+              if (inline && e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && (e.target as Element).closest('.bubble-list') && !(e.target as Element).closest('dialog, input, textarea, [contenteditable=true]')) {
                 e.preventDefault();
                 e.currentTarget.closest('fieldset')?.querySelector<HTMLButtonElement>('.saveBar button:not(.push-time)')?.click();
               }
@@ -380,61 +451,15 @@ export default function DirectMessage({
             </div>
           </div>
           {!inline && <h3>发送设置</h3>}
-          <div className='delivery-options' hidden={inline && !options}>
-            <div>
-              发送账号
-              <b>
-                {bot.Platform} · {bot.BotId}
-              </b>
-            </div>
-            <label>
-              <span>
-                发送时间（本地）<small>{when ? '定时发送' : '立即发送'}</small>
-              </span>
-              <Input type='datetime-local' value={when} onInput={e => setWhen(e.currentTarget.value)} />
-            </label>
-            {inline && (
-              <label>
-                重复
-                <NativeSelect aria-label='重复周期' value={days} onChange={e => repeat(Number(e.currentTarget.value))}>
-                  <option value='0'>单次</option>
-                  <option value='1'>每天</option>
-                  <option value='7'>每周</option>
-                </NativeSelect>
-              </label>
-            )}
-            {!!days && (
-              <label>
-                共 <Input type='number' aria-label='总发送次数' min={2} max={52} value={times} onInput={e => count(Number(e.currentTarget.value))} /> 次
-              </label>
-            )}
-            {when && (
-              <Button
-                variant='outline'
-                onClick={() => {
-                  setWhen('');
-                  repeat(0);
-                }}
-              >
-                改为立即发送
-              </Button>
-            )}
-            <label>
-              发送前失败重试
-              <NativeSelect aria-label='发送前失败重试' value={retries} onChange={e => setRetries(Number(e.currentTarget.value))}>
-                {[0, 1, 2, 3, 4, 5].map(n => (
-                  <option value={n}>{n ? n + ' 次' : '不自动重试'}</option>
-                ))}
-              </NativeSelect>
-            </label>
-          </div>
-          {invalidRepeat && <p className='warn'>请选择首次发送时间和 2 至 52 次的总次数</p>}
-          {options && !!days && !invalidRepeat && (
-            <small>
-              固定当前名单，每 {days * 24} 小时一次，末次 {new Date(scheduleAt + (times - 1) * days * 86400000).toLocaleString()}
-            </small>
-          )}
-          {invalidTime && <p className='warn'>请选择未来的时间</p>}
+          {inline ? options && (
+            <DialogContent title="发送设置" close={cancelOptions}>
+              {settings}
+              <div className="config-actions">
+                <Button variant="ghost" type="button" onClick={cancelOptions}>取消</Button>
+                <Button variant="default" type="button" disabled={invalidTime || invalidRepeat} onClick={() => setOptions(undefined)}>确定</Button>
+              </div>
+            </DialogContent>
+          ) : settings}
           {!inline && <small>消息将按目标逐个发送。平台按钮与图文展示取决于适配器，回执不明时需人工核实。</small>}
           {acknowledged && !context.can('push.history') && <small role='status'>{message}</small>}
           {message && !acknowledged && (
@@ -447,25 +472,27 @@ export default function DirectMessage({
               <button
                 type='button'
                 className='push-time'
-                aria-label='定时与重试'
-                title='定时与重试'
-                aria-expanded={options}
-                onClick={() => setOptions(!options)}
+                aria-label='发送设置'
+                title='发送设置'
+                aria-haspopup="dialog"
+                onClick={() => setOptions({when, days, times, retries})}
               >
                 <Clock3 size={17} />
-                <span>{when ? (days === 7 ? '每周' : days ? '每天' : '定时') + ' ' + when.slice(5).replace('T', ' ') : '定时与重试'}</span>
+                <span>{when ? (days === 7 ? '每周' : days ? '每天' : '定时') + ' ' + when.slice(5).replace('T', ' ') : '发送设置'}</span>
               </button>
             )}
             <small className='min-w-0 break-all'>
-              {destinationType} · {batch ? batch.length + ' 个目标' : route?.group || target.id}
+              {!target ? '尚未选择收件人' : <>{destinationType} · {batch ? batch.length + ' 个目标' : route?.group || targetId}
               {route?.guildId && ' · 所属服务器 ' + route.guildId}
               {route?.topic && ' · 话题 ' + route.topic}
+              </>}
               <br />
               {!inline && (when ? '计划于 ' + new Date(scheduleAt).toLocaleString() : '确认后立即发送')}
             </small>
             <Button
               variant='default'
               disabled={
+                !target ||
                 denied ||
                 !formats ||
                 locked ||
@@ -477,7 +504,7 @@ export default function DirectMessage({
                 blocks.some(problem)
               }
               onClick={() => {
-                if (!when || scheduleAt > Date.now())
+                if (target && (!when || scheduleAt > Date.now()))
                   void send(blocks, {
                     ...route,
                     requestId,
@@ -490,7 +517,7 @@ export default function DirectMessage({
             >
               {busy
                 ? '提交中…'
-                : days
+                : !target ? '发送' : days
                   ? '确认周期推送（' + times + ' 次）'
                   : audience
                     ? audience.scopeLabel

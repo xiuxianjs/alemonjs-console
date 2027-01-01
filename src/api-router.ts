@@ -54,6 +54,7 @@ const actionLabels: Record<string, string> = {
 };
 const multiplexed = new Set(['platformAction', 'communityAction']);
 const groupRoutes: Record<string, string> = {
+  'POST /api/groups/joinInbox': 'groups.listJoinRequests',
   'POST /api/groups/knownGroups': 'view.moderation',
   'POST /api/groups/previewReport': 'groups.getGroupReport',
   'POST /api/groups/previewCard': 'groups.getGroupCard'
@@ -292,7 +293,7 @@ koaRouter.all('/api/contacts', async (ctx) => {
 import { renderCard, type Card } from './features/groups/cards.js';
 import { call, operations, groupActions } from './features/groups/api.js';
 
-import { knownGroups } from './features/groups/records.js';
+import { joinInbox, knownGroups } from './features/groups/records.js';
 koaRouter.post('/api/groups/:method', async (ctx) => {
   ctx.set('Cache-Control', 'no-store');
   try {
@@ -302,7 +303,7 @@ koaRouter.post('/api/groups/:method', async (ctx) => {
       ctx.body = { data: await knownGroups() };
       return;
     }
-    if (method !== 'previewCard' && method !== 'previewReport' && !Object.hasOwn(operations, method)) return ctx.throw(404);
+    if (method !== 'joinInbox' && method !== 'previewCard' && method !== 'previewReport' && !Object.hasOwn(operations, method)) return ctx.throw(404);
     if (!ctx.is('application/json')) return ctx.throw(400);
     const body = (ctx.request as { body?: unknown }).body;
     let value = body;
@@ -331,6 +332,12 @@ koaRouter.post('/api/groups/:method', async (ctx) => {
       return requirePanelSession(ctx, 'groups.' + method + '.' + action);
     };
     const actor = authorize();
+    if (method === 'joinInbox') {
+      const data = await joinInbox(account(value), (value as { offset?: number }).offset ?? 0);
+      authorize();
+      ctx.body = { data };
+      return;
+    }
     if(method==='previewReport'){
       const {card}=await call('getGroupReport',value,'console',authorize) as {card:Card};
       const image=await renderCard(card, '群聊互动', 'png', (value as { platform: string }).platform);

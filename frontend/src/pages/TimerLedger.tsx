@@ -1,3 +1,6 @@
+import { DetailView } from '@/components/ui/detail-view';
+import { WindowRows, More, appendRows } from '@/components/ui/continuous';
+import { useAccount } from './Client';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/alert-dialog';
@@ -82,6 +85,7 @@ export function TimerLedger() {
   );
 }
 function Ledger({ close }: { close: () => void }) {
+  const {account} = useAccount();
   const { sessionId, administrator } = useConsole();
   const ask = useConfirm();
   const [list, set] = useState<Page>();
@@ -98,20 +102,25 @@ function Ledger({ close }: { close: () => void }) {
     },
     []
   );
+  const request = useRef(0);
   async function load() {
+    const id = ++request.current;
     wait(true);
     fail('');
     try {
-      set(await admin<Page>(sessionId, 'timer-ledger', '', { page, exceptions }));
+      const batch=await admin<Page>(sessionId, 'timer-ledger', '', { page, exceptions, account });
+      if (!live.current || id !== request.current) return;
+      set(old=>({...batch,rows:appendRows(old?.rows,batch.rows,(page-1)*20,r=>r.id)}));
     } catch (e) {
+      if (!live.current || id !== request.current) return;
       fail(String(e));
-      set(undefined);
+      if(page===1) set(undefined);
     } finally {
-      wait(false);
+      if (live.current && id === request.current) wait(false);
     }
   }
   useEffect(() => {
-    set(undefined);
+    if(page===1) set(undefined);
     void load();
   }, [page, exceptions]);
   async function decide(row: Row, retry: boolean) {
@@ -134,12 +143,12 @@ function Ledger({ close }: { close: () => void }) {
       notify('');
       fail('');
       try {
-        await admin(sessionId, 'timer-recover', '', { id: row.id, updated: row.updated, decision: retry ? 'retry' : 'review', confirm: true });
+        await admin(sessionId, 'timer-recover', '', { account, id: row.id, updated: row.updated, decision: retry ? 'retry' : 'review', confirm: true });
         notify(retry ? '已登记补执行。请刷新查看最终回执。' : '已核对，未发送消息。');
       } catch (e) {
         notify('操作未确认，请先刷新核对台账。' + String(e));
       }
-      await load();
+      if (page > 1) go(1); else await load();
     } finally {
       lock.current = false;
     }
@@ -148,7 +157,7 @@ function Ledger({ close }: { close: () => void }) {
     <Dialog
       title='定时执行台账'
       close={() => {
-        if (!busy) close();
+        if (!lock.current) close();
       }}
     >
       <div className='row'>
@@ -164,7 +173,7 @@ function Ledger({ close }: { close: () => void }) {
           />{' '}
           仅待核对
         </label>
-        <Button disabled={busy} onClick={() => void load()}>
+        <Button disabled={busy} onClick={() => page > 1 ? go(1) : void load()}>
           刷新台账
         </Button>
       </div>
@@ -172,7 +181,7 @@ function Ledger({ close }: { close: () => void }) {
       {notice && <p role='status'>{notice}</p>}
       {error && <p role='alert'>{error}</p>}
       {list?.rows.length === 0 && <p>暂无符合条件的执行记录</p>}
-      {list?.rows.map(r => (
+      {<WindowRows scope="TimerLedger.rows" estimate={70} rows={list?.rows ?? []} render={r => (
         <article key={r.id} className='stack rounded-lg border p-3 break-all'>
           <div className='row'>
             <strong>
@@ -201,8 +210,7 @@ function Ledger({ close }: { close: () => void }) {
             {r.reviewed ? ' · 核对人 ' + r.reviewer : ''}
           </small>
           {r.items.length > 0 && (
-            <details>
-              <summary>步骤与气泡记录</summary>
+            <DetailView title="步骤与气泡记录">
               {r.items.map(d => (
                 <div className='my-1 text-sm' key={d.step + '-' + d.bubble}>
                   {d.step < 0 ? '原因' : d.step ? '步骤 ' + d.step : '启动'} · {d.bubble ? '气泡 ' + d.bubble + ' / ' + d.total : kinds[d.kind] ?? d.kind} ·{' '}
@@ -210,7 +218,7 @@ function Ledger({ close }: { close: () => void }) {
                   {d.code != null ? ' · 返回码 ' + d.code : ''} · {at(d.updated)}
                 </div>
               ))}
-            </details>
+            </DetailView>
           )}
           {r.preview && <p>{summary(r)}</p>}
           {!r.changed && !r.reviewed && !r.eligible && ['failed', 'interrupted', 'unknown'].includes(r.status) && (
@@ -230,16 +238,8 @@ function Ledger({ close }: { close: () => void }) {
             </div>
           )}
         </article>
-      ))}
-      <div className='row'>
-        <Button disabled={busy || page === 1} onClick={() => go(page - 1)}>
-          上一页
-        </Button>
-        第 {page} 页
-        <Button disabled={busy || !list?.more} onClick={() => go(page + 1)}>
-          下一页
-        </Button>
-      </div>
+      )}/>}
+      {list?.more && list.rows.length>(page-1)*20 && <More token={page} paused={busy||!!error} load={()=>go(page+1)}/>}
     </Dialog>
   );
 }

@@ -1,3 +1,4 @@
+import { checkpoint } from './surface-review.mjs';
 import assert from 'node:assert/strict';
 import { withChrome } from './chrome.mjs';
 import { instance } from './instance.mjs';
@@ -14,6 +15,7 @@ try {
     const button = name => page.getByRole('button', { name, exact: true });
     const interval = page.getByLabel('同步间隔（秒）');
     await page.locator('.client-slot').getByRole('button',{name:/会话与统计/}).click();
+    await checkpoint(page, 24, '会话与统计配置');
     const recent = page.getByRole('switch', { name: '最近会话' });
     await recent.click();
     assert.equal(await recent.getAttribute('aria-checked'), 'false');
@@ -60,6 +62,7 @@ try {
     await other.locator('.client-slot').getByRole('button',{name:/通讯录同步/}).click();
     await otherInterval.fill('300');
     await interval.fill('240');
+    await page.getByLabel('配置分区').selectOption('1');
     await page.getByLabel('数据库实例名').fill('isolated-preview');
     await other.getByRole('button',{name:'保存配置 · 1'}).click();
     await other.getByRole('button',{name:'确认保存'}).click();
@@ -67,6 +70,7 @@ try {
     await button('保存配置 · 2').click();
     await button('确认保存').click();
     await button('读取最新配置并保留修改').click();
+    await checkpoint(page, 26, '配置冲突确认');
     await button('取消').click();
     assert.equal(await interval.inputValue(),'240');
     await button('读取最新配置并保留修改').click();
@@ -91,11 +95,14 @@ try {
     await manage.click();
     assert.equal(await read.getAttribute('aria-checked'),'true');
     assert.ok(await read.isDisabled());
+    await checkpoint(page, 27, '管理授权与隐含读取');
     await manage.click();
     assert.equal(await read.getAttribute('aria-checked'),'false');
     await read.click();
-    await access.locator('summary').click();
+    await button('批量编辑包名').click();
     assert.equal(await access.locator('textarea').first().inputValue(),'fixture-reader');
+    await checkpoint(page, 28, '批量编辑包名');
+    await button('应用到草稿').click();
     await button('保存配置 · 1').click();
     await button('确认保存').click();
     await page.getByText('配置已保存。',{exact:true}).waitFor();

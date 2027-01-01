@@ -3,6 +3,8 @@ import { instance } from './instance.mjs';
 import { withChrome } from './chrome.mjs';
 
 const app = await instance(true);
+// Media quota is queried only when the selected account matches the QQ preview.
+app.fixture.bots[0] = {...app.fixture.bots[0], Platform:'qq-bot', key:JSON.stringify(['qq-bot','42'])};
 try {
   const { assetId } = await import('alemonjs/panel');
   await withChrome(async page => {
@@ -103,7 +105,7 @@ try {
     await preview.waitFor();
     await click('查看配置文本');
     assert.equal(JSON.parse(await config.inputValue()).blocks[0].image, id(png));
-    await click('收起');
+    await page.keyboard.press('Escape');
     await click('粘贴消息');
     await config.fill(
       JSON.stringify([

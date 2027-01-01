@@ -6,7 +6,7 @@
 .contact-book .folder-toggle{min-height:36px;font-size:14px}
 .contact-book .folder-toggle[aria-expanded=false] svg{transform:rotate(-90deg)}
 .contact-book .folder-toggle b,.contact-book .contact-entry span,.book-window .book-folder span,.book-window .book-record span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.contact-book .folder-toggle small,.book-window .book-folder small{margin-left:auto}
+.book-window .book-folder small{margin-left:auto}
 .contact-book .contact-entry{min-height:58px;gap:12px}
 .contact-book .contact-entry b,.contact-book .contact-entry small,.book-window small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .contact-book small,.book-window small{color:var(--dim);font-size:12px}
@@ -66,10 +66,10 @@ dialog.book-window[open]{display:flex;flex-direction:column}
 .contact-layout.with-tools :is(.contact-status,.contact-batch,.contact-refresh){padding-inline:12px}
 .contact-layout .contact-workspace{display:grid;grid-template-columns:var(--qq-list) minmax(0,1fr);gap:0;min-height:clamp(460px,calc(100dvh - 182px),1080px)}
 .contact-layout .contact-book{border-radius:0;border-right:1px solid var(--rail);padding:12px;background:color-mix(in srgb,var(--rail) 40%,var(--card))}
-.contact-layout .contact-finder{display:flex;gap:6px;align-items:center;margin-bottom:16px}
+.contact-layout .contact-finder{position:relative;flex:none;display:flex;gap:6px;align-items:center;margin-bottom:16px}
 .contact-finder>:first-child{flex:1;min-width:0;width:100%}
 .contact-finder input{min-width:0;width:100%;font-size:13px}
-.contact-finder button[aria-label]{font-size:20px;line-height:1;padding:6px;min-width:30px;background:var(--rail)}
+.contact-finder>.contact-menu-trigger[aria-label]{font-size:20px;line-height:1;padding:6px;min-width:30px;background:var(--rail)}
 .contact-layout .contact-book>button{margin-bottom:8px;width:100%;height:32px;background:transparent}
 .contact-tabs{display:flex;flex-direction:column;gap:6px;min-width:0}
 .contact-tabs>button{width:100%;justify-content:space-between;font-size:14px;padding-inline:6px}
@@ -105,7 +105,7 @@ dialog.book-window[open]{display:flex;flex-direction:column}
   .contact-layout .contact-controls button{flex-shrink:0}
   .contact-facts>div{padding:5px 0;min-height:32px}
 }
-.contact-layout .contact-book .contact-finder button[aria-label]{width:32px;font-size:21px;padding:4px}
+.contact-layout .contact-book .contact-finder>.contact-menu-trigger[aria-label]{width:32px;height:32px;flex:none;padding:4px}
 .contact-layout .contact-controls>.actions button{white-space:nowrap}
 .contact-layout .profile-folder{margin:8px 4px;display:block;overflow-wrap:anywhere}
 .contact-layout .contact-workspace{min-width:0}
@@ -186,7 +186,7 @@ main:has(> .contact-layout)>:not(.contact-layout){flex-shrink:0}
   .shell:has(> main>.contact-layout){display:flex;flex-direction:column;height:100dvh;min-height:0}
 }
 @media(max-width:760px){
-  .contact-layout .contact-workspace{grid-template-rows:40% minmax(0,1fr);min-height:390px}
+  .contact-layout .contact-workspace{grid-template-rows:auto minmax(210px,1fr);min-height:390px}
 }
 .contact-layout .contact-content{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}
 .contact-layout .contact-content>.contact-workspace{display:block;min-height:0}
@@ -260,18 +260,18 @@ main:has(> .contact-layout)>:not(.contact-layout){flex-shrink:0}
 .contact-identity strong{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:25vw}
 .contact-layout.card .contact-controls{overflow:visible;flex-wrap:nowrap;z-index:5}
 .contact-layout.card .contact-controls>.actions{margin-left:auto}
-.contact-layout.card .contact-controls>.contact-menu:not([hidden]){
-  position:absolute;right:8px;top:calc(100% - 2px);width:min(245px,calc(100% - 16px));
+.contact-layout.card .contact-finder>.contact-menu:not([hidden]){
+  position:absolute;right:0;top:calc(50% + 20px);width:min(245px,100%);z-index:6;
   max-height:min(65dvh, 520px);overflow:auto;overscroll-behavior:contain;background:var(--card);color:var(--ink);padding:6px;
   border:1px solid var(--rail);border-radius:12px;box-shadow:var(--menu-shadow);
   display:flex;flex-direction:column;align-items:stretch;gap:2px
 }
-.contact-layout.card .contact-controls .contact-menu :is(.book-tools,.book-send-actions){display:contents}
-.contact-layout.card .contact-controls .contact-menu button{
+.contact-layout.card .contact-finder .contact-menu :is(.book-tools,.book-send-actions){display:contents}
+.contact-layout.card .contact-finder .contact-menu button{
   color:var(--ink);border:none;background:transparent;justify-content:flex-start;width:100%;min-height:38px;height:auto;padding:7px 12px;font-size:14px;white-space:normal;text-align:left;line-height:1.45
 }
-.contact-layout.card .contact-controls .contact-menu button:hover{background:var(--rail)}
-.contact-layout .contact-controls>.contact-menu[hidden]{display:none}
+.contact-layout.card .contact-finder .contact-menu button:hover{background:var(--rail)}
+.contact-layout .contact-finder>.contact-menu[hidden]{display:none}
 @media(max-width:600px){
   .contact-layout.card .contact-controls>.actions select{max-width:33vw}
   .contact-layout .contact-identity{margin-right:0;gap:5px}
@@ -283,10 +283,10 @@ main:has(> .contact-layout)>:not(.contact-layout){flex-shrink:0}
 .contact-layout .contact-controls h2{opacity:.88}
 .contact-layout .contact-tabs>div>button{display:flex;gap:6px;align-items:center;justify-content:center}
 .contact-tabs .directory-count{font-size:13px;font-variant-numeric:tabular-nums;line-height:1;color:inherit}
-.contact-layout .contact-controls .contact-menu details{padding:7px 12px;font-size:13px;line-height:1.55}
-.contact-layout .contact-controls .contact-menu summary{padding:0;cursor:pointer;font-weight:500}
-.contact-layout .contact-controls .contact-menu details[open] summary{margin-bottom:8px}
-.contact-layout .contact-controls .contact-menu details small{display:block;margin-top:6px;color:var(--dim)}
+.contact-layout .contact-finder .contact-menu details{padding:7px 12px;font-size:13px;line-height:1.55}
+.contact-layout .contact-finder .contact-menu summary{padding:0;cursor:pointer;font-weight:500}
+.contact-layout .contact-finder .contact-menu details[open] summary{margin-bottom:8px}
+.contact-layout .contact-finder .contact-menu details small{display:block;margin-top:6px;color:var(--dim)}
 
 /* Keep the table scrollable while the manager's controls stay reachable. */
 dialog.book-window.console-panel .book-columns {flex: 1; min-height: 0}
@@ -321,7 +321,7 @@ dialog.book-window.console-panel .book-columns {flex: 1; min-height: 0}
   .book-window.console-panel .book-record:nth-child(n+2) > span:nth-child(2) {padding-left:25px;color:var(--dim)}
 }
 .contact-menu .directory-menu-label{border-top:1px solid var(--rail);padding:8px 12px 3px;color:var(--dim);font-size:12px}
-.contact-layout.card .contact-controls .contact-menu button:disabled{opacity:1;color:var(--dim);background:var(--rail)}
+.contact-layout.card .contact-finder .contact-menu button:disabled{opacity:1;color:var(--dim);background:var(--rail)}
 .push-picker {margin-top:14px}
 .push-picker .book-send-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .push-picker .push-targets{max-height:36dvh;overflow:auto;overscroll-behavior:contain}
@@ -342,4 +342,10 @@ dialog.book-window > .book-manager-tools {
 @media(max-width:520px){
   dialog.book-window > .book-manager-tools {padding:6px 10px;gap:6px}
   .book-manager-tools > button {padding-inline:8px;font-size:13px}
+}
+
+.contact-layout .folder-toggle small{flex:none;font-weight:400;font-variant-numeric:tabular-nums}
+@media(max-width:760px){
+  .contact-layout.card .contact-book{overflow:visible}
+  .contact-layout.card .contact-tree{flex:0 1 auto;min-height:0;max-height:24dvh}
 }

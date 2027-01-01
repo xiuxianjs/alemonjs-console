@@ -19,6 +19,8 @@ import {
 import { useFormatGrid, wholeRow } from './FormatGrid';
 import {
   Plus,
+  Pencil,
+  Trash2,
   X,
   GripVertical,
   SquareMousePointer,
@@ -49,7 +51,7 @@ import './studio.scss';
 import { ImageFields, ImagePreview, useImageDrafts, type DisplaySize } from './ImageFields';
 import { type MemberSource, MdFields, MdView, mdTools, mdPart } from './Markdown';
 import { Button } from '@/components/ui/button';
-import { useRef, useState, useLayoutEffect, useMemo } from 'preact/hooks';
+import { useRef, useState, useEffect, useLayoutEffect, useMemo } from 'preact/hooks';
 import type { Samples } from './CanvasPreview';
 import { Dialog, useConsole } from './shared';
 import { Designer, template } from './Designer';
@@ -86,47 +88,60 @@ export function BlockList(props: EditorProps) {
   const ask = useConfirm();
   const [editing, open] = useState<number>();
   const [seed, seedWith] = useState<ReplyBlock>();
-  const quick = props.formats && props.timer && props.formats.types.includes('text') &&
-    (blocks.length === 0 || (blocks.length===1 && blocks[0].type==='text' && Object.keys(blocks[0]).every(k=>k==='type'||k==='text')));
-  const quickTools=[['image',ImageIcon],['link',Link2],['markdown',FileText],['buttons',MousePointerClick]] as const;
+  const insertTools=[['image',ImageIcon],['link',Link2],['markdown',FileText],['buttons',MousePointerClick]] as const;
   const [source, drag] = useState<number>();
   const list = splitBubbles(blocks);
   const other = list.filter((_, index) => index !== editing).flat();
-  const save = (next: ReplyBlock[][]) => setBlocks(joinBubbles(next));
+  const rows = useRef<HTMLOListElement>(null);
+  const reveal = useRef<number>();
+  const [notice, report] = useState('');
+  useEffect(() => {
+    if (!notice) return;
+    const timeout = window.setTimeout(() => report(''), 4000);
+    return () => window.clearTimeout(timeout);
+  }, [notice]);
+  // Scroll just this list. Opening or applying a designer must not move the page.
+  useLayoutEffect(() => {
+    const el = rows.current;
+    const index = reveal.current;
+    if (!el || index === undefined || editing !== undefined) return;
+    reveal.current = undefined;
+    const row = el.children[index];
+    if (!row) return;
+    const item = row.getBoundingClientRect();
+    const bounds = el.getBoundingClientRect();
+    if (item.top < bounds.top || item.bottom > bounds.bottom) el.scrollTop += item.top - bounds.top;
+  }, [blocks, editing]);
+  const save = (next: ReplyBlock[][], index?: number) => {
+    report('');
+    reveal.current = index;
+    setBlocks(joinBubbles(next));
+  };
   function move(index: number, to: number) {
     if (index === to) return;
     const next = list.slice();
     next.splice(to, 0, ...next.splice(index, 1));
-    save(next);
+    save(next, to);
   }
   return (
     <section className='bubble-list' data-compact={props.compact} aria-label='气泡列表'>
       <div className='row'>
         <b>气泡列表</b>
-        <Button size='sm' disabled={busy || blocks.length >= 16} onClick={() => open(list.length)}>
+        <Button size='sm' aria-haspopup="dialog" disabled={busy || blocks.length >= 16} onClick={() => open(list.length)}>
           新增气泡
         </Button>
       </div>
-      <MessageClipboard {...props} />
+      <MessageClipboard {...props} onNotice={report} compact={props.compact || !props.timer} />
       {props.formats && props.timer && <div className="push-write">
         <div className="push-shortcuts">
-          {quickTools.map(([kind,Icon])=>props.formats?.types.includes(kind) && <Button key={kind} type="button" variant="ghost" size="icon"
+          {insertTools.map(([kind,Icon])=>props.formats?.types.includes(kind) && <Button key={kind} type="button" variant="ghost" size="icon"
             aria-label={'插入'+names[kind]} title={'插入'+names[kind]} disabled={busy || blocks.length>=16}
             onClick={()=>{seedWith(kind==='image'?{type:'image',image:''}:newElement(kind));open(list.length)}}>
             <Icon size={17}/></Button>)}
-          {list.length>0&&<Button variant="link" size="sm" disabled={busy} onClick={()=>open(0)}>气泡设计器</Button>}
-          {quick && !props.compact && list.length>0 && <Button variant="destructive" size="sm" disabled={busy} onClick={async()=>{
-            if(await ask({title:'移除气泡 1？',description:'将清空推送正文。',action:'移除',destructive:true}))save([]);
-          }}>移除</Button>}
         </div>
-        {quick && <Textarea aria-label="推送正文" placeholder="输入要发送的消息…" rows={4} disabled={busy}
-          value={blocks[0]?.type==='text'?blocks[0].text:''}
-          onInput={e=>setBlocks(e.currentTarget.value?[{type:'text',text:e.currentTarget.value}]:[])}/>}
       </div>}
-      {quick && blocks.length>0 && !props.compact && <div className="actions"><BubbleActions group={blocks} index={1}/></div>}
-      {quick ? null : list.length > 0 ? (
-        <ol>
-          {list.map((group, index) => (
+      <ol ref={rows} className="bubble-rows" aria-label="按发送顺序排列的气泡">
+        {list.map((group, index) => (
             <li
               key={index}
               onDragOver={(e) => {
@@ -141,8 +156,8 @@ export function BlockList(props: EditorProps) {
             >
               <div className='row'>
                 <b
-                  draggable={!busy}
-                  title='拖动调整发送顺序'
+                  draggable={!busy && list.length > 1}
+                  title={list.length > 1 ? '拖动调整发送顺序' : undefined}
                   onDragStart={(e) => {
                     if (!e.dataTransfer) return;
                     e.dataTransfer.setData('application/x-alemon-bubble', String(index));
@@ -150,10 +165,10 @@ export function BlockList(props: EditorProps) {
                   }}
                   onDragEnd={() => drag(undefined)}
                 >
-                  ⠿　气泡 {index + 1}
+                  <GripVertical size={14} aria-hidden='true' /> 气泡 {index + 1}
                 </b>
                 <div className='actions'>
-                  <BubbleActions group={group} index={index+1}/>
+                  <BubbleActions group={group} index={index+1} onNotice={report}/>
                   <ButtonGroup label={'气泡 ' + (index + 1) + ' 发送顺序'}>
                     <Button size='sm' aria-label='上移气泡' disabled={busy || !index} onClick={() => move(index, index - 1)}>
                       ↑
@@ -162,18 +177,20 @@ export function BlockList(props: EditorProps) {
                       ↓
                     </Button>
                   </ButtonGroup>
-                  <Button size='sm' disabled={busy} onClick={() => open(index)}>
-                    编辑气泡
+                  <Button size='sm' disabled={busy} aria-haspopup='dialog' title="编辑气泡" aria-label="编辑气泡" onClick={() => open(index)}>
+                    <Pencil className="bubble-action-icon" size={16} aria-hidden="true" />编辑气泡
                   </Button>
                   <Button
                     size='sm'
                     variant='destructive'
+                    title="移除气泡"
+                    aria-label="移除"
                     disabled={busy}
                     onClick={async () => {
                       if (
                         await ask({
                           title: '移除气泡 ' + (index + 1) + '？',
-                          description: '其他气泡的内容将保留。',
+                          description: list.length === 1 ? '移除后消息内容将清空。' : '其他气泡的内容将保留。',
                           action: '移除',
                           destructive: true
                         })
@@ -181,7 +198,7 @@ export function BlockList(props: EditorProps) {
                         save(list.filter((_, i) => i !== index));
                     }}
                   >
-                    移除
+                    <Trash2 className="bubble-action-icon" size={16} aria-hidden="true" />移除
                   </Button>
                 </div>
               </div>
@@ -197,11 +214,8 @@ export function BlockList(props: EditorProps) {
               </div>
             </li>
           ))}
-        </ol>
-      ) : (
-        <small>暂无气泡</small>
-      )}
-      {blocks.length >= 16 ? <small>已用满 16 个积木</small> : list.length > 1 && <small>按列表顺序逐条发送</small>}
+      </ol>
+      <small className="bubble-count" role="status" title={notice || undefined}>{notice || (blocks.length >= 16 ? '已用满 16 个积木' : list.length ? '按列表顺序逐条发送' : '暂无气泡，点击「新增气泡」开始编辑')}</small>
       {editing !== undefined && (
         <BubbleDesigner
           {...props}
@@ -213,7 +227,7 @@ export function BlockList(props: EditorProps) {
           setBlocks={(next) => {
             const updated = list.slice();
             updated.splice(editing, 1, ...splitBubbles(next));
-            save(updated);
+            save(updated, editing);
           }}
           close={() => {seedWith(undefined);open(undefined)}}
         />
@@ -249,7 +263,7 @@ function BubbleDesigner({
   type Snapshot = { extra: ReplyBlock[][]; blocks: ReplyBlock[]; index: number; child?: number; panel: string };
   const [past, remember] = useState<Snapshot[]>([]);
   const [future, redo] = useState<Snapshot[]>([]);
-  const [panel, showPanel] = useState('layers');
+  const [panel, showPanel] = useState(initial[0]?.type === 'text' ? 'properties' : 'layers');
   const [inline, editText] = useState<number>();
   const [zoom, scale] = useState(100);
   const editor = useRef<HTMLTextAreaElement>(null);

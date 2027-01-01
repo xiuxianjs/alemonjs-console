@@ -1,3 +1,4 @@
+import { DetailView } from '@/components/ui/detail-view';
 import { invalidateRoomPreview } from '@/api/viewReads';
 import { useRef, useState } from 'preact/hooks';
 import { admin } from '@/api/console';
@@ -49,8 +50,7 @@ export function MemberActions({room, bot, user, name, role}: Props) {
       wait(false);
     }
   }
-  return <details className="qq-member-actions">
-    <summary>管理成员</summary>
+  return <DetailView title="管理成员"><div className="qq-member-actions">
     <fieldset disabled={busy || done}>
       {!isAdmin && available('mute') && <>
         <select aria-label="禁言时长" value={seconds} onChange={e=>duration(Number(e.currentTarget.value))}>
@@ -67,5 +67,5 @@ export function MemberActions({room, bot, user, name, role}: Props) {
       {!isAdmin && available('kick') && <Button variant="destructive" onClick={()=>perform('kick','移出群聊')}>移出群聊</Button>}
     </fieldset>
     {status && <p role="status">{status}</p>}
-  </details>;
+  </div></DetailView>;
 }

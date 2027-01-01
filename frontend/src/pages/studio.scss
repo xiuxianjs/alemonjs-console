@@ -959,3 +959,45 @@
     margin: 0;
   }
 }
+
+// Keep the editor and its footer in place when bubbles are added or removed.
+.bubble-list > .bubble-rows {
+  height: clamp(128px, 25dvh, 256px);
+  align-content: start;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  container-type: inline-size;
+  clear: both;
+}
+.bubble-list > .bubble-rows > li > .row > b[draggable='false'] { cursor: default; }
+.bubble-list > .bubble-count { display: block; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--dim); }
+.bubble-list > .bubble-rows:empty {
+  border: 1px dashed var(--rail);
+  border-radius: 10px;
+}
+.bubble-rows > li > .row > b {
+  display:inline-flex;
+  align-items:center;
+  white-space:nowrap;
+  gap:4px;
+}
+.bubble-list .bubble-rows .actions .bubble-action-icon { display:none; }
+@container (max-width: 510px) {
+  .bubble-list .bubble-rows > li { padding:8px; gap:6px; }
+  .bubble-list .bubble-rows > li > .row { gap:4px; }
+  .bubble-list .bubble-rows > li > .row > b { font-size:12px; }
+  .bubble-list .bubble-rows > li > .row > .actions { gap:2px; }
+  .bubble-list .bubble-rows > li > .row > .actions button {
+    padding:0;
+    width:30px;
+    min-width:30px;
+    height:32px;
+  }
+  .bubble-list .bubble-rows > li > .row > .actions button:has(.bubble-action-icon) {
+    font-size:0;
+    gap:0;
+  }
+  .bubble-list .bubble-rows .actions .bubble-action-icon { display:block; }
+  .bubble-list .bubble-rows > li > .bubble-body { padding:8px 12px; }
+}

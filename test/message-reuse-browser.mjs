@@ -62,7 +62,7 @@ try {
     await click('替换当前消息');
     await click('替换消息');
     await page.getByText(/已填入 2 个气泡/).waitFor();
-    await click('气泡设计器');
+    await page.getByRole('button',{name:'编辑气泡',exact:true}).first().click();
     await click('选择模板',page.locator('.bubble-designer'));
     await click('使用全部 · 1 个气泡');
     const reuse=page.getByRole('dialog',{name:'复用气泡'});
@@ -70,7 +70,7 @@ try {
     await click('关闭',reuse);
     await click('取消',page.locator('.bubble-designer'));
     await page.setViewportSize({width:320,height:720});
-    await click('气泡设计器');
+    await page.getByRole('button',{name:'编辑气泡',exact:true}).first().click();
     await click('粘贴配置',page.locator('.bubble-designer'));
     await paste(blocks);
     assert.ok(await page.getByRole('dialog',{name:'复用气泡'}).evaluate(el=>el.scrollWidth<=el.clientWidth+1));
@@ -90,6 +90,7 @@ try {
     await click('替换当前消息');
     await page.locator('.message-reuse [role=status]').waitFor();
     assert.equal(await page.getByRole('button',{name:'替换消息'}).count(),0);
+    await page.keyboard.press('Escape');
     await click('选择模板');
     await click('删除模板');
     await click('删除模板',page.getByRole('alertdialog'));

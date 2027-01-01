@@ -1,8 +1,8 @@
 import { invalidMention } from '@/contracts/bubbles';
 import { problem, summary } from './FormatFields';
 import { useChanged } from './drafts';
-import { Collapsible } from '@/components/ui/collapsible';
-import { Textarea } from '@/components/ui/textarea';
+import { DetailView } from '@/components/ui/detail-view';
+import { splitBubbles } from '@/contracts/bubbles';
 import { NativeSelect } from '@/components/ui/native-select';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -68,7 +68,7 @@ export function ResultSample({ title, example, value, change }: { title: string;
           </label>
         ))}
       </div>
-      <Collapsible label={<>原始数据</>}>{raw}</Collapsible>
+      <DetailView title="原始数据">{raw}</DetailView>
     </div>
   );
 }
@@ -95,11 +95,14 @@ function variables(state: State, { input, examples, previous, trigger }: DraftDa
   add('time.date', '日期', new Date(input.date).toLocaleDateString('zh-CN'));
   return Array.from(list.values());
 }
+function messageBlocks(node: Send): ReplyBlock[] {
+  return node.blocks ?? (node.text ? [{ type: 'text', text: node.text }] : []);
+}
 function Compose({ node, context, apply, close }: { node: Send; context: DraftData; apply: (v: Send) => void; close: () => void }) {
   const console = useConsole();
   const { input } = context;
   const choices = variables(console.state, context);
-  const [blocks, set] = useState<ReplyBlock[]>(node.blocks ?? [{ type: 'text', text: node.text ?? '' }]);
+  const [blocks, set] = useState<ReplyBlock[]>(() => messageBlocks(node));
   const [values, sample] = useState<Samples>(() => ({
     ...Object.fromEntries(choices.map(v => [v.key, v.example])),
     'bot.id': input.botId
@@ -136,25 +139,16 @@ function Compose({ node, context, apply, close }: { node: Send; context: DraftDa
 }
 export function FlowMessage({ node, context, apply }: { node: Send; context: DraftData; apply: (v: Send) => void }) {
   const [editing, edit] = useState(false);
+  const bubbles = splitBubbles(messageBlocks(node));
   return (
     <>
-      {node.blocks ? (
-        <div className='wfParts'>
-          {node.blocks.map((b, i) => (
-            <span key={i}>{summary(b)}</span>
-          ))}
-        </div>
-      ) : (
-        <Textarea
-          aria-label='发送内容'
-          rows={2}
-          placeholder='输入消息，可使用 {{result}}'
-          value={node.text ?? ''}
-          onInput={e => apply({ ...node, text: e.currentTarget.value })}
-        />
-      )}
-      <Button variant='secondary' className='designCall' onClick={() => edit(true)}>
-        编辑图文{node.blocks ? ' · ' + node.blocks.length + ' 块' : ''} ↗
+      <div className="wfParts" aria-label="发送内容">
+        {bubbles.length ? bubbles.map((bubble, i) => (
+          <span key={i}>{bubble.map(summary).join(' ')}</span>
+        )) : <span>暂无气泡</span>}
+      </div>
+      <Button variant="secondary" className="designCall" aria-haspopup="dialog" onClick={() => edit(true)}>
+        编辑图文 · {bubbles.length} 个气泡
       </Button>
       {editing && <Compose node={node} context={context} apply={apply} close={() => edit(false)} />}
     </>

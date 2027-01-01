@@ -1,3 +1,6 @@
+import { DialogContent } from '@/components/ui/dialog';
+import { DetailView } from '@/components/ui/detail-view';
+import { WindowRows, More, appendRows } from '@/components/ui/continuous';
 import { Loading } from '@/components/ui/skeleton';
 import {Pane} from './Client';
 import { DialogSurface } from '@/components/ui/dialog';
@@ -19,7 +22,6 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
 import { NativeSelect } from '@/components/ui/native-select';
-import { Pagination } from '@/components/ui/pagination';
 import { Badge } from '@/components/ui/badge';
 import { Empty } from '@/components/ui/empty';
 import { useConfirm } from '@/components/ui/alert-dialog';
@@ -77,9 +79,13 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
 }) {
   const { sessionId, can: permitted, cardViews, state: panel, save: refreshPanel } = useConsole(),
     ask = useConfirm();
+  const [switching, switchRoom] = useState(false);
+  const [validation, editValidation] = useState<Rules>();
+  const [prompt, selectPrompt] = useState(0);
   const [groups, setGroups] = useState<Room[]>([]),
     [target, choose] = useState<Group | undefined>(initialGroup),
     [manual, fill] = useState<Group>({...initial,...inboxAccount});
+  useEffect(()=>{switchRoom(false);editValidation(undefined);},[target?.groupId,target?.botId,target?.platform]);
   const [tab, select] = useState(initialTab),
     [page, go] = useState(0),
     [revision, reload] = useState(0);
@@ -94,7 +100,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
   const [search, find] = useState(''),
     [state, filter] = useState(''),
     [verifyId, identify] = useState('');
-  const queryKey = JSON.stringify([target && label(target), tab, state, page]);
+  const queryKey = JSON.stringify([target && label(target), tab, state]);
   const matching = recordKey === queryKey;
   const [capRevision, refreshCapabilities] = useState(0);
   const [checking, check] = useState(false);
@@ -170,6 +176,8 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
     });
     const body = await res.json();
     if (!res.ok) throw Error(body.message || '操作失败');
+    if (method === 'knownGroups' && inboxAccount)
+      return body.data.filter((g: Room) => g.platform === inboxAccount.platform && String(g.botId) === inboxAccount.botId);
     return body.data;
   }
   useEffect(() => {
@@ -177,7 +185,6 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
     request<Room[]>('knownGroups', {})
       .then((arr) => {
         if (live) {
-          if (inboxAccount) arr = arr.filter(g => g.platform === inboxAccount.platform && String(g.botId) === inboxAccount.botId);
           setGroups(arr);
           choose(current => current ?? arr[0]);
         }
@@ -209,12 +216,12 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
           set(data.rules);
         } else {
           setRecordKey(queryKey);
-          list(data);
+          list(old=>({...data,items:appendRows(old?.items,data.items,page*20)}));
         }
       })
       .catch((e) => {
         if (live) {
-          list(undefined);
+          if (!page) list(undefined);
           set(undefined);
           snapshot(undefined);
           notify(String(e));
@@ -236,8 +243,9 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
       if (refresh) {
         refreshCapabilities(n => n + 1);
         request<Room[]>('knownGroups', {})
-          .then(arr => setGroups(inboxAccount ? arr.filter(row => row.platform === inboxAccount.platform && String(row.botId) === inboxAccount.botId) : arr))
+          .then(setGroups)
           .catch((e) => notify(String(e)));
+        go(0);
         reload(n => n + 1);
         return;
       }
@@ -394,7 +402,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
     <div className="stack group-workspace">
       {target && !requestsOnly && !chatClose && <h2 className="section-heading">{currentSection?.title || tabs[tab]}</h2>}
       <Card>
-        <div className='row'>
+        <div className='room-heading'>
           <div className='min-w-0'>
             <h2 className='break-all'>{active?.name || target?.groupId || (requestsOnly ? '选择群聊查看入群申请' : '选择管理群聊')}</h2>
             <small className='break-all'>
@@ -402,6 +410,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
               {groups.length} 个已知群 · {active?.pending || 0} 条待审
             </small>
           </div>
+          {!chatClose && <Button disabled={busy} variant="outline" aria-haspopup="dialog" onClick={()=>switchRoom(true)}>切换群聊</Button>}
           {back && <Button variant='outline' disabled={busy} onClick={back}>返回群列表</Button>}
           {target && (
             <Button disabled={busy || checking || loading} onClick={() => move(target, tab, true)}>
@@ -410,13 +419,12 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
           )}
         </div>
         <fieldset disabled={busy} className='grid min-w-0 gap-3 mt-3 border-0 m-0 p-0'>
-          {!chatClose && <details open={!initialGroup}>
-            <summary>切换群聊</summary>
+          {switching && <DialogContent title="切换群聊" close={()=>switchRoom(false)}>
           {groups.length > 0 && (
             <div className='grid gap-2 sm:grid-cols-2 min-w-0'>
               <Input
                 aria-label='搜索群聊'
-                placeholder='搜索群名、群 ID、机器人或平台'
+                placeholder='搜索群名或群 ID'
                 value={search}
                 onInput={(e) => find(e.currentTarget.value)}
               />
@@ -426,7 +434,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
                 value={matched.findIndex((g) => target && label(g) === label(target))}
                 onChange={(e) => {
                   const g = matched[Number(e.currentTarget.value)];
-                  if (g) move(g, tab);
+                  if (g) { switchRoom(false); move(g, tab); }
                 }}
               >
                 <option value='-1' disabled>
@@ -442,21 +450,16 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
               </NativeSelect>
             </div>
           )}
-          <details open={!groups.length}>
-            <summary>手动指定群聊</summary>
-            <div className='grid gap-2 sm:grid-cols-3 mt-3'>
-              {(['platform', 'botId', 'groupId'] as const).map((key, i) => (
-                <label key={key}>
-                  {['平台标识', '机器人 ID', '群 ID'][i]}
-                  <Input disabled={!!inboxAccount && key !== "groupId"} value={manual[key]} onInput={(e) => fill({ ...manual, [key]: e.currentTarget.value.trim() })} />
-                </label>
-              ))}
+
+            <div className='grid gap-2 mt-3'>
+              <label>群 ID
+                <Input value={manual.groupId} onInput={e => fill({ ...manual, groupId: e.currentTarget.value.trim() })} />
+              </label>
             </div>
-            <Button className='mt-3' disabled={!manual.platform || !manual.botId || !manual.groupId} onClick={() => move(manual, requestsOnly ? 1 : 0)}>
+            <Button className='mt-3' disabled={!manual.platform || !manual.botId || !manual.groupId} onClick={() => {switchRoom(false); move(manual, requestsOnly ? 1 : 0);}}>
               载入群聊
             </Button>
-          </details>
-          </details>}
+          </DialogContent>}
           {caps && (
             <div className='flex flex-wrap items-center gap-2 text-sm'>
               <strong>{caps.protocol}</strong>
@@ -490,10 +493,9 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
                       onClick={() => move(target, i)}>{tabs[i]}</Button>
                   ))}
                   {currentSection.ids.includes(10) && (
-                    <details open={tab === 10}>
-                      <summary>高级设置</summary>
+                    <>
                       <Button variant='outline' onClick={() => move(target, 10)}>旧版迁移</Button>
-                    </details>
+                    </>
                   )}
                 </div>
               )}
@@ -581,21 +583,18 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
                         </div>
                       </div>
                       {can('buttons') && toggle('muteDuring', '按钮题送达后临时禁言，已有禁言或状态未知时跳过')}
-                      <details>
-                        <summary>自定义验证消息</summary>
+                      <Button variant="outline" aria-haspopup="dialog" onClick={()=>editValidation({...draft})}>自定义验证消息</Button>
+                      {validation && <DialogContent title="自定义验证消息" close={()=>editValidation(undefined)}>
+                        <NativeSelect aria-label="验证阶段" value={prompt} onChange={e=>selectPrompt(Number(e.currentTarget.value))}>
+                          {['验证题','验证成功','即将超时','超时移出后','答错移出后'].map((title,i)=><option key={i} value={i}>{title}</option>)}
+                        </NativeSelect>
                         <small>留空使用默认行为。支持 {'{user} {id} {group} {answer} {time} {left} {remaining}'}。</small>
-                        {(['choicePrompt', 'successText', 'remindText', 'timeoutText', 'failKickText'] as const).map((key, i) => (
-                          <label className='block my-2'>
-                            {['验证题', '验证成功', '即将超时', '超时移出后', '答错移出后'][i]}
-                            <Textarea
-                              rows={2}
-                              maxLength={500}
-                              value={draft[key]}
-                              onInput={(e) => set({ ...draft, [key]: e.currentTarget.value })}
-                            />
-                          </label>
+                        {(['choicePrompt', 'successText', 'remindText', 'timeoutText', 'failKickText'] as const).map((key,i)=>i===prompt && (
+                          <Textarea key={key} aria-label="验证消息" rows={4} maxLength={500}
+                            value={validation[key]} onInput={e=>editValidation({...validation,[key]:e.currentTarget.value})}/>
                         ))}
-                      </details>
+                        <Button variant="default" onClick={()=>{set(validation);editValidation(undefined);}}>应用到草稿</Button>
+                      </DialogContent>}
                       <label>
                         超时或次数用尽
                         <NativeSelect value={draft.penalty} onChange={(e) => set({ ...draft, penalty: e.currentTarget.value })}>
@@ -679,15 +678,17 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
               )}
             </div>
           </Card>
-          <GroupDiagnosis target={target} />
           <ReplyWarnings state={panel} groups={groupReplies([draft])} rules={[]} />
           <div className='row footer saveBar'>
             <small>{dirty ? '有未保存的修改' : '已读取版本 ' + saved?.revision}</small>
-            <Allowed action='groups.updateGroupRules'>
-              <Button variant='default' disabled={!dirty} onClick={save}>
-                保存分群配置
-              </Button>
-            </Allowed>
+            <div className='actions'>
+              <GroupDiagnosis target={target} />
+              <Allowed action='groups.updateGroupRules'>
+                <Button variant='default' disabled={!dirty} onClick={save}>
+                  保存分群配置
+                </Button>
+              </Allowed>
+            </div>
           </div>
         </fieldset>
       )}
@@ -748,10 +749,9 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
         />
       )}
       {target && tab === 9 && visible(8) && (
-        <details key={label(target) + revision}>
-          <summary>手动发送群消息</summary>
+        <DetailView title="手动发送群消息" key={label(target) + revision}>
           <GroupInsights approval={!!feature('approval')} group={target} tab={8} request={request} wait={wait} busy={busy} />
-        </details>
+        </DetailView>
       )}
       {target && visible(tab) && [6, 7, 12].includes(tab) && (
         <GroupInsights
@@ -837,7 +837,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
           )}
           {!matching && <Loading>正在读取记录…</Loading>}
           {matching && !records.items.length && <Empty>本群暂无记录</Empty>}
-          {matching && records.items.map((r) => (
+          {matching && <WindowRows scope={"GroupAdminrecords.items:"+(queryKey)} estimate={90} rows={records.items} render={(r) => (
             <div key={r.id} className='py-4 border-b break-words'>
               <div className='row'>
                 <b>
@@ -881,8 +881,8 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
                   </div>
                 )}
             </div>
-          ))}
-          <Pagination page={page} pages={Math.ceil(records.total / 20)} onChange={go} />
+          )}/>}
+          {matching && (page+1)*20<records.total && records.items.length>page*20 && <More token={page} paused={busy||loading} load={()=>go(page+1)}/>}
         </Card>
       )}
     </div>
@@ -961,7 +961,8 @@ function MemberTools({
     report(execute ? r.items.map((x) => x.userId + ' ' + (states[x.state] || x.state)).join(' · ') : '已取消清理');
   }
   async function read(after = '') {
-    list(await request<Blocked>('listPlatformBlacklist', { ...group, after }));
+    const batch=await request<Blocked>('listPlatformBlacklist', { ...group, after });
+    list(old=>({...batch,items:appendRows(old?.items,batch.items,after ? old?.items.length??0 : 0,x=>x.userId)}));
   }
   async function act(userId: string, ban: boolean) {
     const title = ban ? '移出并加入 QQ 黑名单' : '解除 QQ 平台拉黑';
@@ -1055,13 +1056,13 @@ function MemberTools({
               <Button onClick={() => run(() => read())}>读取平台名单</Button>
             </div>
             {blocked && !blocked.items.length && <Empty>平台黑名单为空</Empty>}
-            {blocked?.items.map((x) => (
+            {<WindowRows scope="GroupAdminblocked?.items" estimate={70} rows={blocked?.items ?? []} render={(x) => (
               <div key={x.userId} className='break-all'>
                 {x.name} · {x.userId} {x.bannedAt}{' '}
                 {platformAccess('unban') && <Button onClick={() => run(() => act(x.userId, false))}>解除拉黑</Button>}
               </div>
-            ))}
-            {blocked?.next && <Button onClick={() => run(() => read(blocked.next))}>下一页</Button>}
+            )}/>}
+            {blocked?.next && <More token={blocked.next} paused={busy} load={()=>run(()=>read(blocked.next))}/>}
           </>
         )}
         {status && (
@@ -1138,10 +1139,11 @@ function GroupInsights({
   },[tab]);
   async function rank(isInactive: boolean, index = 0) {
     rankingRequested.current=true;
-    list(undefined);
+    if(!index) list(undefined);
     mode(isInactive);
     go(index);
-    list(await request<Speakers>('listSpeakers', { ...group, days, inactive: isInactive, offset: index * 20, limit: 20 }));
+    const batch=await request<Speakers>('listSpeakers', { ...group, days, inactive: isInactive, offset: index * 20, limit: 20 });
+    list(old=>({...batch,items:appendRows(old?.items,batch.items,index*20)}));
   }
   async function nick(userId: string) {
     fill(userId);
@@ -1253,12 +1255,12 @@ function GroupInsights({
                   {inactive ? '潜水榜' : '发言榜'} · {data.total} 人
                 </h3>
                 {!data.enabled && <small>统计已暂停</small>}
-                {data.items.map((x, i) => (
+                {<WindowRows scope={"speakers"+inactive+days} rows={data.items} render={(x,i)=>(
                   <div className='row border-b py-2 break-all speaker-row' key={x.userId}>
                     <meter min={0} max={Math.max(1,...data.items.map(item=>item.messages))} value={x.messages} aria-label={x.name+' 发言次数'}/>
                     <div>
                       <b>
-                        {page * 20 + i + 1}. {x.name} · {x.messages} 次
+                        {i + 1}. {x.name} · {x.messages} 次
                       </b>
                       <p>
                         {x.userId} · {new Date(x.lastSeen).toLocaleString()}
@@ -1268,8 +1270,8 @@ function GroupInsights({
                       <Button onClick={() => run(() => nick(x.userId))}>查昵称</Button>
                     </Allowed>
                   </div>
-                ))}
-                <Pagination page={page} pages={Math.ceil(data.total / 20)} onChange={(n) => run(() => rank(inactive, n))} />
+                )}/>}
+                {(page+1)*20<data.total && data.items.length>page*20 && <More token={page} paused={busy} load={()=>run(()=>rank(inactive,page+1))}/>}
               </>
             )}
           </>

@@ -1,3 +1,4 @@
+import { selectRobot } from './select-robot.mjs';
 import assert from 'node:assert/strict';
 import { instance } from './instance.mjs';
 import { withChrome } from './chrome.mjs';
@@ -23,7 +24,7 @@ try {
     assert.ok((await page.request.post(new URL('/api/console/auth-login',app.url).href,{data:{method:'password',value:app.password}})).ok());
     await page.goto(app.url);
     await page.locator('nav .links').getByText('聊天室',{exact:true}).click();
-    await page.getByLabel('选择机器人',{exact:true}).selectOption(key);
+    await selectRobot(page,key);
     await page.getByRole('complementary',{name:'当前页会话'}).getByText('频道会话',{exact:true}).click();
     await page.getByRole('button',{name:'气泡设计器',exact:true}).click();
     const dialog = page.getByRole('dialog',{name:'发送群消息',exact:true});
@@ -41,7 +42,7 @@ try {
     assert.equal(sent.group,'777');
     assert.equal(sent.guildId,'19');
     assert.equal(sent.channel,true);
-    await page.getByLabel('选择机器人',{exact:true}).selectOption(qqKey);
+    await selectRobot(page,qqKey);
     for (const [scope,name,label,expected] of qqScopes) {
       const list = page.getByRole('complementary',{name:'当前页会话'});
       await list.getByText(name,{exact:true}).click();
