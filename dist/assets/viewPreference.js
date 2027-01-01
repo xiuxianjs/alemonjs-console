@@ -1,0 +1,1 @@
+import{d as t}from"./input.js";function n(n,e,r){const o="console:"+location.pathname+":"+n,[s,i]=t(()=>{try{const t=sessionStorage.getItem(o);return e.find(n=>String(n)===t)??r}catch{return r}});return[s,t=>{if(e.includes(t)){i(t);try{sessionStorage.setItem(o,String(t))}catch{}}}]}export{n as u};
