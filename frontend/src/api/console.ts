@@ -68,6 +68,7 @@ export async function admin<T = State>(sessionId: string, path = 'state', revisi
     method: body === undefined ? 'GET' : 'POST',
     headers: { 'X-Panel-Session': sessionId, 'X-Console-Revision': revision, 'Content-Type': file ? 'application/octet-stream' : 'application/json' },
     body: file ? body : JSON.stringify(body),
+    keepalive: path==='chat-state' && new Blob([JSON.stringify(body)]).size<60000,
     signal: AbortSignal.timeout(45000)
   });
   if (res.status === 401) throw new AdminError('请返回框架控制台重新登录', 401);

@@ -41,7 +41,7 @@ try {
     const input = { ...target, requestId };
     await pushCall(
       'createPush',
-      { ...input, targets: targets.slice(0, 2), confirm: true, blocks: [{ type: 'text', text: '不得发送' }] },
+      { ...input, targets: targets.slice(0, 2), confirm: true, blocks: [{ type: 'text', text: '插件调用' }] },
       app
     );
     await tickPushes();
@@ -65,14 +65,11 @@ try {
   ];
   await blocked('offline', [{ ...live, state: 'offline' }]);
   await blocked('ambiguous', [live, { ...live, BotId: '99' }]);
-  const { config } = await import('../lib/app/config.js');
   const { observe } = await import('../lib/features/contacts/worker.js');
   observe(target, 'connection.ready');
-  const settings = config();
-  const app = 'revoke-bench';
-  settings.pushers = [app];
+  platform.social = async () => [live];
+  const app = 'newly-installed';
   delivery.prepare = async () => {
-    settings.pushers = [];
     return [
       async () => {
         attempted++;
@@ -82,14 +79,13 @@ try {
   };
   await pushCall(
     'createPush',
-    { ...target, requestId: 'revoked', targets: targets.slice(0, 2), confirm: true, blocks: [{ type: 'text', text: '不得发送' }] },
+    { ...target, requestId: 'installed', targets: targets.slice(0, 2), confirm: true, blocks: [{ type: 'text', text: '插件调用' }] },
     app
   );
   await tickPushes();
   await tickPushes();
-  assert.deepEqual(settings.pushers, []);
-  assert.equal(attempted, 0);
-  console.log('passed offline, ambiguous and revoked');
+  assert.equal(attempted, 2);
+  console.log('passed offline, ambiguous and installed');
 } finally {
   await fixture.close();
 }

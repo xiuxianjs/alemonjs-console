@@ -1,3 +1,4 @@
+import { connection, forgetConnections } from './archive.js';
 import { memberDue, memberResult, noteGuild, resetQQSync } from './qq-sync.js';
 import { failureReason } from './sync-log.js';
 import { scheduleQQGroups, stopQQGroups } from './qq-groups.js';
@@ -20,6 +21,27 @@ const rosterPlatforms = new Set<string>();
 const offline = new Set<string>();
 const addressed = new Set<string>();
 const forceFriend = new Set<string>();
+const forceGroup = new Set<string>();
+const lastProbe = new Map<string, number>();
+
+// An ambiguous delivery may warrant a roster refresh, never a blind resend.
+// Batch failures coalesce by account and directory and still obey policy/backoff.
+export function verifyDirectory(a: Account, scope: string) {
+  if (!controller || !available(a)) return;
+  const kind = scope === 'user' ? 'friends' : scope === 'group' ? 'groups' : undefined;
+  if (!kind || !(kind === 'friends' ? friends : groups).has(a.platform) || (kind === 'groups' && a.platform === 'qq-bot')) return;
+  const token = key(a, kind);
+  const now = Date.now();
+  if ((lastProbe.get(token) ?? 0) + 60000 > now) return;
+  lastProbe.set(token, now);
+  requestDirectory(owner(a), kind);
+}
+
+function requestDirectory(id: string, kind: 'friends' | 'groups') {
+  (kind === 'friends' ? forceFriend : forceGroup).add(id);
+  if (!pending.has(id)) pending.set(id, new Set());
+  schedule();
+}
 let housekeeping: Promise<void> | undefined;
 let ticking: Promise<void> | undefined;
 let lastSweep = 0;
@@ -71,6 +93,10 @@ function enqueue(id: string, groupId?: string) {
 }
 export function observe(a: Account, event: string, groupId?: string, guild = false) {
   if (!controller) return;
+  if (event === 'connection.ready') {
+    connection(a, true);
+    offline.delete(owner(a));
+  }
   const first = !active.has(owner(a));
   const id = add(a, true);
   if (!id) return;
@@ -81,11 +107,9 @@ export function observe(a: Account, event: string, groupId?: string, guild = fal
     return;
   }
   if (first || event === 'connection.ready') return;
-  if (event === 'private.friend.add') {
-    forceFriend.add(id);
-    if (!pending.has(id)) pending.set(id, new Set());
-    schedule();
-  } else if (['member.add', 'member.remove', 'member.update'].includes(event)) enqueue(id, validId(groupId) ? groupId : undefined);
+  if (event === 'private.friend.add' || event === 'private.friend.remove') requestDirectory(id, 'friends');
+  else if (event === 'guild.join' || event === 'guild.exit') requestDirectory(id, 'groups');
+  else if (['member.add', 'member.remove', 'member.update'].includes(event)) enqueue(id, validId(groupId) ? groupId : undefined);
 }
 export function refreshGroup(a: Account, groupId: string, explicit = false) {
   if (!controller || !available(a) || !validId(groupId)) return;
@@ -100,15 +124,15 @@ export function refreshGroup(a: Account, groupId: string, explicit = false) {
   }
   enqueue(id, groupId);
 }
-async function scan(signal: AbortSignal, probe = false) {
+async function scan(signal: AbortSignal) {
   const seen = new Set(active);
-  const found = await platform.discover().catch(() => []);
+  const found = await platform.discover().catch(() => undefined);
+  if (!found) return;
   if (signal.aborted) return;
   reconcileAccounts(found);
-  // Only queue newly available accounts during a probe.
+  // A ready transition may follow a disconnect with no lifecycle event.
   for (const [id, a] of known) {
-    if (probe && (!active.has(id) || seen.has(id))) continue;
-    if (probe && !blocked(a)) enqueue(id);
+    if (!seen.has(id) && active.has(id) && !blocked(a)) enqueue(id);
   }
 }
 function blocked(a: Account) {
@@ -117,14 +141,17 @@ function blocked(a: Account) {
 export function reconcileAccounts(found: Awaited<ReturnType<typeof platform.discover>>) {
   // Do not reuse stale account routes when a previously reporting adapter disappears.
   for (const bot of found) if (ambiguous(bot.platform)) rosterPlatforms.add(bot.platform);
+  const present=new Set(found.map(bot=>owner(account(bot))));
   for (const [id, bot] of known) {
     if (!rosterPlatforms.has(bot.platform)) continue;
+    if(!present.has(id)) connection(bot,false);
     offline.add(id);
     active.delete(id);
     addressed.delete(id);
   }
   for (const bot of found) {
     const key = owner(account(bot));
+    if (typeof bot.ready==='boolean') connection(account(bot),bot.ready);
     if (bot.ready) offline.delete(key);
     else if (bot.ready === false) {
       offline.add(key);
@@ -208,6 +235,7 @@ async function processQueue(signal: AbortSignal) {
     }
     const forced = targets.delete('*');
     const friendEvent = forceFriend.delete(id);
+    const groupEvent = forceGroup.delete(id);
     const ready = async (kind: 'friends' | 'groups', event: boolean) => {
       const s = await getContactSyncStatus({ ...a, kind });
       return s.enabled && ((s.nextAt ?? Infinity) <= Date.now() || (event && !s.failures));
@@ -234,11 +262,16 @@ async function processQueue(signal: AbortSignal) {
       continue;
     }
     if (!groupStatus.enabled) continue;
-    if ((groupStatus.nextAt ?? Infinity) <= Date.now() || (forced && !groupStatus.failures)) {
+    const due = (groupStatus.nextAt ?? Infinity) <= Date.now();
+    if (due || ((forced || groupEvent) && !groupStatus.failures)) {
       const result = await run('groups');
       if (!result) continue;
-      targets.clear();
-      for (const groupId of result?.groupIds ?? []) targets.add(groupId);
+      // A receipt probes membership only. Keep independent, explicitly queued
+      // member refreshes, but never fan a failed broadcast out to every group.
+      if (due || forced) {
+        targets.clear();
+        for (const groupId of result.groupIds) targets.add(groupId);
+      }
     } else {
       if (!targets.size) continue;
       const previous = await read(a, 'groups');
@@ -275,7 +308,7 @@ export async function startWorker() {
       return;
     }
     if (!signal.aborted)
-      scanning = scan(signal, probe)
+      scanning = scan(signal)
         .catch(() => console.warn('[alemonjs-console] 账号探测失败'))
         .finally(() => {
           if (!probe) tick(signal);
@@ -288,6 +321,7 @@ export async function startWorker() {
   polling = setInterval(() => tick(signal), 5000).unref();
 }
 export async function stopWorker() {
+  forgetConnections();
   controller?.abort();
   controller = undefined;
   clearTimeout(next);
@@ -298,6 +332,8 @@ export async function stopWorker() {
   await stopQQGroups();
   lastSweep = 0;
   forceFriend.clear();
+  forceGroup.clear();
+  lastProbe.clear();
   pending.clear();
   manual.clear();
   resetQQSync();

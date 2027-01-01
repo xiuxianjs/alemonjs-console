@@ -108,7 +108,7 @@ export function InteractionStats({
             <>
               <h3 className='mt-4'>公开发言榜 · {data.total} 人</h3>
               {<WindowRows scope={"InteractionStatsdata.items:"+(period)} estimate={42} rows={data.items} render={x => (
-                <div className='flex gap-3 py-2 items-center border-b'>
+                <div key={x.rank} className='flex gap-3 py-2 items-center border-b'>
                   <strong>{x.rank}</strong>
                   <span className='min-w-0 break-all flex-1'>{x.name}</span>
                   <b>{x.messages} 次</b>

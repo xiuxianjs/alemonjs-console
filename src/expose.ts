@@ -1,3 +1,4 @@
+import { isPluginCaller } from './infrastructure/storage.js';
 import { robotStatus } from './features/runtime-status.js';
 import { consoleCatalog, type CatalogQuery } from './features/catalog.js';
 import { workflowHistory, type HistoryQuery } from './features/workflows/history.js';
@@ -5,7 +6,7 @@ import { messageStats, statisticsAccounts, type MessageQuery } from './features/
 import { pushActions } from './features/contacts/push.js';
 import { socialActions } from './features/contacts/social.js';
 import { groupActions } from './features/groups/api.js';
-import { mayManage, moderate, type Command } from './features/moderation/index.js';
+import { moderate, type Command } from './features/moderation/index.js';
 import { Expose } from 'alemonjs';
 import { list, type Query } from './features/contacts/index.js';
 import type { Kind } from './infrastructure/storage.js';
@@ -83,9 +84,9 @@ export const expose = Expose.create().provide({
         required: ['kind']
       },
       outputSchema: text,
-      authorize: (_, ctx) => mayManage(ctx.callerApp),
+      authorize: (_, ctx) => isPluginCaller(ctx.callerApp),
       handler: (input, ctx) => {
-        if (!mayManage(ctx.callerApp)) throw Error('目录查询未授权');
+        if (!isPluginCaller(ctx.callerApp)) throw Error('缺少插件调用来源');
         return JSON.stringify(consoleCatalog(input as CatalogQuery));
       }
     },
@@ -97,10 +98,10 @@ export const expose = Expose.create().provide({
         properties: { all: { type: 'boolean' }, flowId: text, status: { ...text, enum: ['success', 'failed', 'skipped'] }, page: number }
       },
       outputSchema: text,
-      authorize: (_, ctx) => mayManage(ctx.callerApp),
+      authorize: (_, ctx) => isPluginCaller(ctx.callerApp),
       handler: async (input, ctx) => {
         const result = await workflowHistory(input as HistoryQuery);
-        if (!mayManage(ctx.callerApp)) throw Error('查询授权已失效');
+        if (!isPluginCaller(ctx.callerApp)) throw Error('缺少插件调用来源');
         return JSON.stringify(result);
       }
     },
@@ -109,10 +110,10 @@ export const expose = Expose.create().provide({
       effect: 'read',
       inputSchema: { ...object, properties: {} },
       outputSchema: text,
-      authorize: (_, ctx) => mayManage(ctx.callerApp),
+      authorize: (_, ctx) => isPluginCaller(ctx.callerApp),
       handler: async (_, ctx) => {
         const result = await robotStatus();
-        if (!mayManage(ctx.callerApp)) throw Error('运行状态授权已失效');
+        if (!isPluginCaller(ctx.callerApp)) throw Error('缺少插件调用来源');
         return JSON.stringify(result);
       }
     },
@@ -121,10 +122,10 @@ export const expose = Expose.create().provide({
       effect: 'read',
       inputSchema: { ...object, properties: {} },
       outputSchema: text,
-      authorize: (_, ctx) => mayManage(ctx.callerApp),
+      authorize: (_, ctx) => isPluginCaller(ctx.callerApp),
       handler: async (_, ctx) => {
         const accounts = await statisticsAccounts();
-        if (!mayManage(ctx.callerApp)) throw Error('统计授权已失效');
+        if (!isPluginCaller(ctx.callerApp)) throw Error('缺少插件调用来源');
         return JSON.stringify(accounts);
       }
     },
@@ -137,17 +138,17 @@ export const expose = Expose.create().provide({
         required: ['platform', 'botId', 'from', 'until']
       },
       outputSchema: text,
-      authorize: (_, ctx) => mayManage(ctx.callerApp),
+      authorize: (_, ctx) => isPluginCaller(ctx.callerApp),
       handler: async (input, ctx) => {
         const result = await messageStats(input as MessageQuery);
-        if (!mayManage(ctx.callerApp)) throw Error('统计授权已失效');
+        if (!isPluginCaller(ctx.callerApp)) throw Error('缺少插件调用来源');
         return JSON.stringify(result);
       }
     },
     listMembers: action('members', '群成员'),
     moderateMember: {
       effect: 'write',
-      description: '禁言、解除禁言或移出成员。仅允许已授权插件显式确认后执行，同一请求编号不会重复执行。',
+      description: '禁言、解除禁言或移出成员。调用插件须显式确认后执行，同一请求编号不会重复执行。',
       inputSchema: {
         ...object,
         properties: {
@@ -162,7 +163,7 @@ export const expose = Expose.create().provide({
         required: ['platform', 'botId', 'groupId', 'userId', 'operation', 'requestId', 'confirm']
       },
       outputSchema: { ...object, properties: { requestId: id, state: text }, required: ['requestId', 'state'] },
-      authorize: (_, context) => mayManage(context.callerApp),
+      authorize: (_, context) => isPluginCaller(context.callerApp),
       handler: (input, context) => moderate(input as Command, context.callerApp!)
     },
     listFriends: action('friends', '好友'),

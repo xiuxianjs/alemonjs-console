@@ -47,8 +47,8 @@ export async function pushTests(t, { a, db, withAppContext }) {
       const groupIds = [group.lists[0].id],
         tagIds = [tags.lists[1].id];
       const before = await get();
-      await assert.rejects(call('getContactProfile', { id }, 'example-pusher'));
-      await assert.rejects(call('updateContactProfile', { id, digest: before.digest, confirm: true, note: '禁止' }, 'example-pusher'));
+      await assert.rejects(call('getContactProfile', { id }, ' '));
+      await assert.rejects(call('updateContactProfile', { id, digest: before.digest, confirm: true, note: '禁止' }, ' '));
       await assert.rejects(update(before, { note: '禁止', tagIds: groupIds }));
       const custom = await update(before, { note: '手动备注', groupIds, tagIds });
       assert.deepEqual(custom.fields, { note: 'manual' });
@@ -63,7 +63,7 @@ export async function pushTests(t, { a, db, withAppContext }) {
       assert.equal(diff.total, 1);
       assert.deepEqual(diff.items[0].conflicts, ['note']);
       assert.equal((await call('listContactConflicts', { offset: 1 })).items.length, 0);
-      await assert.rejects(call('listContactConflicts', {}, 'example-pusher'));
+      await assert.rejects(call('listContactConflicts', {}, ' '));
       assert.equal((await call('previewDirectoryPush', { groupIds, tagIds })).count, 1);
       await platform('改名', '再次更新');
       await assert.rejects(update(renamed, { name: '旧编辑' }));
@@ -199,7 +199,7 @@ export async function pushTests(t, { a, db, withAppContext }) {
     const query = { id: queued.id };
     await assert.rejects(call('getContactImportJob', query, 'second-manager'));
     await assert.rejects(call('pauseContactImportJob', query, 'second-manager'));
-    await assert.rejects(call('pauseContactImportJob', query, 'example-pusher'));
+    await assert.rejects(call('pauseContactImportJob', query, ' '));
     await assert.rejects(call('pauseContactImportJob', { ...query, kind: 'friends' }));
     assert.equal((await call('pauseContactImportJob', query)).state, 'paused');
     await stopContactImports();
@@ -381,7 +381,7 @@ export async function pushTests(t, { a, db, withAppContext }) {
       name: '会员',
       preset: { options: { format: 'csv' }, mapping: { id: '会员号', tags: '喜好' } }
     };
-    await assert.rejects(call('changeContactTemplate', change, 'example-pusher'));
+    await assert.rejects(call('changeContactTemplate', change, ' '));
     const {
       items: [template]
     } = await call('changeContactTemplate', change);
@@ -412,7 +412,7 @@ export async function pushTests(t, { a, db, withAppContext }) {
     const third = await add({ ...bundle, contacts: [{ id: '002', name: '其它', note: '' }], lists: [] });
     const undo = (id) => call('undoContactImport', { id, confirm: true });
     await assert.rejects(undo(first));
-    await assert.rejects(call('undoContactImport', { id: second, confirm: true }, 'example-pusher'));
+    await assert.rejects(call('undoContactImport', { id: second, confirm: true }, ' '));
     await assert.rejects(call('undoContactImport', { id: second, kind: 'groups', confirm: true }));
     assert.equal((await undo(second)).status, 'undone');
     await assert.rejects(undo(second));
@@ -462,7 +462,7 @@ export async function pushTests(t, { a, db, withAppContext }) {
       assert.deepEqual([preview.created, preview.links, preview.added, preview.conflicts], [1, 4, 1, 1]);
       assert.equal((await call('exportContactBundle', dest)).lists.length, 1);
       const commit = { ...input, confirm: true, digest: preview.digest };
-      await assert.rejects(call('importContactBundle', commit, 'example-pusher'));
+      await assert.rejects(call('importContactBundle', commit, ' '));
       await assert.rejects(call('importContactBundle', { ...commit, overwrite: true }));
       await assert.rejects(call('importContactBundle', { ...commit, confirm: false }));
       await assert.rejects(call('previewContactImport', { ...input, bundle: { ...bundle, kind: 'members' } }));
@@ -538,7 +538,7 @@ export async function pushTests(t, { a, db, withAppContext }) {
       ],
       confirm: true
     };
-    await assert.rejects(call('importContactIds', input, 'example-pusher'));
+    await assert.rejects(call('importContactIds', input, ' '));
     await assert.rejects(call('importContactIds', { ...input, choices: [{ id: 'outside', kind: 'groups' }] }));
     const book = await call('importContactIds', input);
     await assert.rejects(call('importContactIds', input));
@@ -625,7 +625,7 @@ export async function pushTests(t, { a, db, withAppContext }) {
       );
       await call('cancelPush', { requestId: task.requestId, revision: j.revision, confirm: true });
       const remove = { kind, revision: book.revision, action: 'delete', id: g, confirm: true };
-      await assert.rejects(call('changeContactList', remove, 'example-pusher'));
+      await assert.rejects(call('changeContactList', remove, ' '));
       await assert.rejects(call('changeContactList', { ...remove, revision: 0 }));
       await call('changeContactList', remove);
       await assert.rejects(call('createDirectoryPush', { ...task, requestId: 'changed-' + kind }));
@@ -635,7 +635,7 @@ export async function pushTests(t, { a, db, withAppContext }) {
     const bot = { platform: 'onebot', botId: '9803' };
     const call = (method, input, app = 'segment-manager') => withAppContext(app, () => client[method]({ ...bot, ...input }));
     const policy = { intervalMs: 5000, perMinute: 2, revision: 0, confirm: true };
-    await assert.rejects(call('setPushRate', policy, 'example-pusher'));
+    await assert.rejects(call('setPushRate', policy, ' '));
     await call('setPushRate', policy);
     await assert.rejects(call('setPushRate', policy));
     let now = Date.now(),
@@ -722,24 +722,14 @@ export async function pushTests(t, { a, db, withAppContext }) {
     }
     await assert.rejects(call('previewDirectoryPush', { platform: 'discord', kind: 'groups' }));
   });
-  await t.test('插件推送排队和读取记录期间撤权均阻止返回', async (t) => {
-    const { config } = await import('../lib/app/config.js');
+  await t.test('已安装插件无须配置即可读取自己的任务，空白或非法来源仍拒绝', async () => {
     const { pushCall } = await import('../lib/features/contacts/push.js');
-    const caller = 'temporary-pusher';
-    const apps = config().pushers;
-    apps.push(caller);
-    const pending = pushCall('listPushes', {}, caller);
-    apps.pop();
-    await assert.rejects(pending, /推送授权已失效/);
-    const { campaigns } = await db.sql();
-    const read = campaigns.findAndCountAll.bind(campaigns);
-    t.mock.method(campaigns, 'findAndCountAll', async options => {
-      const result = await read(options);
-      apps.pop();
-      return result;
-    });
-    apps.push(caller);
-    await assert.rejects(pushCall('listPushes', {}, caller), /推送授权已失效/);
+    const caller = 'newly-installed';
+    const result = await pushCall('listPushes', {}, caller);
+    assert.equal(result.total, 0);
+    for (const invalid of ['', ' ', 'invalid caller']) {
+      assert.throws(() => pushCall('listPushes', {}, invalid), /调用来源/);
+    }
   });
   await t.test('推送批次、断点续发、权限隔离、自动重试和中断恢复', async (t) => {
     // A timer tick already in flight may have queried the old deadline.

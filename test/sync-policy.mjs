@@ -21,7 +21,7 @@ export async function policyTests(t, { withAppContext, platform }) {
       call(
         'setContactSyncPolicy',
         { revision: initial.revision, layer: 'bot', values: { enabled: false }, confirm: true },
-        'example-pusher'
+        ' '
       )
     );
     await assert.rejects(change('bot', { intervalSeconds: 1 }));
@@ -158,7 +158,7 @@ export async function policyTests(t, { withAppContext, platform }) {
         { scope: 'user', id: '33' }
       ]
     };
-    await assert.rejects(save(opts, 'example-pusher'));
+    await assert.rejects(save(opts, ' '));
     await assert.rejects(save({ ...opts, targets: [] }));
     await assert.rejects(save({ ...opts, targets: [opts.targets[0], opts.targets[0]] }));
     await assert.rejects(save({ ...opts, intervalSeconds: 0 }));
@@ -257,7 +257,7 @@ export async function policyTests(t, { withAppContext, platform }) {
     const dmTargets = validateTargets(src, [dm, { ...dm, scope: 'user' }], true);
     assert.deepEqual(dmTargets.map(t => routes(src, t)[0].scope), ['direct', 'user']);
     assert.throws(() => validateTargets(src, [{ ...dm, sender: { platform: 'onebot', botId: '42' } }], true));
-    await assert.rejects(call('listContactSyncSenders', src, 'example-pusher'));
+    await assert.rejects(call('listContactSyncSenders', src, ' '));
     await change('botKind', { alertAfter: 1 }, src);
     const initial = (await call('getContactSyncNotifications', src)).settings;
     const one = { platform: 'onebot', botId: '42' };
@@ -341,7 +341,7 @@ export async function policyTests(t, { withAppContext, platform }) {
     await assert.rejects(test({ confirm: false }));
     await assert.rejects(test({ revision: 0 }));
     await assert.rejects(test({ targetIndex: 8 }));
-    await assert.rejects(test({}, 'example-pusher'));
+    await assert.rejects(test({}, ' '));
     mode = 'down';
     log.length = 0;
     const [a1, a2] = await Promise.all([test(), test()]);
@@ -383,7 +383,7 @@ export async function policyTests(t, { withAppContext, platform }) {
         assert.equal(s.rescued, 0);
         assert.deepEqual((await history({ ...report, limit: 1 })).statistics, s);
         await assert.rejects(call('getContactSyncNotificationStats', { ...report, period: 'hour' }));
-        await assert.rejects(call('exportContactSyncNotificationReport', { ...report, format: 'xlsx' }, 'example-pusher'));
+        await assert.rejects(call('exportContactSyncNotificationReport', { ...report, format: 'xlsx' }, ' '));
         const bytes = await call('exportContactSyncNotificationReport', { ...report, format: 'xlsx' });
         const X = await import('xlsx');
         const wb = X.read(bytes, { type: 'array', cellNF: true });
@@ -412,7 +412,7 @@ export async function policyTests(t, { withAppContext, platform }) {
       assert.ok((page.content + next.content).includes('telegram'));
       const csv = await call('exportContactSyncNotifications', filter);
       assert.ok(csv.content.includes('telegram') && !csv.content.includes('onebot'));
-      await assert.rejects(call('exportContactSyncNotifications', filter, 'example-pusher'));
+      await assert.rejects(call('exportContactSyncNotifications', filter, ' '));
       mode = 'down';
       const b1 = await test({ requestId: 'batch-1' }),
         b2 = await test({ requestId: 'batch-2' });

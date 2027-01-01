@@ -1,10 +1,11 @@
 export type Bot = { seen?: number; requiresMemberRole?: boolean; requestsReadOnly?: boolean; routingBlocked?: boolean; Platform: string; BotId: string; key: string; features: string[]; state: string };
-export type Preview = { key: string; at: number; mine: boolean; text: string };
+export type Preview = { unread?: number; mentions?: number; firstUnread?: string; key: string; at: number; mine: boolean; text: string };
 export type Row = {
   preview?: Preview;
   reach?: import('alemonjs').SocialContactReach & { qqGroup?: import('../../../src/features/contacts/qq-groups').QQGroup };
   server?: boolean;
   manual?: boolean;
+  temporary?: boolean;
   id: string;
   name: string;
   note: string;

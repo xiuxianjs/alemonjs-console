@@ -1,3 +1,4 @@
+import { observeRelationship } from './features/contacts/relationship.js';
 import { fallbackContacts } from './infrastructure/social-contacts.js';
 import { recordChat } from './features/contacts/chat.js';
 import type { EventKeys, Events } from 'alemonjs';
@@ -23,8 +24,12 @@ async function observeEvent(event: Record<string, unknown>) {
       if (event.name === 'private.friend.add' || event.name === 'private.guild.add')
         await observeRequest(event).catch(() => console.warn('[alemonjs-console] 社交申请保存失败'));
       const a = { platform: String(event.Platform), botId: String(event.BotId) };
+      observeRelationship(a, event);
       const group = String(event.GuildId || event.ChannelId || '');
-      observe(a, String(event.name), group, String(event.SpaceId ?? '').startsWith('GUILD:') || (event.Target as {scope?:string})?.scope === 'channel');
+      const membership = event.UserId === event.BotId && (a.platform === 'onebot' || a.platform === 'milky');
+      const change = membership && event.name === 'member.remove' ? 'guild.exit'
+        : membership && event.name === 'member.add' ? 'guild.join' : String(event.name);
+      observe(a, change, group, String(event.SpaceId ?? '').startsWith('GUILD:') || (event.Target as {scope?:string})?.scope === 'channel');
       if (event.name === 'message.create') recordActivity(a, group, String(event.UserId || ''), String(event.UserName || ''));
     }
   } catch {
@@ -38,17 +43,21 @@ async function observeEvent(event: Record<string, unknown>) {
   try {
     if (
       recentEnabled() &&
-      !event.IsBot &&
+      (!event.IsBot || (event.MessageId && String(event.UserId) === String(event.BotId))) &&
       event.Platform &&
       event.BotId &&
       ['message.create', 'private.message.create'].includes(String(event.name))
     ) {
+      const own = String(event.UserId) === String(event.BotId);
       const user = event.name === 'private.message.create';
+      if (own && (!event.MessageId || (user && !event.Target))) return;
       const destination = socialConversation(event);
+      if (own && !destination) return;
       const id = destination?.id ?? (user ? event.UserId : event.ChannelId || event.GuildId);
       if (id) {
         const address = { platform: String(event.Platform), botId: String(event.BotId), scope: user ? 'user' as const : 'group' as const, id: String(id), destination };
-        await recordChat(address, event).catch(() => console.warn('[alemonjs-console] 聊天记录写入失败'));
+        const inserted = await recordChat(address, event).catch(() => console.warn('[alemonjs-console] 聊天记录写入失败'));
+        if (own && !inserted) return;
         remember(
           { platform: String(event.Platform), botId: String(event.BotId) },
           user ? 'user' : 'group',

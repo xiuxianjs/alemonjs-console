@@ -57,7 +57,7 @@ export async function statisticsTests(t, withAppContext) {
     const empty = await messageStats({ ...q, botId: 'missing' });
     assert.deepEqual([empty.messages, empty.users, empty.commands.length, empty.trend.length], [0, 0, 0, 2]);
   });
-  await t.test('保留期外的数据在清理前不可见，统计账号查询按插件授权过滤', async () => {
+  await t.test('保留期外的数据在清理前不可见，统计账号查询需有效调用来源', async () => {
     const day = 86400000,
       now = Date.now(),
       from = now - 91 * day;
@@ -70,7 +70,7 @@ export async function statisticsTests(t, withAppContext) {
     assert.equal(await table.count({ where: { platform, botId } }), 2);
     const hidden = await messageStats({ platform, botId, from, until: now });
     assert.deepEqual([hidden.messages, hidden.commands.length], [0, 0]);
-    await assert.rejects(withAppContext('example-pusher', () => listStatisticsAccounts()));
+    await assert.rejects(listStatisticsAccounts());
     await recordMessage({ event: { ...event, BotId: 'current-stats' }, name: 'message.create', reason: 'completed' }, now);
     const accounts = await withAppContext('example-admin', () => listStatisticsAccounts());
     assert.ok(!accounts.some(a => a.botId === botId));
@@ -106,11 +106,11 @@ export async function statisticsTests(t, withAppContext) {
     await recordMessage({ ...ctx, event: { ...event, BotId: 'stats2' } }, from);
     await recordMessage({ ...ctx, event: { ...event, IsBot: true, MessageId: 'bot' } }, from);
     const result = await messageStats(q);
-    await assert.rejects(withAppContext("example-pusher", () => getRobotStatus()));
+    await assert.rejects(getRobotStatus());
     const snapshot = await withAppContext("example-admin", () => getRobotStatus());
     assert.ok(snapshot.rss > 0);
     assert.ok(Array.isArray(snapshot.apps));
-    await assert.rejects(withAppContext('example-pusher', () => getMessageStatistics(q)));
+    await assert.rejects(getMessageStatistics(q));
     assert.deepEqual(await withAppContext('example-admin', () => getMessageStatistics(q)), result);
     assert.deepEqual(
       result.trend.map(x => x.users),
@@ -163,7 +163,7 @@ export async function historyTests(t, withAppContext) {
   await t.test('工作流归档按执行 ID 去重，按状态、工作流分页并检查调用方', async () => {
     const { listConsoleCatalog } = await import('alemonjs-console/client');
     for (const kind of ['commands', 'events', 'workflows']) {
-      await assert.rejects(withAppContext('example-pusher', () => listConsoleCatalog({ kind })));
+      await assert.rejects(listConsoleCatalog({ kind }));
       const page = await withAppContext('example-admin', () => listConsoleCatalog({ kind, limit: 1 }));
       assert.equal(page.kind, kind);
       assert.equal(page.limit, 1);
@@ -184,9 +184,9 @@ export async function historyTests(t, withAppContext) {
     }
     await archiveFlow({ id: query.flowId, executionId: 'w1', status: 'success', time: Date.now(), steps: [] });
     const read = args => withAppContext('example-admin', () => getWorkflowHistory(args));
-    await assert.rejects(withAppContext('example-pusher', () => getWorkflowHistory(query)));
+    await assert.rejects(getWorkflowHistory(query));
     await assert.rejects(read({ ...query, page: 0 }));
-    await assert.rejects(withAppContext('example-pusher', () => getWorkflowHistory({ all: true })));
+    await assert.rejects(getWorkflowHistory({ all: true }));
     await assert.rejects(read({}));
     await assert.rejects(read({ ...query, all: true }));
     assert.equal((await read({ all: true })).records[0].id, 'other');

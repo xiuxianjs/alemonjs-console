@@ -42,6 +42,89 @@ try {
     assert.equal(sent.group,'777');
     assert.equal(sent.guildId,'19');
     assert.equal(sent.channel,true);
+    const { pushCall } = await import('../lib/features/contacts/push.js');
+    const history = input => pushCall('listPushes', input);
+    const checkChat = async () => {
+      assert.equal((await history({ ...account, grouped: true, tasks: true })).total, 0);
+      assert.equal((await history({})).total, 0);
+      assert.deepEqual(await history({ accountsOnly: true }), []);
+    };
+    await checkChat();
+    const { recordChat, history: chatHistory } = await import('../lib/features/contacts/chat.js');
+    const address = { ...account, scope: 'group', id: '777', destination: {scope:'channel',id:'777',guildId:'19'} };
+    const read = page.waitForResponse(response => response.url().includes('kind=chat-read') && response.request().method() === 'POST');
+    await recordChat(address, { UserId:'111', MessageId:'incoming-browser', MessageText:'机器人在吗', IsAtMe:true });
+    await page.getByText('机器人在吗',{exact:true}).first().waitFor();
+    const response = await read;
+    assert.equal(response.status(), 200);
+    assert.ok((await response.json()).data.marked);
+    await page.locator('.chat-editor textarea').fill('聊天室即时回复');
+    await page.locator('.chat-editor [aria-label="发送消息"]').click();
+    await page.waitForFunction(() => !document.querySelector('.chat-editor textarea')?.value);
+    assert.equal(app.fixture.sends.length, 2);
+    await page.locator('.chat-line').filter({hasText:'聊天室即时回复'}).locator('.chat-receipt').filter({hasText:'平台已确认'}).waitFor();
+    const saved = (await chatHistory(address, '')).items.filter(item=>item.delivery);
+    assert.equal(saved.length,2);
+    assert.ok(saved.every(m=>m.delivery.state==='confirmed'));
+    // The server processes this request. Drop only the response and repeat the same intent.
+    const editorBox = page.locator('.chat-editor textarea');
+    const submitChat = page.locator('.chat-editor [aria-label="发送消息"]');
+    const requests = [];
+    await page.route('**/api/social',async route=>{
+      const body = route.request().postDataJSON();
+      if (body.source !== 'chat') return route.continue();
+      requests.push(body.requestId);
+      if (requests.length !== 1) return route.continue();
+      const original = await route.fetch();
+      assert.ok(original.ok());
+      await route.abort('failed');
+    });
+    await editorBox.fill('弱网消息');
+    await submitChat.click();
+    await submitChat.waitFor();
+    await page.waitForFunction(()=>!document.querySelector('.chat-editor textarea').readOnly);
+    assert.equal(await editorBox.inputValue(),'弱网消息');
+    await submitChat.click();
+    await page.waitForFunction(()=>!document.querySelector('.chat-editor textarea').value);
+    assert.equal(requests.length,2);
+    assert.ok(requests[0] && requests[0]===requests[1]);
+    assert.equal(app.fixture.sends.length,3);
+    await page.unroute('**/api/social');
+    assert.equal((await chatHistory(address,'')).items.filter(m=>m.text==='弱网消息').length,1);
+    await page.locator('.chat-receipt').filter({hasText:'平台已确认'}).nth(2).waitFor();
+    const { delivery, tickPushes } = await import('../lib/features/contacts/push.js');
+    const online = delivery.online;
+    const prepare = delivery.prepare;
+    try {
+      delivery.online = async () => false;
+      await editorBox.fill('临时离线待取消');
+      await submitChat.click();
+      const offlineRow = page.locator('.chat-line').filter({hasText:'临时离线待取消'});
+      await offlineRow.locator('.chat-receipt[data-state="waiting"]').waitFor();
+      await offlineRow.getByRole('button',{name:'取消发送',exact:true}).click();
+      await page.getByRole('alertdialog').getByRole('button',{name:'取消发送',exact:true}).click();
+      await offlineRow.locator('.chat-receipt[data-state="cancelled"]').waitFor();
+      delivery.online = online;
+      let attempts = 0;
+      delivery.prepare = async () => [async () => ++attempts > 1];
+      await editorBox.fill('需要核对的消息');
+      await submitChat.click();
+      const uncertain = page.locator('.chat-line').filter({hasText:'需要核对的消息'});
+      const status = uncertain.locator('.chat-receipt');
+      await status.locator('button').click();
+      const risk = page.getByRole('alertdialog');
+      await risk.getByText(/可能重复发送/).first().waitFor();
+      await risk.getByRole('button',{name:/可能重复.*重试/}).click();
+      await tickPushes();
+      await uncertain.locator('.chat-receipt[data-state="confirmed"]').waitFor();
+      assert.equal(await uncertain.count(),1);
+      assert.equal(attempts,2);
+      assert.equal(app.fixture.sends.length,3);
+    } finally {
+      delivery.online=online;
+      delivery.prepare=prepare;
+    }
+    await checkChat();
     await selectRobot(page,qqKey);
     for (const [scope,name,label,expected] of qqScopes) {
       const list = page.getByRole('complementary',{name:'当前页会话'});
@@ -61,7 +144,133 @@ try {
       assert.equal(last.bot,qqKey);
       assert.equal(last.user??last.group,'qq-same-id');
     }
-    assert.equal(app.fixture.sends.length,5);
+    assert.equal(app.fixture.sends.length,7);
+    await checkChat();
+    for(let n=0;n<120;n++) await recordChat(address, {UserId:'222',MessageId:'burst-'+n,MessageText:'离线积压'+n,IsAtMe:n===6});
+    await page.reload();
+    await page.locator('nav .links').getByText('聊天室',{exact:true}).click();
+    await selectRobot(page,key);
+    const current = page.locator('.chat-rooms .chat-room').filter({hasText:'离线积压119'}).first();
+    await current.waitFor();
+    await current.getByText(/@我 1/).waitFor();
+    await current.locator('[aria-label="有新消息"]').filter({hasText:'120'}).waitFor();
+    await page.setViewportSize({width:375,height:780});
+    await page.waitForFunction(()=>matchMedia('(max-width: 480px)').matches);
+    const back = page.getByRole('button',{ name:'返回会话列表', exact:true });
+    if (await back.isVisible()) await back.click();
+    await current.click();
+    await page.waitForFunction(()=> {
+      const box = document.querySelector('[role="log"]');
+      const first = [...(box?.querySelectorAll('[data-chat-id]') || [])].find(el=>el.textContent.includes('离线积压0'));
+      if(!first) return false;
+      const line = first.getBoundingClientRect();
+      const view = box.getBoundingClientRect();
+      return line.bottom > view.top && line.top < view.bottom;
+    }).catch(async e=>{
+      console.log('first page diagnostic',await page.evaluate(()=>{
+        const el=document.querySelector('[role=log]');
+        const rows = Array.from(el?.querySelectorAll('[data-chat-id]') || []);
+        return [rows.length,el?.scrollTop,el?.clientHeight,rows.slice(0,9).map(el=>[el.getBoundingClientRect().top,el.textContent.slice(-10)]),document.querySelector('.chat-filter-tag')?.innerText];
+      }));
+      throw e;
+    });
+    console.log('initial position verified');
+    await page.waitForFunction(()=>document.querySelectorAll('[role="log"] [data-chat-id]').length>=120);
+    const keys = await page.locator('[role="log"] [data-chat-id]').evaluateAll(elements=>elements.map(el=>el.dataset.chatId));
+    const deliveredKeys = (await chatHistory(address, '')).items.map(m => m.key);
+    assert.deepEqual(keys.slice(-50), deliveredKeys);
+    assert.equal(new Set(keys).size,keys.length);
+    // At the first unread line, a background tab and a history modal must leave the cursor alone.
+    await page.waitForTimeout(350);
+    const progress = async () => {
+      const url = app.url+'api/contacts?'+new URLSearchParams({...account,kind:'recent',previews:'1'});
+      const view = await page.request.get(url);
+      assert.ok(view.ok());
+      return (await view.json()).data.previews.find(row=>row.id===address.id).preview.unread;
+    };
+    const waitRead = async () => {
+      const end=Date.now()+5000;
+      while (await progress() && Date.now()<end) await page.waitForTimeout(80);
+      assert.equal(await progress(),0);
+    };
+    const remaining = await progress();
+    assert.ok(remaining>100 && remaining<120,'阅读位置应跟随视口 '+remaining);
+    await page.getByRole('button',{name:'返回最新',exact:true}).click();
+    await page.getByText('离线积压119',{exact:true}).first().waitFor({state:'attached'});
+    await page.waitForFunction(()=>!document.querySelector('.chat-filter-tag'));
+    await page.getByRole('button',{name:'聊天记录',exact:true}).first().click();
+    await page.getByLabel('搜索聊天记录',{exact:true}).waitFor();
+    await recordChat(address,{ UserId:'222', MessageId:'during-history', MessageText:'搜索期间的新消息' });
+    await page.getByText('搜索期间的新消息',{exact:true}).first().waitFor({state:'attached'});
+    assert.equal(await progress(),1);
+    await page.keyboard.press('Escape');
+    await page.getByLabel('搜索聊天记录',{exact:true}).waitFor({state:'hidden'});
+    await waitRead();
+    const log=page.locator('[role="log"]');
+    await log.evaluate(el=>el.scrollTop=300);
+    const anchor = await log.evaluate(el=>{
+      const top = el.getBoundingClientRect().top;
+      const row = [...el.querySelectorAll('[data-chat-id]')].find(m=>m.getBoundingClientRect().top>=top);
+      return {key:row.dataset.chatId, y:row.getBoundingClientRect().top};
+    });
+    await page.context().setOffline(true);
+    await page.waitForFunction(()=>!navigator.onLine);
+    for(let n=0;n<120;n++) await recordChat(address,{ UserId:'209', MessageId:'reconnect-'+n, MessageText:'断线追赶'+n });
+    const burst = (await chatHistory(address,'')).items.at(-1).key;
+    assert.equal(await progress(),120);
+    await page.context().setOffline(false);
+    await page.locator('[role="log"] [data-chat-id="'+burst+'"]').waitFor({state:'attached',timeout:12000});
+    const anchorAfter=await log.locator('[data-chat-id="'+anchor.key+'"]').evaluate(el=>el.getBoundingClientRect().top);
+    assert.ok(Math.abs(anchorAfter-anchor.y)<3,'阅读位置跳动 '+(anchorAfter-anchor.y));
+    assert.equal(await progress(),120);
+    await page.locator('[role="log"]').evaluate(el=>{el.scrollTop=el.scrollHeight;});
+    await page.getByText('断线追赶119',{exact:true}).first().waitFor();
+    await waitRead();
+    await page.locator('.chat-editor textarea').waitFor();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    const task = { platform: 'onebot', botId: '42', requestId: 'regular-single', confirm: true,
+      targets: [{ scope: 'user', id: '100' }], blocks: [{ type: 'text', text: '正式单发' }] };
+    await pushCall('createPush', task);
+    const listed = await history({ grouped: true, tasks: true, limit: 1 });
+    assert.equal(listed.total, 1);
+    assert.equal(listed.items[0].requestId, task.requestId);
+    assert.equal((await history({})).total, 1);
+    assert.deepEqual(await history({ accountsOnly: true }), [{ platform: task.platform, botId: task.botId }]);
+    const { authenticate } = await import(new URL('./application/runtime/console/auth.js', import.meta.resolve('alemonjs')));
+    const configure = data=>authenticate('auth-roles','Bearer '+app.token,data);
+    let settings=await configure({});
+    const name='operator-visible';
+    settings=await configure({op:'role',revision:settings.revision,name,
+      access:[{app:'alemonjs-console',actions:['view.recent','view.chat']}]});
+    await configure({op:'account',revision:settings.revision,name,enabled:true,password:app.password,
+      role:settings.roles.find(r=>r.name===name).id});
+    const openReader=async()=>{
+      await page.goto('about:blank');
+      await page.context().clearCookies();
+      const login=await page.request.post(new URL('/api/console/auth-login',app.url).href,
+        {data:{method:'member',name,value:app.password}});
+      assert.ok(login.ok());
+      await page.goto(app.url+'#/chat');
+      await page.locator('nav .links').getByText('聊天室',{exact:true}).click();
+      await selectRobot(page,key);
+      const room=page.locator('.chat-rooms .chat-room').filter({hasText:'断线追赶119'}).first();
+      await room.click();
+      await page.getByRole('button',{name:'会话资料',exact:true}).click();
+      await page.getByRole('button',{name:'同步已读进度',exact:true}).click();
+    };
+    await page.setViewportSize({width:1280,height:800});
+    await openReader();
+    await page.getByRole('button',{name:'生成同步码',exact:true}).click();
+    const output = page.getByLabel('本次同步码');
+    await output.waitFor();
+    const syncCode=await output.inputValue();
+    assert.equal(syncCode.length,36);
+    await openReader();
+    await page.getByLabel('另一台设备的同步码').fill(syncCode);
+    const transfer = page.waitForResponse(r=>r.url().includes('kind=chat-sync'));
+    await page.getByRole('button',{name:'使用该进度并刷新',exact:true}).click();
+    assert.ok((await transfer).ok());
+    await page.waitForLoadState('domcontentloaded');
     console.log('PASS Discord and QQ shared ID delivery');
   });
 } finally {

@@ -1,4 +1,9 @@
+import { archive } from './features/contacts/archive.js';
+import { continuity, parseAddress } from './features/contacts/continuity.js';
+import { account as chatAccount } from './infrastructure/storage.js';
+import { readerIdentity } from './features/contacts/chat.js';
 import { collecting } from './app/config.js';
+import { manageStorage } from './app/storage-manager.js';
 import { pluginSettings } from './app/settings.js';
 import {panelWriter} from './engine/writer.js';
 import {recentFlows, previewFlow,timerPanel} from './engine/workflow.js';
@@ -15,7 +20,7 @@ import {messageStats,statisticsAccounts} from './features/statistics/messages.js
 import {config} from './app/config.js';
 import { cardSources } from './panel-access.js';
 import { manageDrafts } from './features/contacts/operation-drafts.js';
-import { changeSeries, pushCall } from './features/contacts/push.js';
+import { changeSeries, controlChat, pushCall } from './features/contacts/push.js';
 import { randomUUID } from 'node:crypto';
 import { platform } from './infrastructure/platform.js';
 import type Router from 'koa-router';
@@ -167,9 +172,12 @@ export const panelEndpoints: Record<string, string> = {
   'GET /api/state': 'read',
   'GET /api/contacts': 'read',
   'POST /api/contacts': 'contacts.sync',
+  'POST /api/chat-read': 'view.chat',
+  'POST /api/chat-state': 'view.chat',
   'POST /api/flow-preview': 'flow-preview',
   'POST /api/message-preview': 'read',
   'POST /api/plugin-settings': 'read',
+  'POST /api/storage': 'read',
   'POST /api/runtime-status': 'view.runtime',
   'POST /api/statistics': 'view.statistics',
   'POST /api/reply-diagnose': 'groups.getGroupRules',
@@ -335,6 +343,35 @@ export function registerOperations(router: Router) {
       return ok(ctx,result);
     });
   }
+  router.post('/api/chat-state', async ctx=>{
+    const authorize = () => {
+      requirePanelSession(ctx,'view.recent');
+      return requirePanelSession(ctx,'view.chat');
+    };
+    const operator=await readerIdentity(authorize());
+    const input=parse(await body(ctx, 128*1024));
+    if (input.patch?.draft?.image) requirePanelSession(ctx,'view.assets');
+    if(['erase','recall','edit'].includes(input.mode)) {
+      const verify=()=>{
+        check(authorize().administrator,'仅管理员可管理共享记录',403);
+        if(input.mode!=='erase')requirePanelSession(ctx,'push.createPush');
+      };
+      verify();
+      const {manageChat}=await import('./features/contacts/manage-chat.js');
+      return ok(ctx,await manageChat(parseAddress(chatAccount(input),input.room),input,verify));
+    }
+    if(input.retry) check(authorize().administrator,'仅管理员可补写',403);
+    if(input.mode==='archive') {
+      const preferences=['stars','later'].includes(input.filter)
+        ? await continuity(operator,{...input,mode:'load'},authorize,false) : undefined;
+      const result=await archive(input,authorize,preferences && 'rows' in preferences ? preferences : undefined);
+      authorize();
+      return ok(ctx,result);
+    }
+    const result=await continuity(operator,input,authorize,can(authorize(),'view.assets'));
+    authorize();
+    return ok(ctx,result);
+  });
   router.post('/api/reply-diagnose', async ctx => {
     const data=parse(await body(ctx,16384));
     for(const action of ['view.commands','view.events','view.moderation','groups.getGroupRules'])requirePanelSession(ctx,action);
@@ -358,7 +395,7 @@ export function registerOperations(router: Router) {
   for (const action of mutations) {
     router.post('/api/' + action, async (ctx) => ok(ctx, await change(ctx, action)));
   }
-  for (const action of ['message-preview', 'plugin-settings', 'runtime-status', 'statistics', 'push', 'social', 'flow-preview', 'flow-history', 'preview']) {
+  for (const action of ['message-preview', 'plugin-settings', 'storage', 'runtime-status', 'statistics', 'push', 'social', 'flow-preview', 'flow-history', 'preview']) {
     router.post('/api/' + action, async (ctx) => {
       const raw = await body(
         ctx,
@@ -517,6 +554,13 @@ export function registerOperations(router: Router) {
         const blocks = data.proactive === true ? validateSocialBlocks(data.blocks, data.privateChat === true) : validateBlocks(data.blocks);
         return ok(ctx, { blocks });
       }
+      if (action === 'storage') {
+        const guard = () => check(authorize().administrator, '仅管理员可管理存储', 403);
+        guard();
+        const result = await manageStorage(data, JSON.stringify([actor.id,ctx.get('X-Panel-Session')]), guard);
+        guard();
+        return ok(ctx, result);
+      }
       if (action === 'plugin-settings') {
         check(actor.administrator, '仅管理员可管理插件配置', 403);
         return ok(ctx, pluginSettings(data, ctx.get('X-Console-Revision')));
@@ -551,12 +595,32 @@ export function registerOperations(router: Router) {
           guildId: data.guildId,
           topic: data.topic
         };
+        if (data.chatAction === 'retry' || data.chatAction === 'cancel') {
+          requirePanelSession(ctx, 'view.chat');
+          requirePanelSession(ctx, 'view.recent');
+          const result = await controlChat({
+            platform: bot.Platform, botId: String(bot.BotId), requestId: data.requestId,
+            revision: data.revision, confirm: data.confirm, acceptDuplicateRisk: data.acceptDuplicateRisk
+          }, dest as import('alemonjs').SocialDestination, data.chatAction === 'retry', () => {
+            authorize();
+            requirePanelSession(ctx, 'view.chat');
+            requirePanelSession(ctx, 'view.recent');
+          });
+          return ok(ctx, result);
+        }
+        check(!data.chatAction, '无效消息操作');
+        const chat = data.source === 'chat' && !data.scheduleAt && !data.plan && (data.targets ?? [dest]).length === 1;
+        if (chat) {
+          requirePanelSession(ctx, 'view.recent');
+          requirePanelSession(ctx, 'view.chat');
+        }
         const result = await pushCall(
           'createPush',
           {
             platform: bot.Platform,
             botId: String(bot.BotId),
             requestId: data.requestId ?? randomUUID(),
+            replyKey:chat?data.replyKey:undefined,
             targets: data.targets ?? [dest],
             plan: data.plan,
             scheduleAt: data.scheduleAt,
@@ -565,7 +629,14 @@ export function registerOperations(router: Router) {
             blocks: data.blocks ?? [{ type: 'text', text: data.value }]
           },
           undefined,
-          authorize
+          () => {
+            authorize();
+            if (chat) {
+              requirePanelSession(ctx, 'view.recent');
+              requirePanelSession(ctx, 'view.chat');
+            }
+          },
+          chat ? 'chat' : undefined
         );
         authorize();
         return ok(ctx, result);

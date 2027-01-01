@@ -486,7 +486,7 @@ export default function Workflows({initialId}: {initialId?:string}) {
       .some((n) => n.kind === 'call' && n.action === a.id)
   );
   const [result, show] = useState<FlowReport>();
-  type Archive = { page: number; more: boolean; active: boolean; records: FlowReport[] };
+  type Archive = { retentionDays?: number; page: number; more: boolean; active: boolean; records: FlowReport[] };
   const [archive, setArchive] = useState<Archive & { filter: string; all: boolean }>();
   const [retry, setRetry] = useState<[boolean, number, string, boolean]>();
   const [stepView, viewSteps] = useState(false);
@@ -777,7 +777,7 @@ export default function Workflows({initialId}: {initialId?:string}) {
 
                     </div>
                     <p>{archive.all ? '全部工作流（含已删除任务）' : '当前工作流'}</p>
-                    <p>{archive.active ? '保留最近 90 天的执行结果，仅展示步骤状态和耗时。' : '当前未启用归档，仅显示已保存的记录。'}</p>
+                    <p>{archive.active ? '保留最近 '+(archive.retentionDays ?? 90)+' 天的执行结果，仅展示步骤状态和耗时。' : '当前未启用归档，仅显示已保存的记录。'}</p>
                     <Button disabled={loading} onClick={() => run(true)}>
                       返回实时记录
                     </Button>

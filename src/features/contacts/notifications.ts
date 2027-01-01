@@ -2,7 +2,6 @@ import { socialTarget, socialCapabilities, socialPlatforms } from 'alemonjs';
 import { check } from 'alemonjs/panel';
 import { hash, key, validId, account, type Account } from '../../infrastructure/storage.js';
 import { sql, write } from '../../infrastructure/sql.js';
-import { config } from '../../app/config.js';
 import { get, put } from './settings.js';
 import { scope, getContactSyncStatus } from './policy.js';
 import type { ListScope } from './audience.js';
@@ -43,8 +42,6 @@ const defaults = (): SyncNotifications => ({
   suppressDuplicates: true,
   notifyRecovery: true
 });
-export const permittedCaller = (app?: string) => !app || !!(config().pushers?.includes(app) && config().moderators?.includes(app));
-const permitted = (r: Rule) => permittedCaller(r.app);
 const directory = (s: ListScope) => key(s, s.kind);
 const endpointKey = (t: NotificationEndpoint) => hash(t.scope, t.id, t.guildId, t.topic);
 // Preserve existing SQL receipt keys for rules sent by the source robot.
@@ -238,7 +235,6 @@ type Status = Awaited<ReturnType<typeof getContactSyncStatus>>;
 const incident = (s: Status) => s.incidentAt ?? s.alertedAt ?? s.lastFailureAt;
 function eligible(r: Rule, s: Status, n: NoticeRef) {
   return (
-    permitted(r) &&
     r.settings.enabled &&
     incident(s) === n.incident &&
     (n.recovery ? !s.failures && !!s.recoveredAt && r.settings.notifyRecovery : s.enabled && s.alert)
@@ -295,7 +291,7 @@ function build(r: Rule, t: AlertTarget, id: string, type: Job['type'], text: str
   };
 }
 async function allowed(j: Job, r?: Rule) {
-  if (!r || !permitted(r) || r.app !== j.ruleApp || !permittedCaller(j.app)) return false;
+  if (!r || r.app !== j.ruleApp) return false;
   const target = findTarget(r, j.ref.target);
   if (!target || signature(r, target) !== j.path) return false;
   if (j.type === 'test') return r.settings.revision === j.revision;
@@ -397,7 +393,7 @@ export async function sendNotification(
   const id = await write(async () => {
     const book = await read(),
       r = book[d];
-    check(q.confirm === true && r && q.revision === r.settings.revision && permitted(r), '请确认发送并重新核对通知配置', 409);
+    check(q.confirm === true && r && q.revision === r.settings.revision, '请确认发送并重新核对通知配置', 409);
     let job: Job, old: Job | undefined;
     if ('id' in q) {
       old = await lookup(q);
@@ -451,7 +447,7 @@ async function schedule(id: string, k: string, now: number) {
   return write(async () => {
     const book = await read(),
       r = book[id];
-    if (!r?.settings.enabled || !permitted(r)) return;
+    if (!r?.settings.enabled) return;
     const t = findTarget(r, k);
     if (!t) return;
     const a = r.source,
@@ -508,7 +504,7 @@ export async function dispatchNotifications(submit: Submit, now = Date.now()) {
   for (const row of pending) await send(String(row.get('id')));
   const book = await read();
   for (const [id, r] of Object.entries(book)) {
-    if (!r.settings.enabled || !permitted(r)) continue;
+    if (!r.settings.enabled) continue;
     const s = await getContactSyncStatus(r.source);
     if (
       !s.alert &&

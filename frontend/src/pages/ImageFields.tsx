@@ -138,10 +138,15 @@ export function ImageFields({
   );
 }
 
-export function ImagePreview({ image, values, thumbnail = false }: { image: ImageBlock; values: Samples; thumbnail?: boolean }) {
+export function ImagePreview({ image, values, thumbnail = false, maxHeight }: { image: ImageBlock; values: Samples; thumbnail?: boolean; maxHeight?: number }) {
   if (image.type === 'image') return image.image ? <Picture id={image.image} thumbnail={thumbnail} /> : <>图片</>;
+  const { width, height } = image.canvas;
+  const previewWidth = maxHeight ? Math.min(width, maxHeight * width / height) : undefined;
   return (
-    <div className='miniCanvas' style={{ aspectRatio: image.canvas.width + '/' + image.canvas.height }}>
+    <div className='miniCanvas' style={{
+      aspectRatio: width + '/' + height,
+      ...(previewWidth && { width: previewWidth + 'px', minWidth: 0, maxWidth: '100%' })
+    }}>
       <CanvasPreview canvas={image.canvas} values={values} />
     </div>
   );

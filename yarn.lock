@@ -1376,10 +1376,10 @@ aggregate-error@^4.0.1:
     clean-stack "^4.0.0"
     indent-string "^5.0.0"
 
-alemonjs@2.2.2:
-  version "2.2.2"
-  resolved "https://registry.npmjs.org/alemonjs/-/alemonjs-2.2.2.tgz#cefd4bc0a1def89d4cbae3eb28a4c6e70021a5f5"
-  integrity sha512-DSMuLIILS0/gz/0AL7iuQkaoqU2PNc0POgZArgtDf17K8nTQTBURO6ODPXrTFjf6HCAPCzKfAc3vP3pTl9M4wQ==
+alemonjs@2.2.7:
+  version "2.2.7"
+  resolved "https://registry.npmjs.org/alemonjs/-/alemonjs-2.2.7.tgz#3274aa081805cc2b6db159a0dd1d49785574107b"
+  integrity sha512-Ds3lSbpN/8q/EK6Pb16nrhZiPqpfYkOShST4vHxmMfTdZ5MJ3pntX/fCC95GvayowKjSN3xFdSaq/PL46WJhrQ==
   dependencies:
     "@koa/cors" "^5.0.0"
     "@napi-rs/canvas" "0.1.80"

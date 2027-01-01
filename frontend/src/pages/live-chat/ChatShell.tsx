@@ -1,14 +1,20 @@
+import type { ChatSection } from '../GroupExtras';
+import { OpenById } from './OpenById';
+import { storeLocal, hasDraft, type StoredDraft, lookupDraft, putDraft, remoteRooms, mentionDrafts, saveFlags, activityEvent } from './roomState';
+import { useConfirm } from '@/components/ui/alert-dialog';
+import { MessageActions, type Operation } from './MessageActions';
+import { sendIntent } from './sendIntent';
 import { DropdownMenu } from '@/components/ui/dropdown-menu';
 import { useListPosition } from '@/lib/workspaceState';
 import { WindowRows, More } from '@/components/ui/continuous';
 import { ImageSource, inlineFile, inlineImage } from '../InlineImage';
 import { invalidateRoomPreview } from '@/api/viewReads';
 import { Loading } from '@/components/ui/skeleton';
-import { identity, preferences, readMarks, mutedRooms, aliases, pinnedRooms, stars, draftCache, positions } from './roomState';
+import { localKey, identity, preferences, readMarks, mutedRooms, aliases, pinnedRooms, stars, draftCache, positions } from './roomState';
 import { ReachInfo, type ChatDraft } from '../Delivery';
 import { lazy, Suspense } from 'preact/compat';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { Info, BellOff, Users, UserRound, Hash, Scissors, Plus, MoreHorizontal, Settings2, BookImage, Pin, Star, AtSign, ListFilter, ArrowLeft, Send, Layers, Search, History, RefreshCw, Smile, ClipboardPaste, Copy, Quote, X, ArrowDown, Image as ImageIcon } from 'lucide-preact';
+import { ChevronRight, BellOff, Users, UserRound, Hash, Scissors, Plus, MoreHorizontal, Settings2, BookImage, Pin, Star, AtSign, ListFilter, ArrowLeft, Send, Layers, Search, History, RefreshCw, Smile, ClipboardPaste, Copy, Quote, X, ArrowDown, Image as ImageIcon } from 'lucide-preact';
 import { admin } from '@/api/console';
 import type { Bot, Row } from '@/api/contacts';
 import { Button } from '@/components/ui/button';
@@ -23,7 +29,25 @@ import { useDraft } from '../drafts';
 import { pushNotice } from '../PushHistory';
 
 type Attachment = { label: string; url?: string; asset?: string };
-export type Message = { avatar?: string; media?: Attachment[]; key: string; at: number; name: string; sender: string; text: string; mine: boolean };
+type DeliveryReceipt = {
+  state: 'waiting' | 'sending' | 'confirmed' | 'failed' | 'unconfirmed' | 'cancelled';
+  requestId: string;
+  revision: number;
+  error: string;
+  waitingForBot?: boolean;
+  confirmed: number;
+  total: number;
+};
+function receiptLabel(receipt: DeliveryReceipt) {
+  const labels = {
+    waiting: receipt.waitingForBot ? '等待上线' : '排队中',
+    sending: '发送中', confirmed: '平台已确认', failed: '发送失败',
+    unconfirmed: '回执不明', cancelled: '已取消'
+  };
+  const progress = receipt.total > 1 ? ' ' + receipt.confirmed + '/' + receipt.total : '';
+  return labels[receipt.state] + progress;
+}
+export type Message = { platformId?:string;multi?:boolean;multiple?:boolean;replyKey?:string;replyTo?:string;edited?:boolean;recalled?:boolean; delivery?: DeliveryReceipt; plugin?: string; avatar?: string; media?: Attachment[]; key: string; at: number; name: string; sender: string; text: string; mine: boolean };
 type HistoryPage = { items: Message[]; more: boolean };
 type Props = {
   rail: RailControls;
@@ -46,14 +70,17 @@ function shortTime(at: number) {
     ? { hour:'2-digit', minute:'2-digit' } : { month:'numeric',day:'numeric' });
 }
 const visits = new Map<string,Row[]>();
+window.addEventListener('console-clear-chat',()=>visits.clear());
 type Member = { id: string; name: string };
-const mentionDrafts = new Map<string, Member>();
 
 const formatTime = (at: number) => day(at) === day(Date.now()) ? shortTime(at) : new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 const GroupConsole = lazy(() => import('../GroupAdmin'));
 
 type RailControls = {
+  closeTemporary?:(row:Row)=>void;
+  openArchive?:()=>void;
+  anchor?:string;
   query: string;
   find: (value:string) => void;
   roomFilter: string;
@@ -70,7 +97,6 @@ export type RailProps = { syncFlags?:()=>void; hiddenThread?:boolean } &  Omit<P
   room?:Row;
   sending:boolean;
   switchRoom:(row:Row)=>void;
-  compose?:()=>void;
 };
 const mediaIcons: Record<string,string> = {
   图片:'🖼️', 照片:'🖼️', 文件:'📎', 视频:'🎬', 语音:'🎤', 动画表情:'🙂', 表情:'🙂'
@@ -99,8 +125,67 @@ function RoomInfo({row, title, close, send, updated, total, partial, sending}:{
   </Dialog>;
 }
 
-export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,total,changePage,offline,enabled,sending,switchRoom,compose,
-  query,find,roomFilter,setRoomFilter,categories,expandCategories,direct,loading,updated,partial,refreshRows}:RailProps) {
+function ReadingSync({ sessionId, close }: { sessionId: string; close: () => void }) {
+  const [code, setCode] = useState('');
+  const [input, setInput] = useState('');
+  const [notice, notify] = useState('');
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const controller = useRef(new AbortController());
+  useEffect(() => () => controller.current.abort(), []);
+  async function sync(token = '') {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    notify('');
+    try {
+      const response = await fetch('./api/chat-read?kind=chat-sync', {
+        method: 'POST',
+        headers: { 'X-Panel-Session': sessionId, 'X-Chat-Link': token },
+        signal: AbortSignal.any([controller.current.signal, AbortSignal.timeout(10000)])
+      });
+      if (response.status === 409) throw Error('同步码无效、已使用或已过期');
+      if (!response.ok) throw Error('请核对登录和会话权限');
+      const data = (await response.json()).data;
+      if (data.paired) {
+        location.reload();
+        return;
+      }
+      setCode(data.code);
+    } catch (e) {
+      if (!controller.current.signal.aborted) notify(String(e));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+  return <Dialog title="同步已读进度" close={close}>
+    <div className="grid gap-3 text-sm">
+      {code ? <>
+        <p>请在自己的另一台设备上输入同步码。5 分钟内有效，仅可使用一次。</p>
+        <input aria-label="本次同步码" className="w-full rounded bg-muted p-2 font-mono text-xs" readOnly value={code} onFocus={e=>e.currentTarget.select()}/>
+        <Button onClick={() => void (navigator.clipboard?.writeText(code) ?? Promise.reject()).then(()=>notify('已复制'),()=>notify('请选中同步码手动复制'))}>复制同步码</Button>
+      </> : <>
+        <p>在保有阅读进度的设备生成同步码，在新设备输入。同步后两端共用已读位置，当前页面将刷新。</p>
+        <Button disabled={busy} variant="outline" onClick={() => void sync()}>生成同步码</Button>
+        <input aria-label="另一台设备的同步码" placeholder="输入另一台设备的同步码" className="rounded bg-muted p-2" value={input} maxLength={36} onInput={e=>setInput(e.currentTarget.value)}/>
+        <Button disabled={busy || !/^[a-f0-9-]{36}$/.test(input.trim())} onClick={()=>void sync(input.trim())}>使用该进度并刷新</Button>
+      </>}
+      {!!notice && <span role="status">{notice}</span>}
+    </div>
+  </Dialog>;
+}
+
+async function saveRead(session: string, address: string, through: string) {
+  const params = new URLSearchParams({ kind: 'chat-read', address, through });
+  const response = await fetch('./api/chat-read?' + params, {
+    method: 'POST', headers: { 'X-Panel-Session': session }, signal: AbortSignal.timeout(10000)
+  });
+  if (!response.ok || !(await response.json()).data?.marked) throw Error('已读进度同步失败');
+}
+
+export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,total,changePage,offline,enabled,sending,switchRoom,
+  query,find,roomFilter,setRoomFilter,categories,expandCategories,direct,loading,updated,partial,refreshRows,openArchive,closeTemporary}:RailProps) {
   const {sessionId,can} = useConsole();
   const [menu,openMenu]=useState<Row>();
   const hold=useRef(0);
@@ -119,6 +204,7 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
   };
 
   const [adding, setAdding] = useState(false);
+  const [openingId, showById] = useState(false);
   const [directoryOpen, openDirectory] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
   useLayoutEffect(()=>{
@@ -187,13 +273,6 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
     return () => { active=false; clearTimeout(timer); };
   },[match,directoryOpen,sessionId,bot.key,roomFilter]);
   const suggestions = match ? found : lastRooms.filter(row=>!['group','user'].includes(roomFilter) || roomFilter===row.scope);
-  function startRoom(scope:string) {
-    setAdding(false);
-    expandCategories(true);
-    setRoomFilter(scope);
-    find('');
-    searchBox.current?.querySelector('input')?.focus();
-  }
   const [highlight, selectResult] = useState(0);
   useEffect(() => selectResult(0), [match, directoryOpen]);
   useEffect(() => {
@@ -210,30 +289,40 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
 
   useEffect(() => {
     for (const row of previews) {
-      const id = JSON.stringify([sessionId, bot.key, identity(row)]);
-      if (row.preview && !readMarks.has(id)) readMarks.set(id,row.preview.key);
-    }
-    if(enabled && can('view.chat')) for(const row of rows){
-      const id=JSON.stringify([sessionId,bot.key,identity(row)]);
-      if(!readMarks.has(id))readMarks.set(id,row.preview?.key || '');
+      if (row.preview?.unread !== undefined) {
+        readMarks.set(JSON.stringify([sessionId, bot.key, identity(row)]), row.preview.unread ? '' : row.preview.key);
+      }
     }
     while (readMarks.size > 5000) readMarks.delete(readMarks.keys().next().value!);
-  }, [sessionId, bot.key, previews,rows,enabled]);
-  const byId = new Map(previews.map(row => [identity(row),row.preview]));
+  }, [sessionId, bot.key, previews]);
+  const previewById = new Map(previews.map(row => [identity(row),row.preview]));
   const selected = room && identity(room);
   const roomId = JSON.stringify([sessionId,bot.key,selected]);
-  const entries = rows.map(row => {
+  const [organize,manage]=useState(false);
+  const [includingHidden,includeHidden]=useState(false);
+  const [selectedRows,selectRows]=useState<Row[]>([]);
+  const [editing,lockRows]=useState(false);
+  const hidden=(row:Row)=>remoteRooms.get(JSON.stringify([sessionId,bot.key,identity(row)]))?.hidden;
+  async function arrange(patch:Record<string,unknown>) {
+    lockRows(true);
+    try {
+      for(const row of selectedRows)await saveFlags(sessionId,bot,row,patch);
+      manage(false);
+    }catch(e){lookupFailed(String(e));}
+    finally{lockRows(false);syncFlags?.();refreshRows();}
+  }
+  const entries = rows.filter(row=>row.temporary || includingHidden || !hidden(row)).map(row => {
     const id = identity(row);
     const key = JSON.stringify([sessionId, bot.key, id]);
-    const preview = enabled ? byId.get(id) ?? row.preview : undefined;
+    const preview = enabled ? previewById.get(id) ?? row.preview : undefined;
     const prior = readMarks.get(key);
-    return { ...row, alias: aliases.get(key), muted: mutedRooms.has(key), preview, pinned: pinnedRooms.has(key), draft: key !== roomId && (draftCache.get(key) || mentionDrafts.get(key)?.name),
-      changed: (hiddenThread || selected!==id) && prior!==undefined && preview && !preview.mine && prior < preview.key };
+    return { ...row, alias: aliases.get(key), muted: mutedRooms.has(key), preview, pinned: pinnedRooms.has(key), draft: key !== roomId && (draftCache.get(key) || mentionDrafts.get(key)?.name || (hasDraft(lookupDraft(key)) ? '[附件或引用]' : '')),
+      changed: preview?.unread !== undefined ? preview.unread > 0 && prior !== preview.key : (hiddenThread || selected!==id) && prior!==undefined && preview && !preview.mine && prior < preview.key };
   });
   const unreadCount = entries.filter(x=>x.changed).length;
   const list = entries.filter(row => roomFilter === 'all' || row.scope === roomFilter || (roomFilter === 'unread' && row.changed))
     .filter(row => !match || [row.alias,row.name,row.note,row.id,row.destination?.topic,row.preview?.text].join(' ').toLowerCase().includes(match.toLowerCase()))
-    .sort((a,b) => Number(b.pinned) - Number(a.pinned) || (b.preview?.at || b.lastSeen || 0) - (a.preview?.at || a.lastSeen || 0));
+    .sort((a,b) => Number(!!b.temporary)-Number(!!a.temporary) || Number(b.pinned) - Number(a.pinned) || (b.preview?.at || b.lastSeen || 0) - (a.preview?.at || a.lastSeen || 0));
 
   useEffect(()=>{
     function escape(e:KeyboardEvent){
@@ -266,10 +355,11 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
           <button className="qq-add" aria-label="会话快捷操作" aria-expanded={adding} title="更多操作" disabled={sending}
             onClick={() => { openDirectory(false); setAdding(!adding); }}><Plus size={17}/></button>
           {adding && <div className="qq-room-tools qq-actions">
-            <button onClick={()=>{setAdding(false);expandCategories(true);setRoomFilter('all');find('');}}><Layers size={16}/>全部会话</button>
-            <button onClick={()=>startRoom('user')}><UserRound size={16}/>发起私聊</button>
-            <button onClick={()=>startRoom('group')}><Users size={16}/>查找群聊</button>
-            {room && compose && canSend(room) && <button onClick={()=>{ setAdding(false); compose(); }}><Send size={16}/>气泡设计器</button>}
+            {openArchive && <button onClick={()=>{setAdding(false);openArchive();}}>搜索消息与收藏</button>}
+            {enabled && <button onClick={()=>{setAdding(false);selectRows([]);manage(true);}}>整理会话</button>}
+            {enabled && <button onClick={()=>{setAdding(false);includeHidden(!includingHidden);}}>{includingHidden?'不显示隐藏会话':'显示隐藏会话'}</button>}
+            {can('view.chat') && can('view.recent') && bot.features.some(f=>f==='sendUser'||f==='sendGroup') &&
+              <button onClick={()=>{setAdding(false);showById(true);}}><Hash size={16}/>按 ID 打开会话</button>}
           </div>}
           {directoryOpen && <div className="qq-lookup" onKeyDown={event=>{ if(event.key==='Escape') openDirectory(false); }}>
             <header>{match ? '匹配会话' : '最近搜索'}
@@ -297,16 +387,17 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
         <div className="room-sync">
           <span>{bot.routingBlocked ? '仅查看' : offline ? '离线' : bot.state === 'observed' ? '收到事件' : '在线'}</span>
           <small>{!enabled && '记录暂停 · '}{updated ? '最近同步 ' + new Date(updated).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}) : '暂未同步'}</small>
+          {openArchive && <Button variant="ghost" aria-label="聊天归档" title="搜索全部会话与采集状态" onClick={openArchive}><History size={15}/></Button>}
           <Button variant="ghost" aria-label="刷新账号和会话" title="刷新账号和会话" disabled={sending || loading} onClick={refreshRows}><RefreshCw size={15}/></Button>
         </div>
         <div className="chat-rooms" ref={scroll}>
           {<WindowRows scope={"live-chat/ChatShelllist:"+(roomFilter)} estimate={62} rows={list} render={row => {
             const id = identity(row);
             const name = row.alias || row.name || row.id;
-            const summary = row.preview?.text || row.note || row.destination?.topic ||
+            const summary = row.preview?.text || (row.temporary ? '临时会话' : '') || row.note || row.destination?.topic ||
               (row.destination ? scopeName(row) + ' · ' + row.id : '仅查看 · ' + row.id);
             const preview = summary.replace(/^([^：]{1,60}：)?\[(图片|照片|文件|视频|语音|动画表情|表情)\]/,
-              (_,sender:string,kind:string)=>(sender || '')+mediaIcons[kind]+' ');
+              (_: string, sender: string, kind: string)=>(sender || '')+mediaIcons[kind]+' ');
             const last = row.preview?.at || row.lastSeen;
             return (
               <div key={id} className="qq-room-entry" data-current={selected === id}>
@@ -333,8 +424,9 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
                   <span className="flex min-w-0 items-center gap-1">
                     <small className="truncate" title={summary}>{row.draft ? <span className="text-destructive">[草稿] {row.draft}</span> :
                       preview}</small>
+                    {row.changed && !!row.preview?.mentions && <small className="text-destructive">@我 {row.preview.mentions}</small>}
                     {row.muted && <BellOff size={13} aria-label="消息免打扰" />}
-                    {row.changed && !row.muted && <i aria-label="有新消息" className="ml-auto size-2 shrink-0 rounded-full bg-primary" />}
+                    {row.changed && !row.muted && <small aria-label="有新消息" className="ml-auto shrink-0 rounded-full bg-primary px-1.5 text-primary-foreground">{row.preview?.unread || 1}</small>}
                   </span>
                 </span>
               </button>
@@ -354,17 +446,37 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
           {roomFilter!=='unread' && (page+1)*30<total && <More token={page} paused={loading} load={()=>changePage(page+1)}/>}
           {partial && <small>仅显示已同步的会话</small>}
         </div>
+        {openingId && <OpenById bot={bot} close={()=>showById(false)} open={row=>{
+          showById(false);
+          switchRoom(row);
+        }}/>}
+        {organize && <Dialog title="整理当前页会话" close={()=>{if(!editing)manage(false);}}>
+          <div style={{height:'40dvh',overflowY:'auto'}}>
+            {rows.filter(row=>!row.temporary).map(row=><label className="flex gap-2 p-2" key={identity(row)}>
+              <input type="checkbox" disabled={editing} checked={selectedRows.some(r=>identity(r)===identity(row))} onChange={e=>selectRows(e.currentTarget.checked?[...selectedRows,row]:selectedRows.filter(r=>identity(r)!==identity(row)))}/>
+              {row.name||row.id}{hidden(row)?' · 已隐藏':''}
+            </label>)}
+          </div>
+          <div className="flex flex-wrap gap-1">{Object.entries<Record<string, boolean>>({隐藏:{hidden:true},恢复:{hidden:false},免打扰:{muted:true},恢复提醒:{muted:false},置顶:{pinned:true},取消置顶:{pinned:false}}).map(([label,patch])=>
+            <Button variant="ghost" disabled={editing||!selectedRows.length} onClick={()=>arrange(patch)}>{label}</Button>)}</div>
+        </Dialog>}
         {menu && <Dialog title={menu.name || menu.id} close={()=>openMenu(undefined)}>
           <div className="room-options">
-            {([['置顶会话','取消置顶',pinnedRooms],['消息免打扰','恢复消息提醒',mutedRooms]] as const).map(([label,undo,set])=>{
+            {menu.temporary && <Button variant="ghost" onClick={()=>{openMenu(undefined);closeTemporary?.(menu);}}>关闭临时会话</Button>}
+            {!menu.temporary && ([['置顶会话','取消置顶',pinnedRooms],['消息免打扰','恢复消息提醒',mutedRooms]] as const).map(([label,undo,set])=>{
               const key=JSON.stringify([sessionId,bot.key,identity(menu)]);
               return <Button variant="ghost" key={label} onClick={()=>{
                 if(set.has(key)) set.delete(key); else set.add(key);
+                void saveFlags(sessionId,bot,menu,set===pinnedRooms ? {pinned:set.has(key)} : {muted:set.has(key)});
                 syncFlags?.(); openMenu(undefined);
               }}>{set.has(key)?undo:label}</Button>
             })}
             {menu.preview && <Button variant="ghost" onClick={()=>{
-              readMarks.set(JSON.stringify([sessionId,bot.key,identity(menu)]),menu.preview!.key);
+              const address = JSON.stringify({ platform: bot.Platform, botId: String(bot.BotId), scope: menu.scope, id: menu.id, destination: menu.destination });
+              void saveRead(sessionId, address, menu.preview!.key).then(() => {
+                readMarks.set(JSON.stringify([sessionId,bot.key,identity(menu)]),menu.preview!.key);
+                syncFlags?.();
+              }).catch(() => lookupFailed('已读进度同步失败'));
               openMenu(undefined);
             }}>标记为已读</Button>}
             <Button variant="ghost" aria-label={'会话详情 · '+menu.name} onClick={()=>{inspectRow(menu);openMenu(undefined);}}>会话详情</Button>
@@ -381,7 +493,7 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
 // attachments and its draft guard; switching conversations must not remount the list.
 export function ChatShell(props: Props) {
   const {sessionId} = useConsole();
-  const { bot, room, rail, rows, previews, page, total, changePage, offline, enabled, compose } = props;
+  const { bot, room, rail, rows, previews, page, total, changePage, offline, enabled } = props;
   const [compact, setCompact] = useState(() => preferences.get(sessionId)?.compact ?? false);
   const [sending, wait] = useState(false);
   const [railVisible, displayRail] = useState(false);
@@ -391,8 +503,8 @@ export function ChatShell(props: Props) {
   return (
     <div className={compact ? "qq-live-shell chat-compact" : "qq-live-shell"} data-rail={railVisible}>
       <RoomList hiddenThread={railVisible} syncFlags={syncFlags} switchRoom={row => switchRef.current(row)}
-        {...{bot,room,rows,previews,page,total,changePage,offline,enabled,sending,compose}} {...rail}/>
-      <Conversation key={identity(room)} {...props} {...{compact,setCompact,sending,wait,railVisible,displayRail,syncFlags,switchRef}} />
+        {...{bot,room,rows,previews,page,total,changePage,offline,enabled,sending}} {...rail}/>
+      <Conversation key={identity(room)+(rail.anchor||"")} {...props} {...{compact,setCompact,sending,wait,railVisible,displayRail,syncFlags,switchRef}} />
     </div>
   );
 }
@@ -410,21 +522,25 @@ type ConversationProps = Props & {
 
 function Conversation({ rail, room, bot, rows, total, choose, back, compose, offline, enabled,
   compact, setCompact, sending, wait, railVisible, displayRail, syncFlags, switchRef }: ConversationProps) {
-  const { sessionId, can } = useConsole();
+  const { sessionId, can, administrator } = useConsole();
+  const [syncReading, openReading] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [more, setMore] = useState(false);
   const [error, report] = useState('');
   const [loading, load] = useState(true);
-  const roomId = JSON.stringify([sessionId, bot.key, identity(room)]);
+  const roomId = localKey(sessionId,bot,room);
   const [text, setText] = useState(() => draftCache.get(roomId) || '');
   const [mention, tag] = useState<Member | undefined>(() => mentionDrafts.get(roomId));
 
   const [card, showCard] = useState(false);
   const [details, detail] = useState(false);
-  const [toolsOpen, toggleTools] = useState(false);
-  const [focusKey, locate] = useState(()=>positions.get(roomId)||'');
+  const firstUnreadRef = useRef(room.preview?.unread && (room.preview.unread > 1 || room.preview.mine) ? room.preview.firstUnread || '' : '');
+  const firstUnread = rail.anchor ? '' : firstUnreadRef.current;
+  const initialPosition = rail.anchor || firstUnread || positions.get(roomId) || '';
+  const [focusKey, locate] = useState(initialPosition);
 
   const currentHeader = useRef<HTMLDivElement>(null);
+  const [metadata, showMetadata] = useState(false);
   const [album, openAlbum] = useState(false);
 
   const [ctrlSend, changeShortcut] = useState(() => preferences.get(sessionId)?.ctrlSend ?? false);
@@ -435,14 +551,6 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
     const source = item.url || item.asset;
     return source ? [{ key: event.key + index, source, name: event.name, at: event.at }] : [];
   }));
-  useEffect(() => {
-    if (!toolsOpen) return;
-    const hide = (e:Event) => {
-      if (e.target instanceof Node && !currentHeader.current?.contains(e.target)) toggleTools(false);
-    };
-    document.addEventListener('pointerdown',hide);
-    return () => document.removeEventListener('pointerdown',hide);
-  },[toolsOpen]);
   const [member, selectMember] = useState<Message>();
   const [memberPicker, pick] = useState(false);
   const [memberQuery, searchMembers] = useState('');
@@ -452,19 +560,29 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
   const pinned = pinnedRooms.has(roomId);
   const [favorites, setFavorites] = useState(() => stars.get(roomId) || new Set<string>());
   const [savedOnly, showSaved] = useState(false);
-  const [image, setImage] = useState('');
+  const [image, setImage] = useState(()=>can('view.assets') ? lookupDraft(roomId).image || '' : '');
+  const [quoteKey, quoteId] = useState(()=>lookupDraft(roomId).quote);
+  const [conflict, showConflict] = useState(()=>!!remoteRooms.get(roomId)?.alternate);
+  const [conflictOpen, inspectConflict] = useState(()=>conflict);
+  const [syncError, draftError] = useState('');
   const [preview, inspect] = useState('');
   const [historyTab, setHistoryTab] = useState<Category>('全部');
   const [searchOpen, toggleSearch] = useState(false);
   function browseHistory(kind: Category) {
-    toggleTools(false);
+    detail(false);
+    showCard(false);
     showSaved(false);
     filterSender('');
     setHistoryTab(kind);
     toggleSearch(true);
   }
-  const [context, setContext] = useState(()=>positions.get(roomId)||'');
+  const [context, setContext] = useState(initialPosition);
   const searching = !!context;
+  const [hasLater, setLater] = useState(false);
+  const [after, forward] = useState('');
+  // Match the older-history window size while keeping the first unread line anchored.
+  const prefetched = useRef(0);
+  const readingUnread = !!context && context === firstUnread;
   const [sender, filterSender] = useState('');
   const [cursor, setCursor] = useState('');
   const [unread, countNew] = useState(0);
@@ -487,16 +605,70 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
       window.removeEventListener('offline',update);
     };
   }, []);
+  const draftSnapshot = useRef<StoredDraft>(lookupDraft(roomId));
+  const draftDirty = useRef(false);
+  const preserveDraft = useRef(false);
+  const initialDraft = useRef(true);
+  const currentDraft = {text, image:image || undefined, mention, quote:quoteKey};
+  draftSnapshot.current = currentDraft;
+  function persistDraft() {
+    if(room.temporary || !enabled || !draftDirty.current || preserveDraft.current || conflict) return;
+    draftDirty.current=false;
+    void putDraft(sessionId,bot,room,draftSnapshot.current).catch(()=>{
+      draftDirty.current=true;
+      draftError('草稿尚未同步');
+    });
+  }
   useEffect(() => {
-    if (text) draftCache.set(roomId,text);
-    else draftCache.delete(roomId);
-    if (draftCache.size > 50) draftCache.delete(draftCache.keys().next().value!);
-  }, [text,roomId]);
+    const receive = (e:Event) => {
+      const detail=(e as CustomEvent).detail;
+      if(detail.key!==roomId || !detail.conflict) return;
+      showConflict(true);
+      inspectConflict(true);
+    };
+    const flushHidden=()=>{if(document.hidden)persistDraft();};
+    document.addEventListener('visibilitychange',flushHidden);
+    window.addEventListener(activityEvent,receive);
+    window.addEventListener('pagehide',persistDraft);
+    window.addEventListener('blur',persistDraft);
+    window.addEventListener('online',persistDraft);
+    return ()=>{
+      document.removeEventListener('visibilitychange',flushHidden);
+      window.removeEventListener(activityEvent,receive);
+      window.removeEventListener('pagehide',persistDraft);
+      window.removeEventListener('blur',persistDraft);
+      window.removeEventListener('online',persistDraft);
+      persistDraft();
+    };
+  },[roomId,enabled,conflict,room.temporary]);
+  useEffect(() => {
+    if(initialDraft.current) { initialDraft.current=false; return; }
+    if (!enabled && !room.temporary) return;
+    if (preserveDraft.current) { preserveDraft.current=false; return; }
+    storeLocal(roomId,currentDraft);
+    if (room.temporary) return;
+    draftDirty.current=true;
+    const timer=window.setTimeout(persistDraft,300);
+    return ()=>clearTimeout(timer);
+  }, [text,image,mention,quoteKey,roomId,enabled,room.temporary]);
+  async function useVersion(chosen:StoredDraft) {
+    try {
+      await putDraft(sessionId,bot,room,chosen,true);
+      preserveDraft.current=true;
+      draftDirty.current=false;
+      setText(chosen.text);
+      setImage(chosen.image || '');
+      tag(chosen.mention);
+      quoteId(chosen.quote);
+      showConflict(false);
+      inspectConflict(false);
+      draftError('');
+    } catch (err) { draftError(String(err)); }
+  }
   const input = (value: string) => {
     setText(value);
     requestAnimationFrame(() => editor.current?.focus());
   };
-  const [metadata, showMetadata] = useState(false);
 
   const returningFromList = useRef(false);
   useLayoutEffect(() => {
@@ -528,13 +700,37 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
       return;
     }
     const open = () => { displayRail(false); choose(row); };
-    if (image) void guard(open)();
+    if (image && !enabled && !room.temporary) void guard(open)();
     else open();
   };
+  const acknowledged = useRef('');
+  const canRead = useRef(true);
+  canRead.current = !searchOpen && !savedOnly && !railVisible;
+  useEffect(() => {
+    function onVisibility() {
+      if (!document.hidden && stick.current && !searching && canRead.current) {
+        acknowledge(newest.current);
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [roomId, context, railVisible, searchOpen, savedOnly]);
+  function acknowledge(key: string) {
+    if (room.temporary || !key || !canRead.current || (searching && !readingUnread) || document.hidden || acknowledged.current >= key) return;
+    acknowledged.current = key;
+    void saveRead(sessionId, address, key).then(() => {
+      if (acknowledged.current === key) {
+        readMarks.set(roomId, key);
+        if (room.preview?.key === key || !room.preview || key >= room.preview.key) syncFlags?.();
+      }
+    }).catch(() => {
+      if (acknowledged.current === key) acknowledged.current = '';
+    });
+  }
   useEffect(()=>{
     if(!railVisible && !searching && !savedOnly && stick.current && newest.current && !document.hidden)
-      readMarks.set(roomId,newest.current);
-  },[railVisible,savedOnly,searching,roomId]);
+      acknowledge(newest.current);
+  },[railVisible,savedOnly,searchOpen,searching,roomId]);
   const atList=useRef(railVisible);
   const viewingSaved=useRef(savedOnly);
   viewingSaved.current=savedOnly;
@@ -544,7 +740,7 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
     stick.current = true;
     countNew(0);
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-    if (newest.current) readMarks.set(roomId, newest.current);
+    if (newest.current) acknowledge(newest.current);
   };
   function closeSearch() {
     setHistoryTab('全部');
@@ -555,7 +751,6 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
 
   useLayoutEffect(() => {
     function keydown(e: KeyboardEvent) {
-      if (e.key === 'Escape' && toolsOpen) { toggleTools(false); return; }
       if (e.isComposing || document.querySelector('dialog[open],[role="dialog"],[role="alertdialog"]')) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
@@ -566,25 +761,25 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
     }
     document.addEventListener('keydown',keydown);
     return () => document.removeEventListener('keydown',keydown);
-  },[searchOpen,savedOnly,toolsOpen]);
+  },[searchOpen,savedOnly]);
 
+  const [action,act]=useState<{mode:Operation;item:Message;items:Message[]}>();
   const [receipt, inform] = useState('');
-  const guard = useDraft(!!text || !!image || !!mention || sending);
+  const guard = useDraft((!enabled && !room.temporary && (!!text || !!image || !!mention)) || sending);
   const log = useRef<HTMLDivElement>(null);
 
   const stick = useRef(true);
   const previousHeight = useRef(0);
   const [headCount, updateCount] = useState<number>();
-  const [management, manage] = useState<{tab:number; user?:string}>();
+  const [management, manage] = useState<{tab:number; user?:string; section?:ChatSection}>();
   const target = room.destination;
   const groupRoom = room.scope === 'group' && target?.scope === 'group' && target.id === room.id;
-  const allowManagement = groupRoom && can('view.moderation');
-  function openManagement(tab: number, user?: string) {
-    toggleTools(false);
+  const allowManagement = !room.temporary && groupRoom && can('view.moderation');
+  function openManagement(tab: number, user?: string, section?:ChatSection) {
     detail(false);
     showCard(false);
     selectMember(undefined);
-    manage({tab,user});
+    manage({tab,user,section});
   }
   const privateChat = room.scope === 'user';
   const op = privateChat ? 'sendUser' : 'sendGroup';
@@ -628,14 +823,46 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
     else next.add(key);
     if (next.size) stars.set(roomId,next);
     else stars.delete(roomId);
+    void saveFlags(sessionId,bot,room,{star:key,saved:next.has(key)});
     setFavorites(next);
   }
   function togglePin() {
     if (pinned) pinnedRooms.delete(roomId);
     else pinnedRooms.add(roomId);
+    void saveFlags(sessionId,bot,room,{pinned:!pinned});
     syncFlags();
   }
-  const visibleMessages = savedOnly ? messages.filter(item => favorites.has(item.key)) : messages;
+  useEffect(()=>{
+    let timer:number;
+    const persist = () => {
+      if(room.temporary || !enabled || searching || savedOnly || railVisible || !messages.length) return;
+      const position=positions.get(roomId) || '';
+      if(position!==(remoteRooms.get(roomId)?.position||'')) void saveFlags(sessionId,bot,room,{position});
+    };
+    const el=log.current;
+    const track = () => { clearTimeout(timer); timer=window.setTimeout(persist,300); };
+    el?.addEventListener('scroll',track);
+    window.addEventListener('pagehide',persist);
+    return ()=>{clearTimeout(timer);el?.removeEventListener('scroll',track);window.removeEventListener('pagehide',persist);persist();};
+  },[roomId,enabled,searching,savedOnly,railVisible,!!messages.length]);
+  const [storedStars,loadStars]=useState<Message[]>([]);
+  useEffect(()=>{
+    if(!savedOnly)return;
+    let active=true;
+    const fetchStars=async()=>{
+      const result=await admin<{items:Message[]}>(sessionId,'chat-state','',{
+        mode:'stars',platform:bot.Platform,botId:String(bot.BotId),room
+      });
+      if(active) loadStars(result.items);
+    };
+    void fetchStars().catch(err=>{
+      if(!active)return;
+      if([401,403].includes(err.status)) window.dispatchEvent(new Event('console-chat-denied'));
+      else inform('暂时无法读取历史收藏');
+    });
+    return ()=>{active=false;};
+  },[roomId,savedOnly]);
+  const visibleMessages = savedOnly ? [...new Map([...storedStars,...messages].filter(item=>favorites.has(item.key)).map(item=>[item.key,item])).values()].sort((a,b)=>a.key.localeCompare(b.key)) : messages;
   function jump(item:Message) {
     closeSearch();
     const el = log.current?.querySelector<HTMLElement>('[data-chat-id="'+item.key+'"]');
@@ -653,8 +880,11 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
   const [tick, refresh] = useState(0);
   useEffect(() => {
     stick.current = true;
+    prefetched.current = 0;
     previousHeight.current = 0;
     newest.current = '';
+    setLater(false);
+    forward('');
     setMessages([]);
     setCursor('');
     countNew(0);
@@ -663,6 +893,8 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
     paginate('');
   }, [context]);
   useEffect(() => {
+    // Clearing a paging cursor must not replace the expanded context with its first page.
+    if (searching && !before && !after && newest.current) return;
     if (paused || !connected) {
       load(false);
       return;
@@ -670,33 +902,57 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
     const controller = new AbortController();
     let timer: number;
     async function read() {
+      let lastPage: (HistoryPage & {newer?:boolean}) | undefined;
       try {
-        const params = new URLSearchParams({ kind: 'chat', address, before, around: before ? '' : context });
+        const params = new URLSearchParams({ kind: 'chat', address, before, after, around: before || after ? '' : context });
         const res = await fetch('./api/contacts?' + params, {
           headers: { 'X-Panel-Session': sessionId },
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)])
         });
         if (!res.ok) {
-          if (res.status === 401 || res.status === 403) setMessages([]);
+          if (res.status === 401 || res.status === 403) { setMessages([]); window.dispatchEvent(new Event("console-chat-denied")); enabled=false; }
           throw Error('读取失败，请检查会话权限和登录状态');
         }
-        const data: HistoryPage & {cursor:string} = (await res.json()).data;
+        const data: HistoryPage & {cursor:string; newer?:boolean} = (await res.json()).data;
         if (controller.signal.aborted) return;
         const last = data.items.at(-1)?.key;
-        if (before || !newest.current || searching || (data.more && !data.items.some(m => m.key === newest.current))) {
+        if (last) lastPage = data;
+        if (!before && searching) setLater(!!data.newer);
+        if (context && !before && !after && !data.items.some(item => item.key === context)) {
+          positions.delete(roomId);
+          locate('');
+          setContext('');
+          return;
+        }
+        // After a long disconnect, resume at the last contiguous message.
+        if (!before && !after && !searching && newest.current && data.more && last && last > newest.current &&
+            !data.items.some(item => item.key === newest.current)) {
+          const anchor = newest.current;
+          // Keep the existing scroll anchor while paging through a reconnect gap.
+          if (!stick.current && !atList.current && !document.hidden) {
+            forward(anchor);
+            return;
+          }
+          firstUnreadRef.current = anchor;
+          setContext(anchor);
+          locate(anchor);
+          return;
+        }
+        if (!after && (before || !newest.current || searching || (data.more && !data.items.some(m => m.key === newest.current)))) {
           setMore(data.more);
           setCursor(data.cursor);
         }
         if (before && log.current) previousHeight.current = log.current.scrollHeight;
+        if (!before && searching && last) newest.current = last;
         if (!before && last && !searching) {
           const prior = newest.current;
           if (prior && last !== prior && !stick.current) countNew(n => n + data.items.filter(m => m.key > prior).length);
           newest.current = last;
-          if (stick.current && !atList.current && !document.hidden && !viewingSaved.current) readMarks.set(roomId,last);
+          if (stick.current && !atList.current && !document.hidden && !viewingSaved.current && !searchOpen) acknowledge(last);
         }
         setMessages(old => {
           // Restart the window after a long disconnect so a missing page is reachable via the older cursor.
-          if (!before && (searching || !old.length || (data.more && !data.items.some(m => m.key === old[old.length-1]?.key)))) {
+          if (!after && !before && (searching || !old.length || (data.more && !data.items.some(m => m.key === old[old.length-1]?.key)))) {
             return data.items;
           }
           const byKey = new Map(old.map(m => [m.key, m]));
@@ -710,7 +966,19 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
       } finally {
         if (!controller.signal.aborted) {
           load(false);
-          if (before) paginate('');
+          if (readingUnread && !before && !after && prefetched.current === 0 && lastPage?.newer) {
+            load(true);
+            prefetched.current = 1;
+            forward(lastPage.items.at(-1)!.key);
+          } else if (after && lastPage?.newer && prefetched.current === 1) {
+            load(true);
+            prefetched.current = 2;
+            forward(lastPage.items.at(-1)!.key);
+          } else if (after && !searching && lastPage?.newer) {
+            // Page forward until the live tail is contiguous. The read cursor stays put.
+            forward(lastPage.items.at(-1)!.key);
+          } else if (after) forward('');
+          else if (before) paginate('');
           else if (enabled && !searching) timer = window.setTimeout(read, 2500);
         }
       }
@@ -720,7 +988,7 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
       controller.abort();
       clearTimeout(timer);
     };
-  }, [address, sessionId, before, tick, enabled, paused, connected, context]);
+  }, [address, sessionId, before, after, tick, enabled, paused, connected, context]);
   useLayoutEffect(() => {
     const el = log.current;
     if (!el || railVisible) return;
@@ -732,6 +1000,43 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
     else if (stick.current) el.scrollTop = el.scrollHeight;
     previousHeight.current = 0;
   }, [messages,railVisible]);
+  // Opening a long unread window must not advance across messages below the viewport.
+  function readVisible() {
+    if (!readingUnread || !log.current || !canRead.current || document.hidden || loading) return;
+    const bounds = log.current.getBoundingClientRect();
+    const lines = log.current.querySelectorAll<HTMLElement>('[data-chat-id]');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i];
+      const box = line.getBoundingClientRect();
+      if (box.bottom > bounds.top && box.bottom <= bounds.bottom + 1 && line.dataset.chatId) {
+        acknowledge(line.dataset.chatId);
+        break;
+      }
+    }
+  }
+  useEffect(() => {
+    if (!readingUnread || railVisible || savedOnly || searchOpen || loading) return;
+    const el = log.current;
+    let timer = window.setTimeout(readVisible, 180);
+    const progress = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(readVisible, 180);
+    };
+    document.addEventListener('visibilitychange', readVisible);
+    el?.addEventListener('scroll', progress);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', readVisible);
+      el?.removeEventListener('scroll', progress);
+    };
+  }, [readingUnread, railVisible, savedOnly, searchOpen, loading, messages]);
+  useEffect(() => {
+    if (!readingUnread || hasLater || !log.current || !messages.length || loading || railVisible) return;
+    if (log.current.scrollHeight <= log.current.clientHeight + 1) {
+      stick.current = true;
+      setContext('');
+    }
+  }, [readingUnread, hasLater, railVisible, messages, loading]);
   function draftBlocks(): ChatDraft['blocks'] {
     return [
       ...(mention ? [{ type: 'mention' as const, userId: mention.id }] : []),
@@ -740,6 +1045,7 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
     ];
   }
   function clearDraft() {
+    quoteId(undefined);
     setText('');
     setImage('');
     tag(undefined);
@@ -748,39 +1054,93 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
   function openComposer(paste = false, reuseText?:string) {
     compose(paste, { reuseText, blocks:draftBlocks(), sent:()=>{
       clearDraft();
+      if(enabled && !room.temporary) void putDraft(sessionId,bot,room,{text:''});
       stick.current = true;
       refresh(x => x + 1);
     } });
   }
+  const ask = useConfirm();
+  const lockSend = useRef(false);
+  async function controlMessage(receipt: DeliveryReceipt, retry: boolean) {
+    if (lockSend.current || !target || (retry && !writable) || !can('push.createPush')) return;
+    const risk = receipt.state === 'unconfirmed';
+    const approved = await ask({
+      title: retry ? risk ? '核实后重试' : '重试发送' : '取消剩余发送',
+      description: [room.name || room.id, receipt.error,
+        risk && retry ? '平台可能已收到这条消息。请先核实，继续可能重复发送。' :
+          retry ? '只继续尚未确认的气泡。' : '已提交的气泡仍可能送达。'].filter(Boolean).join(' · '),
+      action: retry ? risk ? '确认可能重复并重试' : '重试' : '取消发送',
+      destructive: risk || !retry
+    });
+    if (!approved || lockSend.current) return;
+    lockSend.current = true;
+    wait(true);
+    try {
+      await admin(sessionId, 'social', '', {
+        bot: bot.key, op, confirm: true, [privateChat ? 'user' : 'group']: target.id,
+        channel: target.scope === 'channel', directSession: target.scope === 'direct',
+        guildId: target.guildId, topic: target.topic, requestId: receipt.requestId,
+        revision: receipt.revision, chatAction: retry ? 'retry' : 'cancel', acceptDuplicateRisk: risk && retry
+      });
+      inform('');
+    } catch (error) {
+      inform(String(error));
+    } finally {
+      lockSend.current = false;
+      wait(false);
+      refresh(x => x + 1);
+    }
+  }
   async function send() {
     if (!target || !writable || sending || (!text.trim() && !image)) return;
-    if (mention && privateChat) return;
+    if (lockSend.current || conflict || (mention && privateChat)) return;
+    lockSend.current = true;
     wait(true);
     inform('');
     try {
+      const blocks = draftBlocks();
+      const intent = await sendIntent(sessionId, quoteKey?[address,quoteKey]:address, blocks);
       const result = await admin<{ state: string }>(sessionId, 'social', '', {
-        bot: bot.key, op, confirm: true, [privateChat ? 'user' : 'group']: target.id,
+        bot: bot.key, op, requestId: intent.requestId, replyKey:quoteKey, source: 'chat', confirm: true, [privateChat ? 'user' : 'group']: target.id,
         channel: target.scope === 'channel', directSession: target.scope === 'direct',
-        guildId: target.guildId, topic: target.topic, blocks: draftBlocks()
+        guildId: target.guildId, topic: target.topic, blocks
       });
-      inform(pushNotice(result));
-      if (['confirmed','pending','scheduled'].includes(result.state)) {
+      intent.resolved();
+      inform(enabled ? '' : pushNotice(result));
+      if (enabled || ['confirmed','pending','scheduled'].includes(result.state)) {
+        draftDirty.current = false;
+        if(enabled && !room.temporary) void putDraft(sessionId,bot,room,{text:''});
         clearDraft();
         positions.delete(roomId);setContext('');
         showSaved(false);
         filterSender('');
         toggleSearch(false);
       }
-      if (['confirmed','pending','scheduled'].includes(result.state)) stick.current = true;
+      if (enabled || ['confirmed','pending','scheduled'].includes(result.state)) stick.current = true;
       refresh(x => x + 1);
     } catch (e) {
-      inform(String(e));
+      inform(String(e) + ' · 请先核对记录，重试相同内容会查询原请求');
+      refresh(x => x + 1);
     } finally {
+      lockSend.current = false;
       wait(false);
     }
   }
   return (
       <section className="chat-thread">
+        {action && <MessageActions mode={action.mode} initial={action.item} items={action.items} bot={bot} room={room} rows={rows} close={()=>act(undefined)}
+          done={(keys,value)=>{
+            const update=(list:Message[])=>list.flatMap(m=>{
+              if(!keys.includes(m.key))return [m];
+              if(action.mode==='erase')return [];
+              return [action.mode==='edit'?{...m,edited:true,text:value}:{...m,recalled:true,text:'[已撤回]',media:[]}];
+            });
+            setMessages(update);
+            loadStars(update);
+            act(undefined);
+            inform(action.mode==='forward'?value:'操作已完成');
+            rail.refreshRows();
+          }}/> }
         <header ref={currentHeader} className="chat-heading">
           <Button variant="ghost" disabled={sending} onClick={()=>displayRail(true)} aria-label="返回会话列表"><ArrowLeft /><span>返回会话列表</span></Button>
           <div className="thread-avatar" aria-hidden="true">
@@ -788,25 +1148,18 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
           </div>
           <button className="chat-title min-w-0 flex-1" title="查看会话资料" onClick={() => showCard(true)}>
             <b className="block truncate">{alias || room.name || room.id}{!privateChat && target?.scope==='group' && room.id && <span className="qq-group-id">{headCount ? ' (' + headCount + ')' : ' · ' + room.id}</span>}</b>
-            <small className="block truncate qq-room-meta">{privateChat ? '私聊' : target?.scope === 'channel' ? '频道' : '群聊'} · {target?.topic || room.id}
+            <small className="block truncate qq-room-meta">{room.temporary && '临时会话 · '}{privateChat ? '私聊' : target?.scope === 'channel' ? '频道' : '群聊'} · {target?.topic || room.id}
+              {room.reach?.relation === 'removed' ? (privateChat ? ' · 已解除好友关系' : ' · 机器人已离群')
+                : room.reach?.proactive === 'no' ? ' · 主动消息受限'
+                : room.reach?.lastPush?.state === 'unconfirmed' ? ' · 上次发送未确认'
+                : room.reach?.source === 'sync' && room.reach.relation === 'unknown' ? ' · 名单待核实' : ''}
             </small>
             <small className="qq-chat-status">{!connected ? '网络中断' : !enabled ? '记录已暂停' : offline ? '机器人离线' : ''}</small>
           </button>
           <Button variant="ghost" title="搜索聊天记录" aria-label="聊天记录" onClick={()=>browseHistory('全部')}><Search /></Button>
-          <Button variant="ghost" title="会话工具" aria-label="会话工具" aria-expanded={toolsOpen} onClick={() => toggleTools(!toolsOpen)}><Layers /></Button>
+          <Button variant="ghost" title="刷新消息" aria-label="刷新消息" disabled={loading}
+            onClick={()=>refresh(x=>x+1)}><RefreshCw /></Button>
           <Button variant="ghost" title="会话资料" aria-label="会话资料" onClick={() => detail(true)}><MoreHorizontal /></Button>
-          {toolsOpen && <div className="qq-room-tools">
-            <button onClick={()=>{toggleTools(false);showMetadata(true);}}><Info size={16}/>当前会话详情</button>
-            <button onClick={()=>{toggleTools(false);refresh(x=>x+1);}}><RefreshCw size={16}/>刷新消息</button>
-            {allowManagement && <button onClick={()=>openManagement(9)}><Settings2 size={16}/>群管中心</button>}
-            <button onClick={()=>browseHistory('文件')}><Layers size={16}/>会话文件</button>
-            <button onClick={()=>browseHistory('图片/视频')}><History size={16}/>图片与视频</button>
-            <button onClick={()=>browseHistory('链接')}><Copy size={16}/>会话链接</button>
-            <button onClick={() => { toggleTools(false); openAlbum(true); }}><BookImage size={16}/>会话图片</button>
-            <button onClick={() => { toggleTools(false); showSaved(true); }}><Star size={16}/>收藏消息</button>
-            <button onClick={() => { toggleTools(false); togglePin(); }}><Pin size={16}/>{pinned ? '取消置顶' : '置顶会话'}</button>
-            <button onClick={() => { toggleTools(false); detail(true); }}><Settings2 size={16}/>聊天设置</button>
-          </div>}
         </header>
         {metadata && <RoomInfo row={room} title="当前会话详情" close={()=>showMetadata(false)}
           {...rail} total={total} sending={sending} send={writable && !room.server ? openComposer : undefined} />}
@@ -822,9 +1175,9 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
         </Dialog>}
         {allowManagement && management !== undefined && <Suspense fallback={<Loading>正在加载群管理…</Loading>}>
           <GroupConsole initialGroup={{platform:bot.Platform,botId:String(bot.BotId),groupId:room.id}}
-            initialTab={management.tab} initialUser={management.user} chatClose={()=>{ invalidateRoomPreview(sessionId,bot.key,room.id); manage(undefined); }} />
+            initialTab={management.tab} chatSection={management.section} initialUser={management.user} chatClose={()=>{ invalidateRoomPreview(sessionId,bot.key,room.id); manage(undefined); if(!management.user) detail(true); }} />
         </Suspense>}
-        {(details || card) && <RoomPanel updateCount={updateCount} manageProfile={allowManagement ? ()=>openManagement(9) : undefined}
+        {(details || card) && <RoomPanel updateCount={updateCount} manageProfile={allowManagement ? ()=>openManagement(9,undefined,'info') : undefined}
           hasDraft={!!text || !!image || !!mention || sending} onLeave={back} bot={bot} room={room} compact={card}
           speakers={[...participants.values()]} close={() => { detail(false); showCard(false); }}
           onMember={person => {
@@ -833,37 +1186,49 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
           }}
           edit={() => {showCard(false); if (writable) editor.current?.focus();}}
           actions={<>
-          {allowManagement && <ManagementLinks room={room} bot={bot} open={openManagement}/>}
+          <section className="qq-management">
+            <h3>会话内容</h3>
+            <button className="room-next" onClick={()=>{detail(false);showMetadata(true);}}>会话详情<ChevronRight size={16}/></button>
+            <button className="room-next" onClick={()=>browseHistory('文件')}>会话文件<ChevronRight size={16}/></button>
+            <button className="room-next" onClick={()=>browseHistory('图片/视频')}>图片与视频<ChevronRight size={16}/></button>
+            <button className="room-next" onClick={()=>browseHistory('链接')}>会话链接<ChevronRight size={16}/></button>
+            <button className="room-next" onClick={()=>{detail(false);openAlbum(true);}}>会话图片<ChevronRight size={16}/></button>
+          </section>
+          {allowManagement && <ManagementLinks room={room} bot={bot} open={(tab,section)=>openManagement(tab,undefined,section)}/>}
           <div className="room-options">
-            <Button variant="outline" aria-pressed={pinned} onClick={togglePin}><Pin />{pinned ? '取消置顶' : '置顶会话'}</Button>
+            <Button variant="outline" aria-pressed={pinned} disabled={room.temporary} onClick={togglePin}><Pin />{pinned ? '取消置顶' : '置顶会话'}</Button>
             <Button variant="outline" onClick={() => { detail(false); showSaved(true); filterSender(''); toggleSearch(false); }}><Star />本会话收藏 · {favorites.size}</Button>
             <Button variant="outline" onClick={() => { detail(false); toggleSearch(true); }}><History />查找聊天记录</Button>
             <Button variant="outline" onClick={() => void (navigator.clipboard?.writeText(room.id) ?? Promise.reject()).then(() => { detail(false); inform('已复制会话 ID'); }, () => { detail(false); inform('复制失败，请手动复制会话 ID'); })}><Copy />复制会话 ID</Button>
           </div>
           <h3 className="room-settings-title"><Settings2 size={16} />个人会话设置</h3>
+          {administrator === false && <Button variant="ghost" onClick={() => { detail(false); openReading(true); }}>同步已读进度</Button>}
           <label className="room-check"><input type="checkbox" checked={compact} onChange={e => setCompact(e.currentTarget.checked)} />紧凑显示消息</label>
           <label className="room-check"><input type="checkbox" checked={ctrlSend} onChange={e => changeShortcut(e.currentTarget.checked)} />用 Ctrl / ⌘ + Enter 发送，Enter 换行</label>
-          <label className="room-check">消息免打扰<input type="checkbox" checked={muted} onChange={e=>{
+          <label className="room-check">消息免打扰<input type="checkbox" disabled={room.temporary} checked={muted} onChange={e=>{
             const checked = e.currentTarget.checked;
             if (checked) mutedRooms.add(roomId);
             else mutedRooms.delete(roomId);
+            void saveFlags(sessionId,bot,room,{muted:checked});
             syncFlags();
           }}/></label>
           <label className="qq-room-alias">会话备注
-            <input value={alias} placeholder={room.name || room.id} maxLength={48} onInput={e=>{
+            <input disabled={room.temporary} value={alias} placeholder={room.name || room.id} maxLength={48} onInput={e=>{
               const next = e.currentTarget.value;
               renameLocal(next);
               if (next.trim()) aliases.set(roomId,next.trim());
               else aliases.delete(roomId);
+              void saveFlags(sessionId,bot,room,{alias:next.trim()});
               syncFlags();
             }}/>
           </label>
-          <small>备注与免打扰仅在本次网页会话生效。免打扰隐藏提醒，后台继续记录。收藏随原消息过期。</small>
+          <small>{room.temporary ? '临时会话只在当前页面保留，关闭会话或刷新会清除草稿。' : '置顶、备注、免打扰、收藏、阅读位置和草稿保存在服务端，30 天未使用后清理。附件仅保存素材编号。共享账号共用进度。'}</small>
           </>} />}
+        {syncReading && <ReadingSync sessionId={sessionId} close={()=>openReading(false)} />}
         {member && <Dialog title="成员操作" close={() => selectMember(undefined)}>
           <PersonProfile room={room} bot={bot} person={{id:member.sender, name:member.name}} moderate={groupRoom && !member.mine && member.sender !== String(bot.BotId) && !offline} />
           {allowManagement && !member.mine && member.sender && member.sender !== String(bot.BotId) && <Button className="w-full" variant="outline"
-            onClick={()=>openManagement(9,member.sender)}>带入成员 ID 打开群管中心</Button>}
+            onClick={()=>openManagement(9,member.sender,'member')}>管理该成员</Button>}
           <div className="room-options">
             {writable && !privateChat && !member.mine && <Button variant="outline" disabled={sending} onClick={() => setMention({ id:member.sender, name:member.name || member.sender })}><AtSign />提及成员</Button>}
             <Button variant="outline" onClick={() => { filterSender(member.sender); toggleSearch(true); showSaved(false); detail(false); selectMember(undefined); }}><ListFilter />查看该成员发言</Button>
@@ -891,7 +1256,13 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
           <Button variant="ghost" onClick={() => { showSaved(false); stick.current = true; refresh(x=>x+1); }}>回到最新消息</Button>
         </div>}
         {searchOpen && <HistoryWindow initialKind={historyTab} address={address} name={room.name || room.id} sender={sender} close={closeSearch} jump={jump} photo={inspect} />}
-        {context && <div className="chat-filter-tag">原消息上下文<Button variant="ghost" onClick={() => { positions.delete(roomId);setContext(''); stick.current=true; }}>返回最新</Button></div>}
+        {context && <div className="chat-filter-tag">{context === firstUnread ? '从第一条未读开始' : '原消息上下文'}
+          {rail.anchor && <Button variant="ghost" onClick={rail.openArchive}>返回搜索结果</Button>}
+          {readingUnread && hasLater && <Button variant="ghost" disabled={loading} onClick={() => {
+            const tail = messages.at(-1);
+            if (tail) { stick.current=false; load(true); forward(tail.key); }
+          }}>继续阅读</Button>}
+          <Button variant="ghost" onClick={() => { positions.delete(roomId);setContext(''); stick.current=true; }}>返回最新</Button></div>}
         <div ref={log} role="log" className="min-h-0 flex-1 overflow-auto bg-muted/40 p-4"
           onScroll={e => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 50;
             if(railVisible || savedOnly || loading) return;
@@ -900,24 +1271,65 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
               const anchor=Array.from(el.querySelectorAll<HTMLElement>('[data-chat-id]')).find(node=>node.getBoundingClientRect().bottom>top);
               if(anchor?.dataset.chatId) positions.set(roomId,anchor.dataset.chatId);
             }
+            if (stick.current && readingUnread && !before && !after && !error && hasLater) {
+              const tail = messages.at(-1);
+              if (tail) {
+                stick.current = false;
+                load(true);
+                forward(tail.key);
+              }
+            }
             if (stick.current && !searching) {
               positions.delete(roomId);
               countNew(0);
-              if (newest.current) readMarks.set(roomId,newest.current);
+              if (newest.current) acknowledge(newest.current);
             } }}>
           {more && cursor && !error && !savedOnly && !railVisible && <More token={cursor} reverse paused={loading || !!before} load={()=>{load(true);stick.current=false;paginate(cursor)}}/>}
           {loading && !messages.length && <Loading variant="messages">正在读取消息…</Loading>}
           {error && <p role="alert">{error}</p>}
-          {!loading && !error && !messages.length && <p className="text-center text-muted-foreground">{searching ? more ? '正在查找更早消息…' : '未找到匹配的消息' : '近 30 天暂无消息记录'}</p>}
-          {visibleMessages.map((event,index) => <QQ9Message virtual={visibleMessages.length>80} key={event.key} event={event} previous={visibleMessages[index-1]}
+          {!loading && !error && !messages.length && <p className="text-center text-muted-foreground">{searching ? more ? '正在查找更早消息…' : '未找到匹配的消息' : '保留期内暂无消息记录'}</p>}
+          {visibleMessages.map((event,index) => <QQ9Message virtual={visibleMessages.length>80} key={event.key} event={event}
+            control={!sending && (writable || (can('push.createPush') && event.delivery?.state === 'waiting')) ? controlMessage : undefined} previous={visibleMessages[index-1]}
             openMember={() => selectMember(event)} starred={favorites.has(event.key)} star={() => toggleStar(event.key)}
+            extra={<>
+              {writable && !event.recalled && <Button variant="ghost" onClick={()=>act({mode:'forward',item:event,items:visibleMessages})}>多选转发</Button>}
+              {administrator && !event.delivery && <Button variant="ghost" onClick={()=>act({mode:'erase',item:event,items:visibleMessages.filter(m=>!m.delivery)})}>删除本地记录</Button>}
+              {administrator && writable && !event.multi && !event.multiple && event.mine && event.sender===String(bot.BotId) && event.platformId && !event.recalled && ['feishu','matrix','slack','icqq','onebot'].includes(bot.Platform) && <>
+                <Button variant="ghost" onClick={()=>act({mode:'recall',item:event,items:[event]})}>撤回平台消息</Button>
+                {!['icqq','onebot'].includes(bot.Platform) && !event.media?.length && <Button variant="ghost" onClick={()=>act({mode:'edit',item:event,items:[event]})}>编辑平台消息</Button>}
+              </>}
+
+              <Button variant="ghost" onClick={async()=>{
+                const saved=!remoteRooms.get(roomId)?.later?.includes(event.key);
+                try {await saveFlags(sessionId,bot,room,{later:event.key,saved});syncFlags();inform(saved?'已加入稍后处理':'已完成');}
+                catch(e){inform(String(e));}
+              }}>{remoteRooms.get(roomId)?.later?.includes(event.key)?'标为完成':'稍后处理'}</Button>
+            </>}
+            jump={async()=>{
+              try {
+                const key=event.replyKey || visibleMessages.find(m=>m.platformId && m.platformId===event.replyTo)?.key ||
+                  (await admin<{original?:string}>(sessionId,'chat-state','',{platform:bot.Platform,botId:String(bot.BotId),room,mode:'original',key:event.key})).original;
+                if(!key){inform('引用消息已过期或未采集');return;}
+                showSaved(false);toggleSearch(false);setContext(key);locate(key);
+              }catch(e){inform(String(e));}
+            }}
             inspect={inspect} keyword="" filter={() => { showSaved(false); toggleSearch(true); filterSender(event.sender); }}
             reuse={writable && !sending && event.text ? ()=>openComposer(true,event.text) : undefined}
-            quote={writable && !sending ? () => input(text + (text ? '\n' : '') + '「' + (event.mine ? '我' : event.name) + '：' + event.text.slice(0,140) + '」\n') : undefined}
+            quote={writable && !sending ? () => { quoteId(event.key); input(text + (text ? '\n' : '') + '「' + (event.mine ? '我' : event.name) + '：' + event.text.slice(0,140) + '」\n'); } : undefined}
             copy={() => void (navigator.clipboard?.writeText(event.text) ?? Promise.reject()).then(() => inform('已复制消息'),() => inform('请选中文字手动复制'))} />)}
         </div>
         {unread > 0 && !searching && <Button variant="secondary" onClick={bottom}><ArrowDown />{unread} 条新消息</Button>}
         {receipt && <small role="status" className="px-3">{receipt}</small>}
+        {conflict && <div className="chat-filter-tag">草稿有两个版本<Button variant="ghost" onClick={()=>inspectConflict(true)}>核对草稿</Button></div>}
+        {conflictOpen && conflict && <Dialog title="选择要保留的草稿" close={()=>inspectConflict(false)}>
+          <p>另一台设备也编辑过这个会话。两份草稿已保存，选择后将使用所选版本。</p>
+          {[remoteRooms.get(roomId)?.draft,remoteRooms.get(roomId)?.alternate].map((d,index) =>
+            <Button variant="outline" key={index} className="my-2 w-full justify-start" onClick={()=>void useVersion(d || {text:''})}>
+              <span className="truncate">{index?'另一份':'原草稿'} · {d?.mention ? '@'+d.mention.name+' ' : ''}{d?.image?'[图片] ':''}{d?.text || (d?'':'已清空')}</span>
+            </Button>)}
+        </Dialog>}
+        {syncError && <small role="status">{syncError} <button onClick={()=>{draftError('');persistDraft();}}>重新保存</button></small>}
+        {quoteKey && <div className="chat-filter-tag"><button onClick={()=>{setContext(quoteKey);locate(quoteKey);}}>查看引用原文</button><Button variant="ghost" aria-label="移除引用关联" onClick={()=>quoteId(undefined)}><X/></Button></div>}
         {writable && mention && <div className="chat-filter-tag"><AtSign size={15} />{mention.name} · {mention.id}
           <Button variant="ghost" aria-label="取消提及" disabled={sending} onClick={() => setMention()}><X/></Button>
         </div>}
@@ -934,8 +1346,11 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
 // Keep measured anchors for prepend, restore and history jumps. Recycle only the expensive bubble contents.
 const bubbleVisibility = new WeakMap<Element, (visible: boolean) => void>();
 const bubbleObservers = new WeakMap<Element, IntersectionObserver>();
-function QQ9Message({ virtual, event, previous, inspect, keyword, filter, quote, reuse, copy, openMember, starred, star }: {
+function QQ9Message({ jump,extra, virtual, control, event, previous, inspect, keyword, filter, quote, reuse, copy, openMember, starred, star }: {
+  jump:()=>void;
+  extra?: import('preact').ComponentChildren;
   virtual: boolean;
+  control?: (receipt: DeliveryReceipt, retry: boolean) => Promise<void>;
   openMember: () => void;
   starred: boolean;
   star: () => void;
@@ -975,7 +1390,7 @@ function QQ9Message({ virtual, event, previous, inspect, keyword, filter, quote,
       bubbleVisibility.delete(node);
     };
   }, [virtual, options]);
-  const continuation=!!previous && !!event.sender && previous.sender===event.sender && previous.mine===event.mine &&
+  const continuation=!!previous && !!event.sender && previous.sender===event.sender && previous.mine===event.mine && previous.plugin===event.plugin &&
     day(previous.at)===day(event.at) && event.at-previous.at<90000;
   const split = !previous || day(event.at) !== day(previous.at) || event.at - previous.at >= 300000;
   const pos = keyword ? event.text.toLowerCase().indexOf(keyword.toLowerCase()) : -1;
@@ -995,9 +1410,19 @@ function QQ9Message({ virtual, event, previous, inspect, keyword, filter, quote,
         <div className="chat-message">
           <header>
             <button className="truncate" disabled={!event.sender} title={event.sender} onClick={filter}>{name}</button>
+            {event.mine && event.plugin && <small className="truncate" title={event.plugin}>{event.plugin}</small>}
+            {event.delivery && <span className="chat-receipt" data-state={event.delivery.state} title={event.delivery.error}>
+              {receiptLabel(event.delivery)}
+              {control && ['failed','unconfirmed'].includes(event.delivery.state) &&
+                <button onClick={() => void control(event.delivery!, true)}>{event.delivery.state === 'unconfirmed' ? '核实后重试' : '重试'}</button>}
+              {control && event.delivery.state === 'waiting' &&
+                <button onClick={() => void control(event.delivery!, false)}>取消发送</button>}
+            </span>}
             <time className="qq-inline-clock" title={new Date(event.at).toLocaleString()}>{shortTime(event.at)}</time>
           </header>
           <div className="chat-bubble">
+            {(event.replyKey||event.replyTo) && !event.recalled && <button className="block text-xs underline" onClick={jump}>查看引用原文</button>}
+            {event.edited && <small>已编辑</small>}
             {event.text && <div>{pos < 0 ? event.text : <>{event.text.slice(0,pos)}<mark>{event.text.slice(pos,pos+keyword.length)}</mark>{event.text.slice(pos+keyword.length)}</>}</div>}
             {event.media?.map((file, i) => {
               const source = file.asset || file.url;
@@ -1019,9 +1444,10 @@ function QQ9Message({ virtual, event, previous, inspect, keyword, filter, quote,
       </article>
       {options && <Dialog title={name+' · '+formatTime(event.at)} close={()=>showOptions(false)}>
         <div className="room-options" onClick={()=>showOptions(false)}>
+          {extra}
           {event.text && <Button variant="ghost" onClick={copy}>复制消息</Button>}
           {reuse && <Button variant="ghost" onClick={reuse}>复用文字气泡</Button>}
-          {event.text && quote && <Button variant="ghost" onClick={quote}>引用为文字</Button>}
+          {!event.recalled && event.text && quote && <Button variant="ghost" onClick={quote}>引用为文字</Button>}
           <Button variant="ghost" onClick={star}>{starred?'取消收藏':'收藏消息'}</Button>
           {event.sender && <Button variant="ghost" onClick={filter}>查看发言记录</Button>}
           {event.sender && <Button variant="ghost" onClick={openMember}>查看成员资料</Button>}

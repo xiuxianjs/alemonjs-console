@@ -1,5 +1,5 @@
 import { socialContacts } from './infrastructure/social-contacts.js';
-import { history, previews } from './features/contacts/chat.js';
+import { history, previews, readThrough, readerIdentity, pairReader } from './features/contacts/chat.js';
 import { routable, type BotRoute } from './infrastructure/routing.js';
 import { requestAccounts } from './features/contacts/social-requests.js';
 import { socialCapabilities } from 'alemonjs';
@@ -143,13 +143,49 @@ async function remote<T>(task: Promise<T>): Promise<T> {
   }
 }
 
+koaRouter.post('/api/chat-read', async ctx => {
+  ctx.set('Cache-Control', 'no-store');
+  const reject = (status: number, message = '阅读请求无效') => {
+    ctx.status = status;
+    ctx.body = { code: status, message, data: null };
+  };
+  const authorize = () => {
+    requirePanelSession(ctx, 'view.recent');
+    return requirePanelSession(ctx, 'view.chat');
+  };
+  const actor = authorize();
+  if (ctx.query.kind === 'chat-sync') {
+    if (actor.administrator) return reject(403);
+    const code = ctx.get('X-Chat-Link').trim();
+    if (code.length > 64) return reject(400);
+    const data = await pairReader(actor, code, authorize);
+    if (!data) return reject(409, '同步码无效或已过期');
+    authorize();
+    ctx.body = { data };
+    return;
+  }
+  const { address, through } = ctx.query;
+  if (ctx.query.kind !== 'chat-read' || typeof address !== 'string' || address.length > 4096 ||
+      typeof through !== 'string' || !/^\d{13}-[a-f0-9]{64}$/.test(through)) return reject(400);
+  let room;
+  try {
+    room = JSON.parse(address);
+  } catch {
+    return reject(400);
+  }
+  if (!room?.platform || !room.botId || !room.id || !['group','user'].includes(room.scope)) return reject(400);
+  const marked = await readThrough(room, await readerIdentity(actor), through, authorize);
+  authorize();
+  ctx.body = { data: { marked } };
+});
+
 koaRouter.all('/api/contacts', async (ctx) => {
   ctx.set('Cache-Control', 'no-store');
   try {
     if (ctx.method === 'GET' && ctx.query.kind === 'chat') {
       const authorize = () => {
         requirePanelSession(ctx, 'view.recent');
-        requirePanelSession(ctx, 'view.chat');
+        return requirePanelSession(ctx, 'view.chat');
       };
       authorize();
       const { address, before } = ctx.query;
@@ -168,7 +204,10 @@ koaRouter.all('/api/contacts', async (ctx) => {
       const {direction='',category=''}=ctx.query;
       if(typeof direction!=='string' || !['','mine','others'].includes(direction) ||
         typeof category!=='string' || !['','图片/视频','表情','文件','链接','语音'].includes(category)) return ctx.throw(400);
-      const data = await history(room, String(before || ''), q.trim(), sender, around, direction, category);
+      const after = ctx.query.after ?? '';
+      if (typeof after !== 'string' || (after && (!/^\d{13}-[a-f0-9]{64}$/.test(after) ||
+        before || around || q || sender || direction || category))) return ctx.throw(400);
+      const data = await history(room, String(before || ''), q.trim(), sender, around, direction, category, after);
       authorize();
       ctx.body = { data };
       return;
@@ -254,7 +293,7 @@ koaRouter.all('/api/contacts', async (ctx) => {
     if (kind === 'recent' && ctx.query.previews === '1') {
       requirePanelSession(ctx, 'view.chat');
       const snapshot = (ctx.body as { data: { items: import('./infrastructure/storage.js').Contact[]; previews?: Awaited<ReturnType<typeof previews>> } }).data;
-      snapshot.previews = await previews(a, snapshot.items.slice(0, 200));
+      snapshot.previews = await previews(a, snapshot.items.slice(0, 200), await readerIdentity(authorize()));
       requirePanelSession(ctx, 'view.chat');
     }
     const session = authorize();

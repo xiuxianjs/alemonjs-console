@@ -1,12 +1,10 @@
 import { listSocialRequests, type RequestQuery, type RequestDecision } from './social-requests.js';
 import { social } from './management.js';
 import { socialCapabilities, useGuildDirectory, ResultCode, type SocialDestination } from 'alemonjs';
-import { config } from '../../app/config.js';
-import { account, validId, hash, owner, type Account } from '../../infrastructure/storage.js';
+import { isPluginCaller, account, validId, hash, owner, type Account } from '../../infrastructure/storage.js';
 import { pushCall, type PushRecord } from './push.js';
 import { sql } from '../../infrastructure/sql.js';
 import { platform, type Directory } from '../../infrastructure/platform.js';
-import { mayManage } from '../moderation/index.js';
 import { sync } from './index.js';
 import { available, routingBlocked } from './worker.js';
 
@@ -21,10 +19,6 @@ export async function drainSocial() {
   active = false;
   await Promise.allSettled([...jobs]);
 }
-function allowed(caller?: string) {
-  const apps = config().pushers;
-  return !!caller && Array.isArray(apps) && apps.includes(caller);
-}
 function online(a: Account) {
   if (!available(a)) throw Error('机器人离线或账号不唯一');
 }
@@ -32,8 +26,8 @@ const key = (a: Account, caller: string, id: string) => hash(owner(a), caller, i
 async function push(input: Push, caller: string): Promise<Status> {
   const a = account(input);
   const { text, requestId, scope, id: target, guildId, topic } = input;
-  if (!allowed(caller) || !validId(requestId) || input.confirm !== true || typeof text !== 'string' || !text.trim() || text.length > 4000)
-    throw Error('推送未授权或参数无效');
+  if (!isPluginCaller(caller) || !validId(requestId) || input.confirm !== true || typeof text !== 'string' || !text.trim() || text.length > 4000)
+    throw Error('调用来源或推送参数无效');
   const to = { scope, id: target, guildId, topic };
   const { pushes } = await sql();
   const previous = await pushes.findByPk(key(a, caller, requestId));
@@ -50,14 +44,14 @@ async function push(input: Push, caller: string): Promise<Status> {
 }
 export const socialOps = {
   async listSocialRequests(input: RequestQuery, caller: string) {
-    if (!mayManage(caller)) throw Error('未授权');
+    if (!isPluginCaller(caller)) throw Error('缺少插件调用来源');
     const page = await listSocialRequests(input);
-    if (!mayManage(caller)) throw Error('未授权');
+    if (!isPluginCaller(caller)) throw Error('缺少插件调用来源');
     return page;
   },
   async decideSocialRequest(input: RequestDecision, caller: string) {
     const authorize = () => {
-      if (!mayManage(caller)) throw Error('未授权');
+      if (!isPluginCaller(caller)) throw Error('缺少插件调用来源');
     };
     authorize();
     const a = account(input);
@@ -76,16 +70,15 @@ export const socialOps = {
     const a = account(input);
     const { kind, groupId } = input;
     if (
-      !mayManage(caller) ||
+      !isPluginCaller(caller) ||
       !['friends', 'groups', 'members'].includes(kind) ||
       !socialCapabilities(a.platform)[kind] ||
       (kind === 'members' ? !validId(groupId) : groupId !== undefined)
     )
-      throw Error('不支持此同步或未授权');
+      throw Error('同步来源或类型无效');
     online(a);
     const check = () => {
-      // Revocation is a local cancellation, not a platform failure.
-      if (!mayManage(caller)) throw Object.assign(Error('同步授权已失效'), { name: 'AbortError' });
+      if (!isPluginCaller(caller)) throw Object.assign(Error('缺少插件调用来源'), { name: 'AbortError' });
       online(a);
     };
     const s = await sync(input, kind, () => platform.fetchList(a, kind, groupId, check), check, 'plugin', caller);
@@ -102,7 +95,7 @@ export const socialOps = {
   },
   pushMessage: push,
   async getPushReceipt(input: Account & { requestId: string }, caller: string): Promise<Status> {
-    if (!allowed(caller) || !validId(input.requestId)) throw Error('未授权');
+    if (!isPluginCaller(caller) || !validId(input.requestId)) throw Error('缺少插件调用来源');
     const { pushes } = await sql();
     const row = await pushes.findByPk(key(account(input), caller, input.requestId));
     if (row) return { requestId: input.requestId, state: String(row.get('state')) };
@@ -150,7 +143,7 @@ const meta = {
     obj({ partial: bool, items: { type: 'array' as const, items: obj({ id, name: text }) } })
   ],
   pushMessage: [
-    '向明确目标主动推送文字，要求 pushers 授权、确认及唯一请求编号',
+    '向明确目标主动推送文字，要求确认及唯一请求编号',
     obj(
       {
         ...who,
@@ -183,11 +176,7 @@ export const socialActions = Object.fromEntries(
             : ('read' as const),
         authorize: (_: unknown, { callerApp }: { callerApp?: string }) =>
           method === 'getSocialCapabilities' ||
-          (method === 'syncContacts' || method === 'listSocialRequests' || method === 'decideSocialRequest'
-            ? mayManage(callerApp)
-            : method === 'listPushChannels'
-            ? allowed(callerApp) || mayManage(callerApp)
-            : allowed(callerApp)),
+          isPluginCaller(callerApp),
         handler: (input: unknown, { callerApp }: { callerApp?: string }) => {
           if (!active) throw Error('服务未就绪');
           const task = socialOps[method](input as never, callerApp ?? '').finally(() => jobs.delete(task));

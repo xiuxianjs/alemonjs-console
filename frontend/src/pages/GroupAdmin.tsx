@@ -14,7 +14,7 @@ import {InteractionStats} from './InteractionStats';
 import { Allowed } from './shared';
 import { DeliveryChannel } from './Community';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { GroupExtras, type Capabilities } from './GroupExtras';
+import { GroupExtras, chatSections, type ChatSection, type Capabilities } from './GroupExtras';
 import { LayoutDashboard, ChartColumn, UserCheck, SlidersHorizontal, ScrollText, Users } from 'lucide-preact';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -67,11 +67,12 @@ const states: Record<string, string> = {
 };
 const label = (g: Group) => [g.platform, g.botId, g.groupId].join(' / ');
 const initial = { platform: 'onebot', botId: '', groupId: '' };
-export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, back, changeGroup, chatClose, initialUser, initialTab = 9 }: {
+export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, back, changeGroup, chatClose, chatSection, initialUser, initialTab = 9 }: {
   inboxAccount?: Pick<Group,'platform'|'botId'>;
   requestsOnly?: boolean;
   initialGroup?: Group;
   chatClose?: () => void;
+  chatSection?: ChatSection;
   initialTab?: number;
   initialUser?: string;
   back?: () => void;
@@ -135,7 +136,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
       .then((data) => {
         if (!live) return;
         setProfile(data);
-        if (!supportsTab(data, tab) && !requestsOnly) select(9);
+        if (!supportsTab(data, tab) && !requestsOnly && !chatClose) select(9);
       })
       .catch((e) => {
         if (live) {
@@ -149,7 +150,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
   }, [target, capRevision]);
   const [legacy, setLegacy] = useState<{ account: string; items: { groupId: string; imported: boolean }[] }>();
   const account = JSON.stringify([target?.platform, target?.botId]);
-  const checkLegacy = visible(10) && (tab === 0 || tab === 11 || tab === 10 || !visible(0));
+  const checkLegacy = !chatClose && visible(10) && (tab === 0 || tab === 11 || tab === 10 || !visible(0));
   useEffect(() => {
     if (!target || !checkLegacy) return;
     let live = true;
@@ -182,6 +183,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
   }
   useEffect(() => {
     let live = true;
+    if (chatClose) return;
     request<Room[]>('knownGroups', {})
       .then((arr) => {
         if (live) {
@@ -406,19 +408,19 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
           <div className='min-w-0'>
             <h2 className='break-all'>{active?.name || target?.groupId || (requestsOnly ? '选择群聊查看入群申请' : '选择管理群聊')}</h2>
             <small className='break-all'>
-              {target ? label(target) + ' · ' : ''}
-              {groups.length} 个已知群 · {active?.pending || 0} 条待审
+              {target ? label(target) + (chatClose?'':' · ') : ''}
+              {!chatClose && <>{groups.length} 个已知群 · {active?.pending || 0} 条待审</>}
             </small>
           </div>
           {!chatClose && <Button disabled={busy} variant="outline" aria-haspopup="dialog" onClick={()=>switchRoom(true)}>切换群聊</Button>}
           {back && <Button variant='outline' disabled={busy} onClick={back}>返回群列表</Button>}
-          {target && (
+          {target && !chatClose && (
             <Button disabled={busy || checking || loading} onClick={() => move(target, tab, true)}>
               刷新本群
             </Button>
           )}
         </div>
-        <fieldset disabled={busy} className='grid min-w-0 gap-3 mt-3 border-0 m-0 p-0'>
+        {!chatClose && <fieldset disabled={busy} className='grid min-w-0 gap-3 mt-3 border-0 m-0 p-0'>
           {switching && <DialogContent title="切换群聊" close={()=>switchRoom(false)}>
           {groups.length > 0 && (
             <div className='grid gap-2 sm:grid-cols-2 min-w-0'>
@@ -460,7 +462,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
               载入群聊
             </Button>
           </DialogContent>}
-          {caps && (
+          {!chatClose && caps && (
             <div className='flex flex-wrap items-center gap-2 text-sm'>
               <strong>{caps.protocol}</strong>
               <span>
@@ -476,7 +478,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
               </Button>
             </div>
           )}
-          {!requestsOnly && target && (
+          {!chatClose && !requestsOnly && target && (
             <>
               <Pane inline={!!chatClose}><div role='group' aria-label='群管理功能' className='grid grid-cols-2 gap-1 rounded-surface bg-muted p-1 sm:grid-cols-3 xl:grid-cols-6'>
                 {navigation.map(({ title, ids, icon: Icon }) => (
@@ -501,8 +503,9 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
               )}
             </>
           )}
-        </fieldset>
+        </fieldset>}
       </Card>
+      {chatClose && caps && !visible(tab) && <small>当前机器人或操作账号无法使用此功能。</small>}
       {requestsOnly && target && caps && !visible(1) && <p>此群暂不可查看入群申请</p>}
       {message && <p role='status'>{message}</p>}
       {(loading || (checking && !caps)) && !draft && !records && <Loading>正在读取群管数据…</Loading>}
@@ -735,6 +738,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
       {target && caps && visible(tab) && (tab === 9 || tab === 10) && (
         <GroupExtras
           compactAdmin={!!chatClose}
+          chatSection={chatSection}
           initialUser={initialUser}
           key={label(target) + tab + '-' + revision}
           group={target}
@@ -748,11 +752,13 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
           refresh={() => request<Room[]>('knownGroups', {}).then(setGroups)}
         />
       )}
-      {target && tab === 9 && visible(8) && (
+      {!chatClose && target && tab === 9 && visible(8) && (
         <DetailView title="手动发送群消息" key={label(target) + revision}>
           <GroupInsights approval={!!feature('approval')} group={target} tab={8} request={request} wait={wait} busy={busy} />
         </DetailView>
       )}
+      {chatClose && target && tab === 8 && visible(8) && <GroupInsights approval={!!feature('approval')} group={target}
+        tab={8} request={request} wait={wait} busy={busy}/>}
       {target && visible(tab) && [6, 7, 12].includes(tab) && (
         <GroupInsights
           approval={!!feature('approval')}
@@ -889,9 +895,10 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
   );
   if (!chatClose) return content;
   const closePanel = guard(chatClose);
-  return <DialogSurface aria-label="本群管理" className="qq-float qq-group-console" close={() => { if (!busy) void closePanel(); }}>
+  const title = chatSection ? chatSections[chatSection] : tabs[initialTab];
+  return <DialogSurface aria-label={title} className="qq-float qq-group-console" close={() => { if (!busy) void closePanel(); }}>
     <header className="room-head">
-      <b>本群管理</b>
+      <b>{title}</b>
       <Button variant="ghost" disabled={busy} onClick={closePanel}>返回聊天</Button>
     </header>
     {content}

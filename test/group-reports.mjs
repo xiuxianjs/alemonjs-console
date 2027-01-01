@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 export async function reportsTest(t, { admin, reader, event, sent, group }) {
+  const api = await import('alemonjs-console/client');
   await t.test('calendar reports, scoped settings, SQL scheduling, permission and opt-out', async () => {
     const { reportRange, due, runReports } = await import('../lib/features/groups/reports.js');
     const { countInteraction, setVisibility } = await import('../lib/features/groups/interaction.js');
@@ -15,7 +16,7 @@ export async function reportsTest(t, { admin, reader, event, sent, group }) {
     assert.equal(due('monthly', { ...plan, day: 31, time: '23:59' }, 8, at), at - 60000);
     assert.equal(due('weekly', { ...plan, day: 4, time: '23:59' }, 8, at + 14 * 60000), undefined);
     const query = { ...g, kind: 'daily' };
-    await assert.rejects(reader('getGroupReport', query));
+    await assert.rejects(api.getGroupReport({ ...group, ...query }));
     for (const daily of [
       { ...plan, time: '24:00' },
       { ...plan, summary: false, trend: false, peak: false }
@@ -45,7 +46,7 @@ export async function reportsTest(t, { admin, reader, event, sent, group }) {
     const png = await reader('renderGroupReport', { ...g, kind: 'monthly' });
     assert.equal(png.readUInt32BE(16), 820);
     const send = { ...query, confirm: true, revision };
-    await assert.rejects(reader('sendGroupReport', send));
+    await assert.rejects(api.sendGroupReport({ ...group, ...send }));
     await assert.rejects(admin('sendGroupReport', { ...send, revision: 0 }));
     await assert.rejects(admin('sendGroupReport', { ...send, confirm: false }));
     await admin('sendGroupReport', send);
@@ -54,7 +55,7 @@ export async function reportsTest(t, { admin, reader, event, sent, group }) {
     assert.match(sent.at(-1).text, /群月报/);
     const history = (extra = {}) => reader('listGroupReportRuns', { ...g, ...extra });
     await assert.rejects(history({ from: 10, until: 3 }));
-    await assert.rejects(reader('testGroupReport', send));
+    await assert.rejects(api.testGroupReport({ ...group, ...send }));
     await assert.rejects(admin('testGroupReport', { ...send, confirm: false }));
     await assert.rejects(admin('resendGroupReport', { ...send, date: '2024-02-31' }));
     await assert.rejects(admin('resendGroupReport', { ...send, date: '2099-01-01' }));
@@ -90,7 +91,7 @@ export async function reportsTest(t, { admin, reader, event, sent, group }) {
       transport.send = original;
     }
     const retry = { ...g, confirm: true, revision, id: failed.id };
-    await assert.rejects(reader('retryGroupReport', retry));
+    await assert.rejects(api.retryGroupReport({ ...group, ...retry }));
     await assert.rejects(admin('retryGroupReport', { ...retry, groupId: group.groupId }));
     const results = await Promise.allSettled([admin('retryGroupReport', retry), admin('retryGroupReport', retry)]);
     assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);

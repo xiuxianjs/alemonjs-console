@@ -1,9 +1,10 @@
+import { historyDays } from '../../app/config.js';
 import * as panel from '../../engine/workflow.js';
 import {check} from 'alemonjs/panel';
 import { Op } from 'sequelize';
 import { sql, write } from '../../infrastructure/sql.js';
 export type HistoryQuery = ({ flowId: string; all?: false } | { all: true; flowId?: never }) & { status?: 'success' | 'failed' | 'skipped'; page?: number };
-const retention = 90 * 86400000;
+const retention = () => historyDays('workflowDays') * 86400000;
 export function archiveFlow(r: panel.FinishedFlow) {
   return write(async () => {
     const table = (await sql()).flowRuns;
@@ -22,7 +23,7 @@ export function stopHistory() {
 export async function startHistory() {
   stopHistory();
   if (typeof panel.onWorkflowFinished !== 'function') return;
-  const prune = () => write(async () => (await sql()).flowRuns.destroy({ where: { started: { [Op.lt]: Date.now() - retention } } }));
+  const prune = () => write(async () => (await sql()).flowRuns.destroy({ where: { started: { [Op.lt]: Date.now() - retention() } } }));
   await prune();
   unsubscribe = panel.onWorkflowFinished(archiveFlow);
   timer = setInterval(() => void prune().catch(() => console.warn('[alemonjs-console] 执行记录清理失败')), 3600000).unref();
@@ -36,7 +37,7 @@ export async function workflowHistory({ flowId, all = false, status, page = 1 }:
   const rows = await (
     await sql()
   ).flowRuns.findAll({
-    where: { ...(ids ? { flowId: { [Op.in]: ids.filter(id => all || id === flowId) } } : all ? {} : { flowId }), started: { [Op.gte]: Date.now() - retention }, ...(status ? { status } : {}) },
+    where: { ...(ids ? { flowId: { [Op.in]: ids.filter(id => all || id === flowId) } } : all ? {} : { flowId }), started: { [Op.gte]: Date.now() - retention() }, ...(status ? { status } : {}) },
     order: [
       ['started', 'DESC'],
       ['id', 'DESC']
@@ -47,6 +48,7 @@ export async function workflowHistory({ flowId, all = false, status, page = 1 }:
   return {
     page,
     more: rows.length > limit,
+    retentionDays: historyDays('workflowDays'),
     active: !!unsubscribe,
     records: rows.slice(0, limit).map((row) => JSON.parse(String(row.get('body'))) as panel.FinishedFlow)
   };

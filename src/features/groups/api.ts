@@ -1,3 +1,4 @@
+import { isPluginCaller } from '../../infrastructure/storage.js';
 import {getGroupAnnualReport,getGroupAnnualCard} from './annual.js';
 import {getGroupActivityRanking,getGroupMemberProfile} from './activity.js';
 import {listGroupReportRuns,states} from './report-history.js';
@@ -13,8 +14,6 @@ import {
   searchGroupMembers
 } from './community.js';
 import { support, isChannel } from './support.js';
-import { config } from '../../app/config.js';
-import { mayManage } from '../moderation/index.js';
 import { group, settings, update, defaults, type Group } from './rules.js';
 import { syncJoinRequests, records, decide, knownGroups, type Filter } from './records.js';
 import { review } from './engine.js';
@@ -502,10 +501,6 @@ const specs = {
 export const groupActions = Object.fromEntries(
   (Object.keys(specs) as Method[]).map((method) => {
     const [description, inputSchema, outputSchema, write] = specs[method];
-    const allowed = (caller?: string) => {
-      const readers = config().groupReaders;
-      return mayManage(caller) || (!write && !!caller && Array.isArray(readers) && readers.includes(caller));
-    };
     return [
       method,
       {
@@ -513,10 +508,10 @@ export const groupActions = Object.fromEntries(
         inputSchema,
         outputSchema,
         effect: write ? ('write' as const) : ('read' as const),
-        authorize: (_: unknown, { callerApp }: { callerApp?: string }) => allowed(callerApp),
-        handler: (input: unknown, { callerApp }: { callerApp?: string }) =>
-          call(method, input, callerApp!, () => {
-            if (!allowed(callerApp)) throw Error('群管授权已失效');
+        authorize: (_: unknown, { callerApp }: { callerApp?: string }) => isPluginCaller(callerApp),
+        handler: (input: unknown, context: { callerApp?: string }) =>
+          call(method, input, context.callerApp!, () => {
+            if (!isPluginCaller(context.callerApp)) throw Error('缺少插件调用来源');
           })
       }
     ];

@@ -48,15 +48,30 @@ try {
         await measure('运营数据');
       }
       await visit('settings','.client-settings fieldset');
-      for(const [i,name] of ['会话与统计','基础配置','通讯录同步','插件授权'].entries()){
-        if(await page.getByLabel('配置分区').isVisible()) await page.getByLabel('配置分区').selectOption(String(i));
-        else await page.locator('.client-slot').getByRole('button',{name:new RegExp(name)}).click();
+      const sections=page.getByLabel('配置分区');
+      const mobile=await sections.isVisible();
+      const navigation=page.locator('.client-slot');
+      const obsolete=mobile
+        ? sections.locator('option').filter({hasText:'插件授权'})
+        : navigation.getByRole('button',{name:/插件授权/});
+      assert.equal(await obsolete.count(),0);
+      for(const name of ['会话与统计','基础配置','通讯录同步','存储管理']){
+        if(mobile) await sections.selectOption({label:name});
+        else await navigation.getByRole('button',{name:new RegExp(name)}).click();
         assert.equal(await page.locator('.client-settings fieldset > .card:visible').count(),1);
         await measure(name);
       }
-      await btn('批量编辑包名').click();
-      await measure('批量编辑');
-      await page.keyboard.press('Escape');
+      await page.locator('.storage-line').first().waitFor();
+      await measure('存储用量列表');
+      const usage=page.locator('.storage-rows');
+      const bounds=await usage.evaluate(el=>[el.clientHeight,el.clientWidth,el.scrollWidth,el.firstElementChild.clientHeight]);
+      assert.ok(bounds[0]>=bounds[3] && bounds[1]+2>=bounds[2], '存储列表至少应容纳一个完整条目 '+JSON.stringify(bounds));
+      const toolbar=await btn('保留期限').boundingBox();
+      await page.locator('.storage-line').last().scrollIntoViewIfNeeded();
+      assert.deepEqual(await btn('保留期限').boundingBox(),toolbar);
+      await btn('保留期限').click();
+      await page.getByLabel('聊天记录保留天数').waitFor();
+      await measure('保留期限');
       await visit('workflows','.wfStart');
       await measure('流程触发器');
       await page.locator('.wfStart').getByText('定时触发',{exact:true}).click();

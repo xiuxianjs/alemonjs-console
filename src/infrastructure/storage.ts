@@ -25,6 +25,11 @@ export type Contact = {
   count?: number;
 };
 export type Snapshot = Account & { kind: Kind; groupId?: string; partial?: boolean; updatedAt: number; items: Contact[] };
+// Expose supplies the caller identity. It still scopes receipts and audit records.
+export function isPluginCaller(value: unknown): value is string {
+  return validId(value) && !/\s/.test(value);
+}
+
 export function validId(v: unknown): v is string {
   return typeof v === 'string' && !!v && v.trim() === v && v.length <= 256 && !v.includes('\0');
 }

@@ -1121,3 +1121,63 @@ dialog.console-panel.qq-history {
 
 .qq-live-shell .chat-message header > button.truncate { min-height: 24px; margin-block: -2px; }
 .qq-live-shell .qq-directory-head .chat-search input { min-height: 24px; }
+
+.live-chat-card .chat-line[data-continuation=true] .chat-message header:has(.chat-receipt) {
+  display: flex;
+}
+.live-chat-card .chat-line[data-continuation=true] .chat-message header:has(.chat-receipt) > :not(.chat-receipt) {
+  display: none;
+}
+.live-chat-card .chat-line .chat-message header:has(.chat-receipt) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.chat-line .chat-message .chat-receipt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.chat-line .chat-message .chat-receipt:is([data-state="failed"], [data-state="unconfirmed"]) { color: var(--destructive); }
+.chat-line .chat-message .chat-receipt button { color: var(--link); font-size: 12px; }
+/* Context actions share the header area when the keyboard leaves a short viewport. */
+:root[data-short-view] .client .live-chat-card .chat-thread > .chat-filter-tag {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 40px;
+  z-index: 4;
+  background: var(--card);
+  padding: 0 6px;
+  gap: 4px;
+}
+:root[data-short-view] .client .live-chat-card .chat-thread > .chat-filter-tag button {
+  min-height: 30px;
+  padding: 0 6px;
+}
+
+.chat-action-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.chat-action-body :is(input:not([type=checkbox]),select,textarea), .archive-category {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: inherit;
+  padding: 8px 10px;
+  border-radius: 7px;
+}
+.chat-action-body label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.chat-action-body label:has(input:checked) {
+  background: var(--active);
+  border-radius: 6px;
+}

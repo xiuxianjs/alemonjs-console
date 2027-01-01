@@ -1,3 +1,4 @@
+import { clearRooms } from './live-chat/roomState';
 import { clearViewReads } from '@/api/viewReads';
 import { observeViewport } from './viewport';
 import {ClientHeader, OverviewList, Trend, Slot, AccountChoice, robotDirectory} from './Client';
@@ -251,6 +252,7 @@ function ConsoleApp() {
     pending(false);
     publish([]);
     update(undefined);
+    clearRooms();
     setSession(undefined);
     fail('');
     setFilter('');
@@ -258,6 +260,11 @@ function ConsoleApp() {
     go(0);
   }
   const expiry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(()=>{
+    const revoke=()=>{clearViewReads();expire();};
+    window.addEventListener('console-chat-denied',revoke);
+    return ()=>window.removeEventListener('console-chat-denied',revoke);
+  },[session]);
   function expire() {
     if (!session || active.current !== session) return;
     reset();

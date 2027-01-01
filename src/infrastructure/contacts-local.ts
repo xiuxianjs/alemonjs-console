@@ -268,7 +268,7 @@ function recordSnapshot(
         if (prev && (prev.relationAt || 0) > at) continue;
         if (prev && r.relation === 'active' && r.name === item.name && r.source === 'sync') continue;
         if (r.relation === 'removed' && a.platform === 'qq-bot') continue;
-        r.name = item.name;
+        if (item.name && (item.name !== item.id || !r.name)) r.name = item.name;
         r.source = 'sync';
         r.relation = 'active';
         r.relationAt = at;
@@ -288,30 +288,97 @@ function recordSnapshot(
     for (const row of changed) put(a, k, row);
   });
 }
+// Both hosts share this schema. Preserve unrecognised JSON properties without
+// routing them through the public contact view (which strips hidden fields).
+function fillMissing(current: Record<string, unknown>, legacy: Record<string, unknown>) {
+  for (const [field, value] of Object.entries(legacy)) {
+    if (!Object.hasOwn(current, field)) {
+      Object.defineProperty(current, field, { value, enumerable: true, writable: true, configurable: true });
+      continue;
+    }
+    const present = current[field];
+    if (present && value && typeof present === 'object' && typeof value === 'object' &&
+        !Array.isArray(present) && !Array.isArray(value)) {
+      fillMissing(present as Record<string, unknown>, value as Record<string, unknown>);
+    }
+  }
+}
+
+function mergeRecord(current: Entry, old: Entry, repair: boolean) {
+  const { relation, relationAt, proactive, permissionAt, lastPush, receipts, blockedReason, ...extra } = old;
+  fillMissing(current, extra);
+  if (Array.isArray(receipts) && receipts.every(id => typeof id === 'string')) {
+    current.receipts = [...new Set([...receipts, ...(current.receipts ?? [])])];
+  }
+  if (lastPush && current.lastPush && lastPush.at === current.lastPush.at && lastPush.state === current.lastPush.state)
+    fillMissing(current.lastPush, lastPush);
+  // A v1 database has already arbitrated the relation and permission fields.
+  // Never restore an expired restriction or grant on a repair run.
+  if (repair) return;
+  if (old.firstSeen && (!current.firstSeen || old.firstSeen < current.firstSeen)) current.firstSeen = old.firstSeen;
+  current.interactions = Math.max(current.interactions ?? 0, old.interactions ?? 0);
+  if ((old.lastInteraction ?? 0) > (current.lastInteraction ?? 0)) current.lastInteraction = old.lastInteraction;
+  if (old.relation && (old.relationAt || 0) > (current.relationAt || 0)) {
+    current.relation = old.relation;
+    current.relationAt = old.relationAt;
+    if (old.relation === 'removed') {
+      current.proactive = 'unknown';
+      delete current.permissionAt;
+    }
+  }
+  if (current.relation !== 'removed' && old.proactive && (old.permissionAt || 0) > (current.permissionAt || 0) &&
+      (old.permissionAt || 0) >= (current.relationAt || 0)) {
+    current.proactive = old.proactive;
+    current.permissionAt = old.permissionAt;
+  }
+  if ((old.lastPush?.at || 0) > (current.lastPush?.at || 0)) current.lastPush = old.lastPush;
+}
+
 function restore(a: Account, k: Kind, old: Entry) {
   if (!validId(old.id)) return;
   write(() => {
     const current = lookup(a, k, old.id);
-    if (!current) {
-      put(a, k, old);
-      return;
-    }
-    if (old.firstSeen && (!current.firstSeen || old.firstSeen < current.firstSeen)) current.firstSeen = old.firstSeen;
-    if (!current.lastInteraction && old.lastInteraction) {
-      current.lastInteraction = old.lastInteraction;
-      current.interactions = old.interactions;
-    }
-    if ((old.relationAt || 0) > (current.relationAt || 0)) {
-      current.relation = old.relation;
-      current.relationAt = old.relationAt;
-    }
-    if ((old.permissionAt || 0) > (current.permissionAt || 0) && (old.permissionAt || 0) >= (current.relationAt || 0)) {
-      current.proactive = old.proactive;
-      current.permissionAt = old.permissionAt;
-    }
-    if ((old.lastPush?.at || 0) > (current.lastPush?.at || 0)) current.lastPush = old.lastPush;
-    put(a, k, current);
+    if (current) mergeRecord(current, old, false);
+    put(a, k, current ?? old);
   });
+}
+
+// Apply the read-only legacy table under a single SQLite writer lock. Keep
+// exact input strings, including unrecognised fields and conflicting values.
+export function importReach(rows: { account: Account; kind: Kind; payload: string }[], repair: boolean) {
+  if (!rows.length) return;
+  try {
+    write(() => {
+      const store = db();
+      store.exec(`CREATE TABLE IF NOT EXISTS console_reach_archive(
+        id TEXT NOT NULL, digest TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(id,digest))`);
+      const archive = store.prepare('INSERT OR IGNORE INTO console_reach_archive VALUES(?,?,?)');
+      const find = store.prepare('SELECT platform,botId,directory,payload FROM contacts WHERE id=?');
+      const insert = store.prepare('INSERT INTO contacts(id,platform,botId,directory,payload) VALUES(?,?,?,?,?)');
+      for (const { account: a, kind, payload } of rows) {
+        const old: Entry = JSON.parse(payload);
+        if (!old || !validId(old.id)) throw Error('旧联系人数据缺少有效 ID');
+        const id = pk(a, kind, old.id);
+        const existing = find.get(id);
+        archive.run(id, hash(payload), payload);
+        if (!existing) {
+          if (!repair) insert.run(id, a.platform, a.botId, key(a, kind), payload);
+          continue;
+        }
+        if (existing.platform !== a.platform || existing.botId !== a.botId || existing.directory !== key(a, kind))
+          throw Error('联系人归属不一致');
+        const raw = String(existing.payload);
+        const current: Entry = JSON.parse(raw);
+        if (current.id !== old.id) throw Error('联系人编号不一致');
+        mergeRecord(current, old, repair);
+        if (JSON.stringify(current) === raw) continue;
+        archive.run(id, hash(raw), raw);
+        put(a, kind, current);
+      }
+    });
+  } finally {
+    close();
+  }
 }
 function history(a: Account, t: Target, name: string, at: number, count = 0) {
   const k = kindOf(t);

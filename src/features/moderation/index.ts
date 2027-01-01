@@ -3,8 +3,8 @@ import { ResultCode, useMember } from 'alemonjs';
 import { groupPlatform } from '../groups/platform.js';
 import { markMute } from '../groups/mutes.js';
 import { exempt, ordinaryMember } from '../groups/guard.js';
-import { collecting, config } from '../../app/config.js';
-import { account, hash, key, owner, validId, type Account } from '../../infrastructure/storage.js';
+import { collecting } from '../../app/config.js';
+import { isPluginCaller, account, hash, key, owner, validId, type Account } from '../../infrastructure/storage.js';
 import { sql, write } from '../../infrastructure/sql.js';
 import { available, refreshGroup } from '../contacts/worker.js';
 import { getMember } from '../../infrastructure/storage.js';
@@ -18,10 +18,6 @@ export type Command = Account & {
   confirm: boolean;
 };
 export type Receipt = { requestId: string; state: string };
-export function mayManage(caller?: string) {
-  const allowed = config().moderators;
-  return !!caller && Array.isArray(allowed) && allowed.includes(caller);
-}
 export const actions = {
   async role(c: Command) {
     return groupPlatform.role(c, c.userId);
@@ -36,7 +32,7 @@ export const actions = {
 };
 const operations = new Map<string, Promise<Receipt>>();
 export async function moderate(c: Command, caller: string): Promise<Receipt> {
-  if (!mayManage(caller)) throw Error('调用插件未授权');
+  if (!isPluginCaller(caller)) throw Error('缺少插件调用来源');
   c = { ...c };
   const a = account(c);
   if (
@@ -54,7 +50,7 @@ export async function moderate(c: Command, caller: string): Promise<Receipt> {
   const task = (async () => {
     const { events } = await sql();
     const previous = await events.findByPk(id);
-    if (!mayManage(caller)) throw Error('调用插件未授权');
+    if (!isPluginCaller(caller)) throw Error('缺少插件调用来源');
     if (previous) {
       if (
         previous.get('groupId') !== c.groupId ||
@@ -88,7 +84,7 @@ export async function moderate(c: Command, caller: string): Promise<Receipt> {
       })
     );
     let state = 'skipped';
-    const authorized = () => available(a) && mayManage(caller) && !protectedMember();
+    const authorized = () => available(a) && isPluginCaller(caller) && !protectedMember();
     try {
       // The stored role can change while this operation waits for its SQL claim.
       const role = authorized() ? await actions.role(c).catch(() => 'unknown') : 'unknown';
@@ -101,7 +97,7 @@ export async function moderate(c: Command, caller: string): Promise<Receipt> {
       await write(() => events.update({ state }, { where: { id } }));
       refreshGroup(a, c.groupId);
     }
-    if (!mayManage(caller)) throw Error('调用插件未授权');
+    if (!isPluginCaller(caller)) throw Error('缺少插件调用来源');
     return { requestId: c.requestId, state };
   })().finally(() => operations.delete(id));
   operations.set(id, task);

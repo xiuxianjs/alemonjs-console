@@ -1,3 +1,4 @@
+import { sendIntent } from './live-chat/sendIntent';
 import { useTask } from './PushTask';
 import { useState, useLayoutEffect, useRef, useEffect, useMemo } from 'preact/hooks';
 import { Textarea } from '@/components/ui/textarea';
@@ -18,8 +19,12 @@ export type ChatDraft = { reuseText?:string; blocks: ReplyBlock[]; sent: () => v
 export function ReachStatus({ row, privateChat }: { row: Row; privateChat: boolean }) {
   if (row.server) return <small>请选择子频道</small>;
   const info = row.reach;
+  if (info?.relation === 'removed') return <small className="text-destructive">{privateChat ? '已解除好友关系' : '机器人已离群'}</small>;
   if (info?.blockedReason) return <small className="text-destructive">{info.blockedReason}</small>;
-  if (info?.relation === 'removed') return <small>{privateChat ? '已删除' : '已退群'}</small>;
+
+  if (info?.relation === 'unknown' && info.source === 'sync') return <small>名单待核实</small>;
+  if (info?.lastPush?.state === 'unconfirmed' && (!info.permissionAt || info.permissionAt < info.lastPush.at))
+    return <small>上次发送未确认</small>;
   return <small>主动消息 · {info?.proactive === 'yes' ? '允许' : info?.proactive === 'no' ? '禁止' : '未知'}</small>;
 }
 export function ReachInfo({ row, privateChat }: { row: Row; privateChat: boolean }) {
@@ -533,15 +538,19 @@ export function useDelivery({ inline, changeKind, startNew, onOpen, bot, kind, d
                 );
                 return;
               }
+              const chat = recent && !inline && composer?.draft && !route?.scheduleAt && !route?.plan;
+              const intent = chat ? await sendIntent(sessionId, [bot.key, target.id, privateChat, route?.guildId, route?.topic, route?.directSession, route?.channel], blocks) : undefined;
               const r = await admin<{ state: string }>(sessionId, 'social', '', {
                 op: privateChat ? 'sendUser' : 'sendGroup',
                 bot: bot.key,
                 [privateChat ? 'user' : 'group']: target.id,
                 confirm: true,
                 blocks,
-                ...route
+                ...route,
+                ...(intent ? { source: 'chat', requestId: intent.requestId } : {})
               });
-              onSubmitPush?.(String(route?.requestId));
+              intent?.resolved();
+              onSubmitPush?.(String(intent?.requestId ?? route?.requestId));
               if (inline && ['confirmed','pending','scheduled'].includes(r.state)) {
                 reset(n=>n+1);
               }

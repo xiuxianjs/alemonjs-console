@@ -1,5 +1,6 @@
 import { socialContacts } from '../../infrastructure/social-contacts.js';
-import { recordChat } from './chat.js';
+import { observingSends, sendWithHistory } from './outgoing.js';
+import { recordChat, roomKey } from './chat.js';
 import { collecting } from '../../app/config.js';
 import { liveRoute, routable, type BotRoute } from '../../infrastructure/routing.js';
 import {
@@ -72,9 +73,8 @@ import {
 } from './import-jobs.js';
 import { inspectContactImport, exportContactBundle, previewContactImport, importContactBundle } from './transfer.js';
 import { knownDirectory, previewContactIds, importContactIds, listManualContacts, removeManualContacts } from './manual.js';
-import { account, owner, hash, validId, type Account } from '../../infrastructure/storage.js';
+import { isPluginCaller, account, owner, hash, validId, type Account } from '../../infrastructure/storage.js';
 import { sql, write } from '../../infrastructure/sql.js';
-import { config } from '../../app/config.js';
 import { platform } from '../../infrastructure/platform.js';
 import {
   listContactLists,
@@ -87,10 +87,12 @@ import {
   delayedAccounts,
   type AudienceFilter
 } from './audience.js';
-import { available, wakeSync } from './worker.js';
+import { applyEvidence, receiptSignal } from './relationship.js';
+import { available, verifyDirectory, wakeSync } from './worker.js';
 
 export type PushPlan = { name: string; days: number; times: number };
 export type PushInput = Account & {
+  replyKey?:string;
   plan?: PushPlan;
   requestId: string;
   targets: SocialDestination[];
@@ -117,6 +119,9 @@ type Delivery = {
   history: { at: number; state: State; detail: string }[];
 };
 type Job = Account & {
+  replyKey?:string;
+  replyId?:string;
+  source?: 'chat';
   paused?: boolean;
   controlVersion?: number;
   recoveredAt?: number;
@@ -212,10 +217,9 @@ let startedAt = 0;
 let active = false,
   timer: NodeJS.Timeout | undefined,
   running: Promise<void> | undefined;
-const permitted = (app: string) => {
-  const apps = config().pushers;
-  return !!app && Array.isArray(apps) && apps.includes(app);
-};
+// Chat uses the durable delivery queue. Filter before pagination using the indexed caller column.
+const chatCaller = hash('console-chat');
+const pushHistory = { caller: { [Op.ne]: chatCaller } };
 const callerKey = (app?: string) => (app ? hash('plugin', app) : hash('panel'));
 const jobId = (a: Account, app: string | undefined, requestId: string) => hash(owner(a), callerKey(app), requestId);
 function decode(row: Model): Job {
@@ -280,6 +284,7 @@ function normalizeTarget(a: Account, t: SocialDestination) {
   }
   return to;
 }
+class DeliveryRefused extends Error {}
 export const delivery = {
   async online(j: Job, refresh = true, strict = false) {
     if (j.app && !available(j)) return false;
@@ -298,10 +303,27 @@ export const delivery = {
     }
     return ok;
   },
+  interpret(j: Account & { replyId?: string }, target: SocialDestination, receipt: { code: number }, started: number) {
+    if (receipt.code === ResultCode.Ok) return true;
+    if (j.replyId) return false;
+    const signal = receiptSignal(j, target, receipt);
+    if (!signal) return false;
+    const detail = signal === 'denied' ? '目标禁止主动消息' : target.scope === 'user' ? '已不是好友' : '机器人已不在群内';
+    try {
+      applyEvidence(j, target, signal, started);
+    } catch {
+      console.warn('[alemonjs-console] 目标关系回执写入失败');
+    }
+    throw new DeliveryRefused(detail);
+  },
   async prepare(j: Job, target: SocialDestination) {
     const api = useSocial({ Platform: j.platform, BotId: j.botId })[0];
     const parts = await api.prepare(target, j.blocks!);
-    return parts.map((part) => async () => (await api.send(target, part)).code === ResultCode.Ok);
+    return parts.map((part,index) => async () => {
+      const started = Date.now();
+      const receipt = await (j.replyId && index===0 ? Reflect.apply(api.send, api, [target, part, { replyId: j.replyId }]) : api.send(target, part));
+      return delivery.interpret(j, target, receipt, started);
+    });
   }
 };
 const offlineUntil = new Map<string, number>();
@@ -321,7 +343,7 @@ async function deliver(id: string) {
   });
   if (!claimed) return;
   const item = claimed.items[index];
-  const authorized = () => !claimed.app || permitted(claimed.app);
+  const authorized = () => claimed.app === undefined || isPluginCaller(claimed.app);
   let denied = '';
   const allowed = async () => {
     denied = socialContacts.reason(claimed,item.target);
@@ -342,7 +364,7 @@ async function deliver(id: string) {
     error = '账号离线或无法唯一定位';
   try {
     if (!authorized()) {
-      error = '插件推送权限已撤销';
+      error = '调用来源无效';
       throw Error();
     }
     await allowed();
@@ -365,7 +387,7 @@ async function deliver(id: string) {
       });
     for (let k = item.confirmed; k < parts.length; k++) {
       if (!active || !authorized()) {
-        error = '服务停止或推送权限已撤销';
+        error = '服务停止或调用来源无效';
         throw Error();
       }
       const due = await reserveBubble(claimed);
@@ -384,11 +406,11 @@ async function deliver(id: string) {
       error = '账号离线或无法唯一定位';
       await ensureOnline();
       if (claimed.notice && !(await (claimed.notice.report ? reportAllowed : noticeAllowed)(claimed.notice, claimed.requestId))) {
-        error = claimed.notice.report ? '报表计划已变化或授权失效' : '同步通知已失效';
+        error = claimed.notice.report ? '报表计划已变化或已停用' : '同步通知已失效';
         throw Error();
       }
       if (!active || !authorized()) {
-        error = '服务停止或推送权限已撤销';
+        error = '服务停止或调用来源无效';
         throw Error();
       }
       await allowed();
@@ -401,8 +423,11 @@ async function deliver(id: string) {
         return true;
       });
       if (!checkpoint || !active || !authorized()) throw Error();
+      await allowed();
       attempted = true;
-      if (!(await parts[k]())) throw Error();
+      const sent = await sendWithHistory(claimed.source === 'chat' ? 'console:' + id : undefined,
+        parts.length === 1 ? claimed.blocks!.flatMap(block => block.type === 'image' ? [block.image] : []) : [], parts[k]);
+      if (!sent) throw Error();
       // Acknowledge each bubble separately. Do not repeat a confirmed prefix.
       await mutate(id, (j) => {
         const live = j.items[index];
@@ -414,11 +439,19 @@ async function deliver(id: string) {
       });
       attempted = false;
     }
-  } catch {
+  } catch (cause) {
+    if (attempted && !claimed.replyId && !item.target.topic) {
+      try {
+        verifyDirectory(claimed, item.target.scope);
+      } catch {
+        console.warn('[alemonjs-console] 联系人核实排队失败');
+      }
+    }
     await mutate(id, (j) => {
       const live = j.items[index];
       if (live.state !== 'sending') return false;
-      if (attempted) mark(live, 'unconfirmed', '平台未完整确认，重试可能重复发送');
+      if (cause instanceof DeliveryRefused) mark(live, 'failed', cause.message);
+      else if (attempted) mark(live, 'unconfirmed', '平台未完整确认，重试可能重复发送');
       else if (denied) mark(live,'failed',denied);
       else if (authorized() && (!active || j.paused || offline || interrupted)) {
         if (live.confirmed === item.confirmed) live.attempts--;
@@ -438,30 +471,8 @@ async function deliver(id: string) {
   try {
     const result=(await load(id)).items[index];
     if(result.state==='confirmed'||result.state==='failed'||result.state==='unconfirmed'){
-      if (result.state === 'confirmed' && collecting('recent') && claimed.items.length === 1 && claimed.blocks && !claimed.notice) {
-        const destination = item.target;
-        const scope = destination.scope === 'user' || destination.scope === 'direct' ? 'user' : 'group';
-        const text = claimed.blocks.map(block => {
-          switch (block.type) {
-            case 'text': return block.text;
-            case 'image': return '';
-            case 'mention': return '@' + (block.userId || '成员') + ' ';
-            case 'link': return block.text + ' ' + block.url;
-            case 'markdown': return block.text || '[Markdown]';
-            case 'audio': return '[语音]';
-            case 'video': return '[视频]';
-            case 'attachment': return '[文件]';
-            case 'buttons': return '[按钮]';
-            case 'canvas': return '[设计图]';
-            default: return '[消息卡片]';
-          }
-        }).join('');
-        await recordChat({
-          platform: claimed.platform, botId: claimed.botId, scope, id: destination.id, destination
-        }, {
-          IsBot: true, UserId: claimed.botId, MessageId: 'console:' + id, MessageText: text,
-          MessageMedia: claimed.blocks.flatMap(block => block.type === 'image' ? [{ Type: 'image', Asset: block.image }] : [])
-        }).catch(() => console.warn('[alemonjs-console] 发件记录写入失败'));
+      if (!observingSends() && claimed.source !== 'chat' && result.state === 'confirmed' && collecting('recent') && claimed.items.length === 1 && claimed.blocks && !claimed.notice) {
+        await archiveOutgoing(claimed, id).catch(() => console.warn('[alemonjs-console] 发件记录写入失败'));
       }
       socialContacts.recordDelivery(claimed,item.target,{at:Date.now(),state:result.state,detail:result.error||''});
     }
@@ -601,8 +612,11 @@ async function insertRuns(j: Job, root: string, plan: PushPlan | undefined, fing
       items:j.items.map(item=>({...item,nextAt:scheduleAt || j.createdAt}))
     };
     authorize();
-    await campaigns.create({ id:jobId(j,j.app,requestId), owner:owner(j), caller:callerKey(j.app),
+    await campaigns.create({ id:jobId(j,j.app,requestId), owner:owner(j), caller:j.source === 'chat' ? chatCaller : callerKey(j.app),
       createdAt:j.createdAt, fingerprint:n ? 'run:'+fingerprint.slice(0,56)+':'+n : fingerprint, ...fields(run) },{transaction});
+    if (run.source === 'chat' && collecting('recent')) {
+      await archiveOutgoing(run, jobId(j, j.app, requestId), transaction);
+    }
   }
   authorize();
 }
@@ -706,7 +720,33 @@ async function createDirectory(input: DirectoryInput, app: string | undefined, a
     })
   );
 }
-async function create(input: PushInput, app?: string, authorize: () => void = () => {}, notice?: NoticeRef) {
+function archiveOutgoing(job: Job, id: string, transaction?: import('sequelize').Transaction) {
+  const destination = job.items[0].target;
+  const scope = destination.scope === 'user' || destination.scope === 'direct' ? 'user' : 'group';
+  const text = job.blocks!.map(block => {
+    switch (block.type) {
+      case 'text': return block.text;
+      case 'image': return '';
+      case 'mention': return '@' + (block.userId || '成员') + ' ';
+      case 'link': return block.text + ' ' + block.url;
+      case 'markdown': return block.text || '[Markdown]';
+      case 'audio': return '[语音]';
+      case 'video': return '[视频]';
+      case 'attachment': return '[文件]';
+      case 'buttons': return '[按钮]';
+      case 'canvas': return '[设计图]';
+      default: return '[消息卡片]';
+    }
+  }).join('');
+  return recordChat({
+    platform: job.platform, botId: job.botId, scope, id: destination.id, destination
+  }, {
+    ConsoleMulti:job.blocks!.some(b=>b.newBubble), ConsoleQuote:job.replyKey, IsBot: true, UserId: job.botId, MessageId: 'console:' + id, MessageText: text,
+    MessageMedia: job.blocks!.flatMap(block => block.type === 'image' ? [{ Type: 'image', Asset: block.image }] : [])
+  }, job.source === 'chat' ? { transaction, jobId: id } : undefined);
+}
+
+async function create(input: PushInput, app?: string, authorize: () => void = () => {}, notice?: NoticeRef, source?: 'chat') {
   const a = account(input);
   const { requestId, blocks, scheduleAt, maxRetries } = options(input);
   const { targets } = input;
@@ -719,7 +759,8 @@ async function create(input: PushInput, app?: string, authorize: () => void = ()
   const list = [...unique.values()];
   const id = jobId(a, app, requestId);
   const plan = readPlan(input,app);
-  const fingerprint = hash(list, blocks, scheduleAt, maxRetries, ...(plan ? [plan,requestId] : []));
+  const replyKey=source==='chat'?input.replyKey:undefined;
+  const fingerprint = hash(list, blocks, ...(replyKey?[replyKey]:[]), scheduleAt, maxRetries, ...(source ? [source] : []), ...(plan ? [plan,requestId] : []));
   const { campaigns, pushes, db } = await sql();
   const scopes = [...new Set(list.map((t) => t.scope))];
   const formats = await Promise.all(scopes.map((scope) => getPushFormats(a.platform, a.botId, scope)));
@@ -733,12 +774,31 @@ async function create(input: PushInput, app?: string, authorize: () => void = ()
     const content = prepareContent(blocks, list, formats);
     const createdAt = Date.now();
     const j = makeJob(a, app, requestId, createdAt, scheduleAt, maxRetries, content, list);
+    if(replyKey) {
+      check(typeof replyKey==='string' && /^\d{13}-[a-f0-9]{64}$/.test(replyKey) && list.length===1,'无效引用');
+      const destination=list[0];
+      const scope=['user','direct'].includes(destination.scope)?'user':'group';
+      const [at,eventId]=replyKey.split('-');
+      const original=await (await sql()).chatMessages.findOne({where:{id:eventId,at:Number(at),room:roomKey({...a,scope,id:destination.id,destination})}});
+      check(original,'原消息不存在或已过期');
+      j.replyKey=replyKey;
+      const {platformId}=JSON.parse(String(original.get('body')));
+      if(platformId && ['icqq','feishu','slack','matrix','mattermost','whatsapp','teams','onebot','qq-bot'].includes(a.platform)) {
+        // Older hosts still send the visible quotation included by the editor.
+        const social=useSocial({Platform:a.platform,BotId:a.botId})[0];
+        if(Reflect.get(social,'supportsReply')===true) j.replyId=platformId;
+      }
+    }
     authorize();
     for(const item of j.items){
       const denial=socialContacts.reason(a,item.target);
       if(denial)mark(item,'failed',denial);
     }
     authorize();
+    if (source) {
+      check(!plan && !scheduleAt && !app && !notice && list.length === 1, '聊天仅支持即时单目标发送');
+      j.source = source;
+    }
     if (notice) j.notice = notice;
     await db.transaction(transaction=>insertRuns(j,requestId,plan,fingerprint,authorize,transaction));
     return true;
@@ -785,7 +845,10 @@ export async function mailPage(input: PushList & { after?:string; tasks?: boolea
   const { limit = 10, offset = 0 } = input;
   check(Number.isInteger(limit) && limit >= 1 && limit <= 50 && Number.isSafeInteger(offset) && offset >= 0, '分页参数无效');
   const { campaigns } = await sql();
-  const where = input.platform !== undefined || input.botId !== undefined ? { owner: owner(account(input)) } : {};
+  const where = {
+    ...pushHistory,
+    ...(input.platform !== undefined || input.botId !== undefined ? { owner: owner(account(input)) } : {})
+  };
   // The directory fingerprint includes the original request ID. Independent sends can
   // share a fingerprint, so verify their batch metadata before combining them.
   const rows = await campaigns.findAll({
@@ -888,7 +951,7 @@ export async function pushPage(input: PushList, app?: string) {
   const { limit = 15, offset = 0 } = input;
   check(Number.isInteger(limit) && limit >= 1 && limit <= 50 && Number.isSafeInteger(offset) && offset >= 0, '分页参数无效');
   const where = {
-    ...(app ? { caller: callerKey(app) } : {}),
+    ...(app ? { caller: callerKey(app) } : pushHistory),
     ...(input.platform !== undefined || input.botId !== undefined ? { owner: owner(account(input)) } : {})
   };
   const { count, rows } = await (
@@ -908,78 +971,61 @@ export async function getPush(input: PushQuery, app?: string) {
   check(validId(input.requestId), '无效的推送编号');
   return view(await load(jobId(account(input), app ?? (input as { app?: string }).app, input.requestId)));
 }
-export function pushCall(method: Method, input: any, app?: string, verifySession: () => void = () => {}) {
+export async function controlChat(input: PushChange, destination: SocialDestination, retry: boolean, authorize: () => void) {
+  const job = await load(jobId(account(input), undefined, input.requestId));
+  const target = job.items[0]?.target;
+  check(job.source === 'chat' && !job.app && job.items.length === 1 &&
+    target.scope === destination.scope && target.id === destination.id &&
+    target.guildId === destination.guildId && target.topic === destination.topic, '找不到该会话的消息', 404);
+  return update(retry ? 'retryPush' : 'cancelPush', {
+    platform: job.platform, botId: job.botId, requestId: job.requestId, revision: input.revision, index: 0,
+    confirm: input.confirm, acceptDuplicateRisk: input.acceptDuplicateRisk
+  }, undefined, authorize);
+}
+export function pushCall(method: Method, input: any, app?: string, authorize: () => void = () => {}, source?: 'chat') {
   check(active, '推送服务尚未启动', 503);
   check(input && typeof input === 'object', '参数无效');
-  if (app !== undefined) check(permitted(app), '插件未获推送权限', 403);
-  let needsModerator = false;
-  const authorize = () => {
-    verifySession();
-    if (app === undefined) return;
-    check(permitted(app), '插件推送授权已失效', 403);
-    if (needsModerator) check(config().moderators?.includes(app), '修改名单或频率还需要 moderators 授权', 403);
-  };
+  if (app !== undefined) check(isPluginCaller(app), '缺少插件调用来源', 403);
   const task = Promise.resolve()
     .then(async () => {
       authorize();
-      const manage = () => {
-        needsModerator = true;
-        authorize();
-      };
       switch (method) {
         case 'getPushRate':
           return getPushRate(input);
         case 'setPushRate':
-          manage();
-          return setPushRate(input, manage);
+          return setPushRate(input, authorize);
         case 'listContactTemplates':
-          manage();
           return listContactTemplates(input);
         case 'changeContactTemplate':
-          manage();
-          return changeContactTemplate(input, manage);
+          return changeContactTemplate(input, authorize);
         case 'listContactImports':
-          manage();
           return listContactImports(input, app);
         case 'pauseContactImportJob':
-          manage();
-          return changeContactJobState(input, true, manage, app);
+          return changeContactJobState(input, true, authorize, app);
         case 'resumeContactImportJob':
-          manage();
-          return changeContactJobState(input, false, manage, app);
+          return changeContactJobState(input, false, authorize, app);
         case 'previewContactJobRetry':
-          manage();
           return previewContactJobRetry(input, app);
         case 'retryContactImportJob':
-          manage();
-          return retryContactImportJob(input, manage, app);
+          return retryContactImportJob(input, authorize, app);
         case 'previewContactCorrections':
-          manage();
           return previewContactCorrections(input, app);
         case 'importContactCorrections':
-          manage();
-          return importContactCorrections(input, manage, app);
+          return importContactCorrections(input, authorize, app);
         case 'createContactImportJob':
-          manage();
-          return createContactImportJob(input, manage, app);
+          return createContactImportJob(input, authorize, app);
         case 'listContactImportJobs':
-          manage();
           return listContactImportJobs(input, app);
         case 'getContactImportJob':
-          manage();
           return getContactImportJob(input, app);
         case 'cancelContactImportJob':
-          manage();
-          return cancelContactImportJob(input, manage, app);
+          return cancelContactImportJob(input, authorize, app);
         case 'getContactFailures':
-          manage();
           return getContactFailures(input, app);
         case 'reportContactFailures':
-          manage();
-          return reportContactFailures(input, manage, app);
+          return reportContactFailures(input, authorize, app);
         case 'undoContactImport':
-          manage();
-          return undoContactImport(input, manage, app);
+          return undoContactImport(input, authorize, app);
         case 'exportContactBundle':
           return exportContactBundle(input);
         case 'inspectContactImport':
@@ -987,133 +1033,95 @@ export function pushCall(method: Method, input: any, app?: string, verifySession
         case 'previewContactImport':
           return previewContactImport(input);
         case 'importContactBundle':
-          manage();
-          return importContactBundle(input, manage, app);
+          return importContactBundle(input, authorize, app);
         case 'previewContactIds':
           return previewContactIds(input);
         case 'importContactIds':
-          manage();
-          return importContactIds(input, manage, app);
+          return importContactIds(input, authorize, app);
         case 'getContactSyncReportRetention':
-          manage();
           return getContactSyncReportRetention(input);
         case 'setContactSyncReportRetention':
-          manage();
-          return setContactSyncReportRetention(input, manage, app);
+          return setContactSyncReportRetention(input, authorize, app);
         case 'exportContactSyncReportArchive':
-          manage();
           return exportContactSyncReportArchive(input);
         case 'cleanContactSyncReports':
-          manage();
-          return cleanContactSyncReports(input, manage);
+          return cleanContactSyncReports(input, authorize);
         case 'getContactSyncReportSchedule':
-          manage();
           return getContactSyncReportSchedule(input);
         case 'setContactSyncReportSchedule':
-          manage();
-          return setContactSyncReportSchedule(input, manage, app);
+          return setContactSyncReportSchedule(input, authorize, app);
         case 'listContactSyncReports':
-          manage();
           return listContactSyncReports(input);
         case 'getContactSyncReport':
-          manage();
           return getContactSyncReport(input);
         case 'retryContactSyncReport':
-          manage();
-          return retryContactSyncReport(input, manage, app);
+          return retryContactSyncReport(input, authorize, app);
         case 'exportContactSyncNotificationReport':
-          manage();
           check(input.format === 'xlsx' || input.format === 'csv', '报表格式请选择 xlsx 或 csv');
           return notificationReportTables(input, await getContactSyncNotificationStats(input));
         case 'getContactSyncNotificationStats':
-          manage();
           return getContactSyncNotificationStats(input);
         case 'exportContactSyncNotifications':
-          manage();
           return exportContactSyncNotifications(input);
         case 'retryContactSyncNotifications':
-          manage();
-          return retryContactSyncNotifications(input, submitNotification, manage, app);
+          return retryContactSyncNotifications(input, submitNotification, authorize, app);
         case 'getContactSyncNotificationRetention':
-          manage();
           return getContactSyncNotificationRetention(input);
         case 'setContactSyncNotificationRetention':
-          manage();
-          return setContactSyncNotificationRetention(input, manage);
+          return setContactSyncNotificationRetention(input, authorize);
         case 'listContactSyncNotifications':
-          manage();
           return listContactSyncNotifications(input);
         case 'getContactSyncNotification':
-          manage();
           return getContactSyncNotification(input);
         case 'testContactSyncNotification':
         case 'retryContactSyncNotification':
-          manage();
           check('id' in input === (method === 'retryContactSyncNotification'), '通知操作参数无效');
-          return sendNotification(input, submitNotification, manage, app);
+          return sendNotification(input, submitNotification, authorize, app);
         case 'listContactSyncSenders':
-          manage();
           return listContactSyncSenders(input);
         case 'getContactSyncNotifications':
-          manage();
           return getContactSyncNotifications(input);
         case 'setContactSyncNotifications':
-          manage();
-          return setContactSyncNotifications(input, manage, app);
+          return setContactSyncNotifications(input, authorize, app);
         case 'getContactSyncPolicy':
-          manage();
           return getContactSyncPolicy(input);
         case 'setContactSyncPolicy':
-          manage();
-          return setContactSyncPolicy(input, manage);
+          return setContactSyncPolicy(input, authorize);
         case 'getContactSyncStatus':
-          manage();
           return getContactSyncStatus(input);
         case 'retryContactSync':
-          manage();
-          return controlSync(input, true, manage).then((s) => {
+          return controlSync(input, true, authorize).then((s) => {
             wakeSync();
             return s;
           });
         case 'acknowledgeContactSyncAlert':
-          manage();
-          return controlSync(input, false, manage);
+          return controlSync(input, false, authorize);
         case 'listContactSyncAlerts':
-          manage();
           return (await listContactSyncAlerts()).filter(row =>
             !input?.account || JSON.stringify([row.platform, String(row.botId)]) === input.account
           );
         case 'resolveContactConflicts':
-          manage();
-          return resolveContactConflicts(input, manage, app);
+          return resolveContactConflicts(input, authorize, app);
         case 'listContactSyncRecords':
-          manage();
           return listContactSyncRecords(input, app);
         case 'getContactSyncDetails':
-          manage();
           return getContactSyncDetails(input, app);
         case 'undoContactSync':
-          manage();
-          return undoContactSync(input, manage, app);
+          return undoContactSync(input, authorize, app);
         case 'listContactConflicts':
-          manage();
           return listContactConflicts(input);
         case 'getContactProfile':
-          manage();
           return getContactProfile(input);
         case 'updateContactProfile':
-          manage();
-          return updateContactProfile(input, manage);
+          return updateContactProfile(input, authorize);
         case 'listManualContacts':
           return listManualContacts(input);
         case 'removeManualContacts':
-          manage();
-          return removeManualContacts(input, manage);
+          return removeManualContacts(input, authorize);
         case 'listContactLists':
           return listContactLists(input);
         case 'changeContactList':
-          manage();
-          return changeContactList(input, manage);
+          return changeContactList(input, authorize);
         case 'previewDirectoryPush':
           return write(async () => {
             const data = await audience(input);
@@ -1128,14 +1136,14 @@ export function pushCall(method: Method, input: any, app?: string, verifySession
           return getPushFormats(a.platform, a.botId, input.scope);
         }
         case 'createPush':
-          return create(input, app, authorize);
+          return create(input, app, authorize, undefined, source);
         case 'getPush':
           return getPush(input, app);
         case 'listPushes':
           if (!app && input.accountsOnly === true) {
             // Only fetch one payload per distinct owner, including offline robots.
             const { campaigns } = await sql();
-            const owners = await campaigns.findAll({ attributes: [[fn('MIN', col('id')), 'id']], group: ['owner'] });
+            const owners = await campaigns.findAll({ attributes: [[fn('MIN', col('id')), 'id']], where: pushHistory, group: ['owner'] });
             const rows = await campaigns.findAll({ attributes: ['payload'], where: { id: owners.map(row => String(row.get('id'))) } });
             return rows.map(row => {
               const { platform, botId } = decode(row);
@@ -1397,7 +1405,7 @@ export const pushActions = Object.fromEntries(
         required: ['json']
       },
       outputSchema: { type: 'string' as const },
-      authorize: (_: unknown, c: { callerApp?: string }) => !!c.callerApp && permitted(c.callerApp),
+      authorize: (_: unknown, c: { callerApp?: string }) => isPluginCaller(c.callerApp),
       handler: async (input: unknown, c: { callerApp?: string }) =>
         JSON.stringify(await pushCall(method as Method, JSON.parse((input as { json: string }).json), c.callerApp ?? ''))
     }

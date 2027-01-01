@@ -46,11 +46,11 @@
 
 按服务器 ID 建立分群规则。聊天回复发回原文字频道，欢迎、离群、主动卡片、验证及提醒使用分群配置中的 channelId。启用欢迎语、离群提示或验证前须先选择通知频道。保存时核验新选频道归属和类型。没有通知频道时，不猜测默认频道。删除通知频道前请先改选。角色或频道列表带 partial 时，页面仅操作本次查询可见的对象。
 
-平台权限通常需要提交时核验。群概览以 unknown 显示这类操作，实际授权和角色层级由平台执行。本地白名单只管入群审批。插件的 admins 只授予本群聊天管理权限。身份组变更以及平台封禁等操作只通过控制台或 moderators 授权的插件执行。
+平台权限通常需要提交时核验。群概览以 unknown 显示这类操作，实际授权和角色层级由平台执行。本地白名单只管入群审批。插件的 admins 只授予本群聊天管理权限。身份组变更以及平台封禁等操作只通过控制台或已加载的插件执行。
 
 ### 新增插件 API
 
-所有方法使用相同的 platform、botId、groupId。以下查询由 groupReaders 或 moderators 调用，写操作仅限 moderators。HTTP 入口与 SDK 共用校验。
+所有方法使用相同的 platform、botId、groupId。HTTP 入口与 SDK 共用校验。
 
 | 方法 | 参数与返回 |
 |---|---|
@@ -96,7 +96,7 @@ async function timeoutMember(userId: string, requestId: string) {
 
 ## 供插件复用
 
-将调用插件名加入 groupReaders 可读，加入 moderators 可读写。授权给插件后，调用方仍须校验发起人的权限。群管中心使用同一套方法和登录校验，HTTP 入口为 POST ./api/groups/方法名。
+调用方仍须校验发起人的权限。群管中心使用同一套方法和登录校验，HTTP 入口为 POST ./api/groups/方法名。
 
 ~~~ts
 import { getGroupCapabilities, platformAction } from 'alemonjs-console/client'
@@ -125,4 +125,4 @@ if (card?.status === 'available' && operatorConfirmed) {
 | muteAll / unmuteAll | 开启或关闭全员禁言 |
 | ban / unban | QQ 官方普通群平台黑名单，需 userId |
 
-新增编辑动作要求有效数字 ID，禁止编辑机器人自身，名片和头衔显式传空字符串可清除。每次业务操作传唯一 requestId 和 confirm 为 true。重试复用原编号，重复提交会被拒绝。confirmed 表示框架收到成功回执，unconfirmed 或 processing 时先核实平台结果。分群插件授权仍使用 setGroupAccess，与平台管理员互不替代。
+新增编辑动作要求有效数字 ID，禁止编辑机器人自身，名片和头衔显式传空字符串可清除。每次业务操作传唯一 requestId 和 confirm 为 true。重试复用原编号，重复提交会被拒绝。confirmed 表示框架收到成功回执，unconfirmed 或 processing 时先核实平台结果。群内聊天操作人的授权仍使用 setGroupAccess，与平台管理员互不替代。

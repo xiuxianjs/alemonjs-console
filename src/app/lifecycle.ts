@@ -1,3 +1,4 @@
+import { startOutgoing, stopOutgoing } from '../features/contacts/outgoing.js';
 import { fallbackContacts } from '../infrastructure/social-contacts.js';
 import {activate,deactivate} from '../engine/index.js';
 import { closeRenderer } from '../features/groups/render.js';
@@ -153,6 +154,7 @@ export const lifecycle = {
       await startWorker();
       await startEngine();
       enableApi();
+      startOutgoing(recentEnabled, remember);
       await startPushes();
       enableSocial();
       activate();
@@ -162,6 +164,7 @@ export const lifecycle = {
       stopHistory();
       await Promise.allSettled([drainApi(), drainSocial()]);
       await stopPushes();
+      await stopOutgoing();
       await stopEngine();
       await stopWorker();
       await Promise.all([closeRenderer(), close()]).finally(() => fallbackContacts?.close());
@@ -183,6 +186,7 @@ export const lifecycle = {
     await Promise.all([stopPushes(), drainApi(), drainSocial()]);
     await stopEngine();
     await stopWorker();
+    await stopOutgoing();
     try {
       await Promise.all([flush(), drain(), settleOperations(), flushActivity()]);
     } finally {

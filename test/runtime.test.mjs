@@ -1536,7 +1536,12 @@ test('事件迁移保留多气泡、内嵌画布、素材、静默拦截和启�
 test('administrator plugin settings persist only allowed fields and reject stale edits', async () => {
   const before = YAML.parse(raw());
   const settings = await request('plugin-settings', { op: 'read' });
-  const patch = { recent: !settings.values.recent, syncAccounts: [{ platform: 'icqq', botId: '001' }], pushers: ['@test/plugin'] };
+  for (const removed of ['groupReaders','moderators','pushers']) {
+    assert.equal(Object.hasOwn(settings.values,removed),false);
+    assert.equal(Object.hasOwn(settings.defaults,removed),false);
+    await request('plugin-settings',{op:'save',patch:{[removed]:['legacy-app']}},400);
+  }
+  const patch = { recent: !settings.values.recent, syncAccounts: [{ platform: 'icqq', botId: '001' }] };
   await request('plugin-settings', { op: 'save', patch: { syncSeconds: 59 } }, 400);
   await request('plugin-settings', { op: 'save', patch: { apps: {} } }, 400);
   const saved = await request('plugin-settings', { op: 'save', patch });

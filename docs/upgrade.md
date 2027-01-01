@@ -1,5 +1,9 @@
 # 从 qq-group-admin 迁移到 alemonjs-console
 
+## 插件调用变化
+
+更新后，框架已加载的插件可直接调用控制台公开接口，包括群管操作、名单导入、消息推送和报表。旧的群数据读取、群管理、推送插件授权名单不再生效，升级前可检查已有插件设置的任务和通知。插件停用后，如需停止已创建的周期任务，请在控制台停用相应计划。面板账号角色、群内操作者权限和平台权限继续生效。
+
 ## 先确认切换范围
 
 核对了旧项目 src/router.ts 的 34 个注册入口、src/expose.ts 的 16 个动作，以及面板、验证、群管和存储代码。下表列出对应入口和行为差异。覆盖按源码入口统计，多个别名指向同一项能力。平台在线权限仍需在目标账号确认。
@@ -20,7 +24,7 @@
 
 ## 旧 API 对照
 
-使用 `alemonjs-console/client`，显式传入字符串 platform、botId、groupId。原插件协议名和参数不能直接替换使用。读取须获 groupReaders 或 moderators 授权，写操作须获 moderators 授权，调用插件还需验证实际操作者。
+使用 `alemonjs-console/client`，显式传入字符串 platform、botId、groupId。原插件协议名和参数不能直接替换使用。配置和执行操作前，调用插件必须校验实际操作者。
 
 | 旧动作 | 新 SDK |
 | --- | --- |
@@ -46,10 +50,9 @@
 alemonjs-console:
   legacyRoot: /path/to/qq-group-admin
   activity: true
-  moderators: [trusted-admin]
 ```
 
-源目录只读。每个文件上限 64 MiB，目录内部不跟随文件链接。只导入明确映射的字段。管理员插件调用迁移接口时同样需要 moderators 权限。SDK 不接受任意文件路径。
+源目录只读。每个文件上限 64 MiB，目录内部不跟随文件链接。只导入明确映射的字段。SDK 不接受任意文件路径。
 
 | 来源 | 处理 |
 | --- | --- |
@@ -82,6 +85,6 @@ async function confirmedImport() {
 - refreshGroupMembers 接收群标识并发起后台刷新，queued 表示已排队。syncJoinRequests 仅适用于在线 QQ 官方普通群，返回 total 和 inserted。会遍历平台可见页，不覆盖已处理记录。
 - restartVerification 和 bypassVerification 接收群标识、userId 和 confirm。重新发题需已开启验证且能确认是普通成员。旧题随新题创建一起失效。放行仅结束当前验证。
 - recallGroupReply 接收群标识和 confirm，不允许调用者传任意消息 ID。重启后旧回执失效。
-- updateGroupRules 继续使用 revision、patch、confirm。ownerApproval 限制聊天审批人，requestButtons 控制申请通知和列表按钮。管理端及授权插件仍应按自己的操作者权限校验。
+- updateGroupRules 继续使用 revision、patch、confirm。ownerApproval 限制聊天审批人，requestButtons 控制申请通知和列表按钮。管理端及已加载的插件仍应按自己的操作者权限校验。
 - choiceCount 为 4–12，choiceTargets 为 1–4，choiceSets 支持 lower、upper、digit、cn，字符总量必须足够。delaySeconds 为 0–300 秒，后台每五秒扫描，人工重新出题立即执行。模板支持 choicePrompt、successText、timeoutText、failKickText、remindText。验证次数范围为 1–20。
 - muteDuring 只用于具备按钮能力的 QQ 普通群。发送题目成功、可查禁言状态且明确没有已有禁言时才尝试。解禁前再次核对到期时刻。无法确认时依赖平台自然到期。停机期间超时的验证交给人工复核。

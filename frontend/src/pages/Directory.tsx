@@ -1,3 +1,5 @@
+import { Archive,type Hit } from './live-chat/Archive';
+import { storeLocal, localKey, saveLast, rowFromId, remoteRooms, activityEvent } from './live-chat/roomState';
 import { useWorkspaceValue } from '@/lib/workspaceState';
 import { Loading } from '@/components/ui/skeleton';
 import {recentOverview,viewRead} from '@/api/viewReads';
@@ -20,6 +22,18 @@ import type { Row } from '@/api/contacts';
 export default function Recent({ initial }: { initial?: {key:string;room:Row} }) {
   const {account:key,current:bot,refresh}=useAccount();
   const [room, choose] = useState<Row | undefined>(initial?.room);
+  const [temporary, setTemporary] = useState<Row[]>([]);
+  const sessions = useRef(temporary);
+  sessions.current = temporary;
+  const previous=useRef(key);
+  useLayoutEffect(()=>{
+    if(previous.current===key)return;
+    previous.current=key;
+    setTemporary([]);
+    choose(initial?.key===key ? initial.room : undefined);
+    show(undefined);
+    shouldOpen.current=initial?.key!==key;
+  },[key]);
   const [deliveryStatus, reportDelivery] = useState('');
   const [roomFilter, setRoomFilter] = useWorkspaceValue<string>('rooms.filter','all', !initial);
   const [categories, expandCategories] = useState(false);
@@ -38,25 +52,44 @@ export default function Recent({ initial }: { initial?: {key:string;room:Row} })
     [version, reload] = useState(0);
   const [ready, restored] = useState(false);
   const visited=useRef(new Map<string,Row>());
-  useEffect(()=>{
-    let active=true, save:(()=>void)|undefined;
-    const flush=()=>save?.();
-    void roomStorage(sessionId).catch(()=>undefined).then(write=>{
-      if(active){save=write;restored(true);}
-    });
-    window.addEventListener('pagehide',flush);
-    return ()=>{active=false;flush();window.removeEventListener('pagehide',flush);};
-  },[sessionId]);
-  useEffect(()=>{
-    if(room && key){
-      visited.current.set(key,room);
-      lastRoom.set(JSON.stringify([sessionId,key]),identity(room));
-    }
-  },[sessionId,key,room]);
-  const scope = roomFilter==='group' || roomFilter==='user' ? roomFilter : undefined;
   const chatAccess = can('view.chat') && can('view.recent');
+  const workspace = JSON.stringify([sessionId,key,chatAccess,bot?.key]);
+  const [synced, sync] = useState('');
+  const [syncIssue, warn] = useState('');
+  useEffect(()=>{
+    if (!chatAccess) { restored(true); return; }
+    if (!sessionId || !bot || !chatAccess || !key || bot.key!==key) return;
+    let active = true;
+    const restore = async () => {
+      try {
+        await roomStorage(sessionId,bot);
+        if (active) warn('');
+      } catch {
+        if (active) warn('暂时无法同步会话，请重连后核对草稿');
+      } finally {
+        if (active) { sync(workspace); restored(true); }
+      }
+    };
+    const onFailure = (e:Event) => {
+      const data=(e as CustomEvent).detail;
+      if(data.error) warn('会话修改还未同步 · '+data.error);
+      if(data.conflict) reload(n=>n+1);
+    };
+    void restore();
+    window.addEventListener(activityEvent,onFailure);
+    window.addEventListener('online',restore);
+    return ()=>{active=false;window.removeEventListener(activityEvent,onFailure);window.removeEventListener('online',restore);};
+  },[workspace]);
+  useEffect(()=>{
+    if(room && !room.temporary && bot && bot.key===key && key && synced===workspace && chatAccess) {
+      visited.current.set(key,room);
+      saveLast(sessionId,bot,room);
+    }
+  },[sessionId,key,room && identity(room),room?.temporary,synced,workspace]);
+  const scope = roomFilter==='group' || roomFilter==='user' ? roomFilter : undefined;
+
   useEffect(() => {
-    if (!ready || !bot || !can('view.' + kind)) {
+    if (!ready || (chatAccess && synced!==workspace) || !bot || !can('view.' + kind)) {
       load(false);
       return;
     }
@@ -116,12 +149,19 @@ export default function Recent({ initial }: { initial?: {key:string;room:Row} })
           polling=true;
           show(snapshot);
           // Keep the current target while browsing pages, but honor refreshed reachability.
-          choose(current=>current && (snapshot.items.find(row=>row.id===current.id && row.scope===current.scope &&
-            JSON.stringify(row.destination)===JSON.stringify(current.destination)) || current));
-          if (shouldOpen.current && chatAccess && snapshot.items.length && !query) {
+          const observed = new Map(snapshot.items.map(item=>[identity(item),item]));
+          setTemporary(list=>{
+            if(!list.some(row=>observed.has(identity(row)))) return list;
+            return list.filter(row=>!observed.has(identity(row)));
+          });
+          choose(current=>current && (observed.get(identity(current)) ?? current));
+          if (shouldOpen.current && chatAccess && (snapshot.items.length || saved) && !query) {
             shouldOpen.current = false;
-            const first=snapshot.items.find(x=>identity(x)===saved) ?? visited.current.get(key) ?? snapshot.items.find(x=>!!x.destination) ?? snapshot.items[0];
-            choose(first);
+            const last = saved && remoteRooms.get(JSON.stringify([sessionId,key,saved]));
+            const first=snapshot.items.find(x=>identity(x)===saved) ?? (saved && last ? rowFromId(saved,last.name) : undefined) ?? visited.current.get(key) ?? snapshot.items.find(x=>!!x.destination) ?? snapshot.items[0];
+            if(!first)return;
+            const preview = snapshot.previews?.find(row => identity(row) === identity(first))?.preview;
+            choose({ ...first, preview });
           }
         }
       } catch (error) {
@@ -139,7 +179,7 @@ export default function Recent({ initial }: { initial?: {key:string;room:Row} })
     document.addEventListener('visibilitychange',resume);
     timer = window.setTimeout(update,query ? 180 : 0);
     return () => {active = false; clearTimeout(timer);window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume);};
-  },[ready,bot,chatAccess,sessionId,page,query,version,scope,roomFilter]);
+  },[ready,synced,workspace,bot,chatAccess,sessionId,page,query,version,scope,roomFilter]);
   const offline = !bot || bot.routingBlocked || !['ready', 'observed'].includes(bot.state);
 
   const focusThread = useRef(false);
@@ -148,20 +188,56 @@ export default function Recent({ initial }: { initial?: {key:string;room:Row} })
     focusThread.current = false;
     document.querySelector<HTMLElement>('.live-chat-card .chat-title')?.focus({preventScroll:true});
   }, [room]);
+  const [archive,inspect]=useState(false);
+  const [hit,jump]=useState<Hit>();
+  useEffect(()=>{
+    inspect(false);
+    jump(undefined);
+    const revoke=()=>{setTemporary([]);inspect(false);jump(undefined);choose(undefined);show(undefined);restored(false);sync('');visited.current.clear();};
+    window.addEventListener('console-clear-chat',revoke);
+    return ()=>{
+      window.removeEventListener('console-clear-chat',revoke);
+      if(bot) for (const row of sessions.current) storeLocal(localKey(sessionId,bot,row));
+    };
+  },[workspace]);
   function enter(row:Row) {
+    if(row.temporary) {
+      const roomKey=identity(row);
+      const known=data?.items.find(x=>identity(x)===roomKey);
+      if(known) row=known;
+      else {
+        const pending=row;
+        setTemporary(list=>[pending,...list.filter(x=>identity(x)!==roomKey)]);
+      }
+      go(0);
+      search('');
+      setRoomFilter('all');
+    }
+    jump(undefined);
     focusThread.current = true;
     shouldOpen.current = false;
     choose(row);
   }
   function leave() {
     shouldOpen.current = false;
-    visited.current.delete(key);
-    lastRoom.delete(JSON.stringify([sessionId,key]));
+    if(!room?.temporary) {
+      visited.current.delete(key);
+      lastRoom.delete(JSON.stringify([sessionId,key]));
+    }
+    if (bot && chatAccess && !room?.temporary) saveLast(sessionId,bot);
     choose(undefined);
     reload(n=>n+1);
   }
   const delivery = useDelivery({ bot, kind, query, pageRows: [], busy, wait, message:deliveryStatus, notify:reportDelivery });
   const rail = {
+    closeTemporary:(row:Row)=>{
+      if(!bot || !row.temporary || busy)return;
+      storeLocal(localKey(sessionId,bot,row));
+      setTemporary(list=>list.filter(item=>identity(item)!==identity(row)));
+      if(room && identity(room)===identity(row)) leave();
+    },
+    openArchive:chatAccess ? ()=>inspect(true) : undefined,
+    anchor:hit?.key,
     query, roomFilter, categories, expandCategories, loading,
     setRoomFilter: (next:string)=>{ setRoomFilter(next); go(0); },
     find: (value:string)=>{go(0);search(value);},
@@ -176,16 +252,19 @@ export default function Recent({ initial }: { initial?: {key:string;room:Row} })
   },[!!data]);
   const recentRows = data?.items ?? [];
   // Keep an unsent contact visible until the server returns its first message.
-  const showTarget = initial?.key === key && room && room.id === initial?.room.id &&
-    room.scope === initial.room.scope && !page && !query && roomFilter === 'all' &&
+  const showTarget = initial?.key === key && room && identity(room) === identity(initial.room) && !page && !query && roomFilter === 'all' &&
     !recentRows.some(row => identity(row)===identity(room));
+  const listed=showTarget && room ? [room,...recentRows] : recentRows;
+  const listedIds = new Set(listed.map(identity));
+  const local = temporary.filter(item=>!listedIds.has(identity(item)));
   const directory = bot && {
-    bot, rows:showTarget && room ? [room,...recentRows] : recentRows,previews:data?.previews || [], total:data?.total || 0,
+    bot, rows:[...local,...listed],previews:data?.previews || [], total:data?.total || 0,
     page,changePage:go,offline,enabled:data?.recentEnabled ?? true
   };
   return (
     <Card className="live-chat-card">
       {message && <p className="qq-directory-status" role="status">{message}</p>}
+      {syncIssue && <p className="qq-directory-status" role="status">{syncIssue}<button onClick={()=>warn('')} aria-label="关闭同步提示">×</button></p>}
       {deliveryStatus && <p className="qq-directory-status" role="status">{deliveryStatus}
         <button type="button" aria-label="关闭发送提示" onClick={()=>reportDelivery('')}>×</button>
       </p>}
@@ -203,6 +282,11 @@ export default function Recent({ initial }: { initial?: {key:string;room:Row} })
             <small>{chatAccess ? '通过搜索查找联系人或群聊' : '选择会话查看详情'}</small>
           </section>
         </div>)}
+      {bot && chatAccess && <Archive key={workspace} bot={bot} open={archive} close={()=>inspect(false)} go={result=>{
+        enter(result.room);
+        jump(result);
+        inspect(false);
+      }}/>}
       {delivery.dialogs}
     </Card>
   );

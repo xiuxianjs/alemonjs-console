@@ -153,6 +153,16 @@ try {
     assert.equal(await page.getByLabel('重复周期').inputValue(), '0');
     assert.equal(await page.getByText('核对推送对象（2）').count(), 0);
     await page.goto('about:blank');
+    const portrait = await page.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 400;
+      canvas.height = 800;
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#336699';
+      context.fillRect(0, 0, 400, 800);
+      return Array.from(new Uint8Array(await (await new Promise(resolve => canvas.toBlob(resolve))).arrayBuffer()));
+    });
+    await page.route('**/api/preview', route => route.fulfill({contentType:'image/png',body:Buffer.from(portrait)}));
     let confirmed = false;
     // Exercise the overview shortcut using the real task response, with one ambiguous receipt.
     await page.route('**/api/push', async route => {
@@ -169,7 +179,9 @@ try {
           {type:'text', text:'本周六晚八点，我们在群里见！'},
           {type:'text', text:'活动安排', style:'bold', newBubble:true},
           {type:'text', text:'\n20:00　签到\n20:15　组队挑战\n21:00　抽奖'},
-          {type:'text', text:'想参加的朋友，周五前回复「报名」即可。', newBubble:true}
+          {type:'canvas', newBubble:true, canvas:{width:400,height:800,background:'#ffffff',
+            layers:[{type:'rect',x:0,y:0,width:400,height:800,color:'#336699',radius:0}]}},
+          {type:'text', text:'想参加的朋友，周五前回复「报名」即可。'}
         ];
         delete row.runs;
         delete row.plan;
@@ -192,8 +204,24 @@ try {
     const bubbles = page.locator('.mail-body .mail-bubble');
     assert.equal(await bubbles.count(), 3);
     assert.match(await bubbles.nth(1).textContent(), /活动安排.*20:00.*21:00/s);
+    const checkLetter = async () => {
+      const body = page.locator('.mail-body');
+      const header = page.locator('.mail-envelope');
+      const image = bubbles.last().locator('.miniCanvas img');
+      await image.waitFor();
+      const bounds = await image.boundingBox();
+      assert.ok(bounds.height <= 281 && Math.abs(bounds.height - bounds.width * 2) < 2);
+      assert.ok(await image.evaluate(img => Math.abs(img.closest('.miniCanvas').clientHeight - img.clientHeight) < 2));
+      const before = await header.boundingBox();
+      await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      assert.ok(await body.evaluate(el => el.scrollTop > 0));
+      assert.deepEqual(await header.boundingBox(), before);
+      assert.equal(await page.locator('.mail-letter').evaluate(el => el.scrollTop), 0);
+    };
+    await checkLetter();
     await snap('sent');
     await page.setViewportSize({width:375,height:740});
+    await checkLetter();
     await snap('sent-mobile');
     assert.equal(app.fixture.sends.length, 0);
     assert.deepEqual(errors, []);

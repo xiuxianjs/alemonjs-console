@@ -1,5 +1,5 @@
 import { groupCommand, cleanupCommand } from '../../command-patterns.js';
-import { action as shortcutButton, callback, panel, field, pages, pageNumber, configCard, listCard, resultCard, stateText } from './management-cards.js';
+import { action as shortcutButton, callback, panel, field, pages, pageNumber, configCard, listCard, stateText } from './management-cards.js';
 import { support } from '../groups/support.js';
 import { canUndo } from './mutes.js';
 import { takeButton, transport, getGroupCard, type Card } from './cards.js';

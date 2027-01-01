@@ -1,3 +1,4 @@
+import AccountSync from './AccountSync';
 import { useWorkspaceValue } from '@/lib/workspaceState';
 import { readBots, savedAccounts, readProfile, recentOverview, viewRead } from '@/api/viewReads';
 import { Loading } from '@/components/ui/skeleton';
@@ -210,6 +211,7 @@ export function ClientHeader({
   const { bots, refresh } = useAccount();
   const [profile, set] = useState<{ name?: string; avatar?: string }>();
   const bot = bots.find(x => x.key === account);
+  const [syncDetails, inspectSync] = useState(false);
   useEffect(() => {
     let active = true;
     set(undefined);
@@ -273,6 +275,7 @@ export function ClientHeader({
               ))}
             </div>
             <div className="robot-tools">
+              {bot && <button aria-haspopup="dialog" onClick={()=>inspectSync(true)}><RefreshCw size={15}/>账号状态与同步详情</button>}
               <button onClick={refresh}><RefreshCw size={15}/>刷新机器人列表</button>
               {allowed(5) && <button onClick={() => go(5)}>打开聊天室</button>}
               {allowed(13) && <button onClick={() => go(13,'records')}>消息记录设置</button>}
@@ -281,6 +284,7 @@ export function ClientHeader({
           </div>
         </details>
       </div>
+      {syncDetails && bot && <AccountSync key={bot.key} bot={bot} close={()=>inspectSync(false)} />}
       <span className='client-health' data-online={online} title={online ? '服务在线' : '服务离线'}>
         {online ? '服务在线' : '服务离线'}
       </span>

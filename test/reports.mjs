@@ -25,7 +25,7 @@ export async function reportTests(t, { withAppContext }) {
     const list = () => call('listContactSyncReports');
     const settings = await get();
     assert.equal(settings.enabled, false);
-    await assert.rejects(call('getContactSyncReportSchedule', {}, 'example-pusher'));
+    await assert.rejects(call('getContactSyncReportSchedule', {}, ' '));
     const targets = [
       {
         scope: 'user',
@@ -221,7 +221,7 @@ export async function reportTests(t, { withAppContext }) {
     const clean = (opts) => call('cleanContactSyncReports', { ...q, confirm: true, ...opts });
     assert.deepEqual(await get(), { revision: 0, days: 0 });
     await assert.rejects(archive({ cursor: {} }));
-    await assert.rejects(call('exportContactSyncReportArchive', q, 'example-pusher'));
+    await assert.rejects(call('exportContactSyncReportArchive', q, ' '));
     await assert.rejects(save({ days: -1, revision: 0 }));
     await assert.rejects(clean({ revision: 0 }));
     const items = [];

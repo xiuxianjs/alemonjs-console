@@ -54,6 +54,8 @@ export function syncBatch(
   const pending = inflight.get(id);
   if (pending) return pending;
   const task = (async () => {
+    // A relationship event during a paginated fetch takes precedence over the old roster.
+    const started = Date.now();
     const batch = await fetchRows();
     const { rows, partial } = Array.isArray(batch) ? { rows: batch, partial: false } : batch;
     check();
@@ -82,7 +84,7 @@ export function syncBatch(
       kind === 'members' ? undefined : captureSync({ ...a, kind }, source, app, partial ? new Set(unique.keys()) : undefined),
       check
     );
-    if (kind !== 'members') socialContacts.recordSnapshot(a, kind, [...unique.values()], snapshot.updatedAt, { complete: !partial });
+    if (kind !== 'members') socialContacts.recordSnapshot(a, kind, [...unique.values()], started, { complete: !partial });
     if (kind === 'members')
       await captureNames({ ...a, groupId: query.groupId! }, [...unique.values()]).catch(() =>
         console.warn('[alemonjs-console] 昵称同步失败')

@@ -1,3 +1,4 @@
+import type { ChatSection } from '../GroupExtras';
 import { WindowRows, More, appendRows } from '@/components/ui/continuous';
 import { Loading } from '@/components/ui/skeleton';
 import { viewRead, invalidateRoomPreview } from '@/api/viewReads';
@@ -208,7 +209,7 @@ export function RoomPanel({room, bot, updateCount, manageProfile, hasDraft, onLe
     </>}
     {view === 'profile' && <>
       {profile}{fields}
-      {manageProfile && <button className="room-next" disabled={pending} onClick={manageProfile}>群权限与平台设置<ChevronRight size={16}/></button>}
+      {manageProfile && <button className="room-next" disabled={pending} onClick={manageProfile}>群资料与机器人权限<ChevronRight size={16}/></button>}
       <p className="room-caption">机器人 {bot.BotId} · {room.id}</p>
       {supported('rename') && <section className="room-section">
         <label className="qq-room-alias">群聊名称
@@ -228,19 +229,41 @@ export function RoomPanel({room, bot, updateCount, manageProfile, hasDraft, onLe
 }
 
 
-export function ManagementLinks({room,bot,open}:{room:Row;bot:Bot;open:(tab:number)=>void}){
-  const {can}=useConsole();
+export function ManagementLinks({room,bot,open}:{room:Row;bot:Bot;open:(tab:number,section?:ChatSection)=>void}){
+  const {can,cardViews}=useConsole();
   const {result}=useGroupData<{items:{key:string;status:string}[]}>(room,bot,'getGroupCapabilities');
   const feature=(name:string)=>result?.items.find(item=>item.key===name);
+  const available=(name:string)=>feature(name)?.status==='available';
+  const usable=(name:string)=>feature(name) && !['denied','offline'].includes(feature(name)!.status);
   const rules=!!feature('rules');
   const requests=rules && !!feature('approval') && can('groups.listJoinRequests');
   const {result:pending}=useGroupData<{total:number}>(room,bot,'listJoinRequests',undefined,requests);
-  const link=(tab:number,title:string,count?:number)=><button className="room-next" onClick={()=>open(tab)}>
+  const link=(tab:number,title:string,count?:number,section?:ChatSection)=><button className="room-next" onClick={()=>open(tab,section)}>
     {title}<span>{!!count && <b className="text-primary">{count} 条待处理</b>}<ChevronRight size={16}/></span>
   </button>;
   return <section className="qq-management">
     <h3>群管理</h3>
-    {link(9,'群管中心')}
+    {link(9,'平台能力',undefined,'capabilities')}
+    {(can('groups.getGroupInfo') || can('groups.getGroupBotInfo')) && (available('directory')||available('roomInfo')) &&
+      link(9,'群资料与机器人权限',undefined,'info')}
+    {available('directory') && can('groups.refreshGroupMembers') && link(9,'刷新群成员',undefined,'refresh')}
+    {feature('muteAll') && (can('groups.getGroupMuteState') || can('groups.platformAction') ||
+      can('groups.platformAction.muteAll') || can('groups.platformAction.unmuteAll')) && link(9,'全员禁言',undefined,'mute')}
+    {(available('roomMembers') || available('directory') || available('roomInfo')) &&
+      ((feature('memberSearch') && can('groups.searchGroupMembers')) || (feature('roomMembers') && can('groups.listCommunityMembers')) ||
+       (feature('roles') && can('groups.listGroupRoles')) || (feature('channels') && can('groups.listGroupChannels'))) &&
+      link(9,feature('channels') || feature('roles') ? '频道与身份组' : '查找群成员',undefined,'community')}
+    {(feature('card') || feature('title')) && (can('groups.platformAction') || can('groups.platformAction.card') ||
+      can('groups.platformAction.title')) && link(9,'群名片与头衔',undefined,'card')}
+    {feature('admin') && (can('groups.platformAction') || can('groups.platformAction.grantAdmin') ||
+      can('groups.platformAction.revokeAdmin')) && link(9,'平台管理员',undefined,'admin')}
+    {rules && can('groups.groupStats') && link(9,'群管理统计',undefined,'summary')}
+    {rules && can('groups.getGroupRules') && link(11,'群聊互动')}
+    {rules && feature('verification') && can('groups.listVerifications') && link(2,'验证记录')}
+    {rules && usable('policy') && can('groups.getJoinPolicy') && link(7,'入群策略')}
+    {rules && usable('kick') && can('groups.previewCleanup') && link(4,'成员清理')}
+    {rules && usable('blacklist') && can('groups.listPlatformBlacklist') && link(5,'平台黑名单')}
+    {rules && cardViews.some(view=>feature('approval') || !['requests','policy'].includes(view)) && link(8,'手动发送群消息')}
     {rules && can('groups.getGroupRules') && link(0,'机器人群管规则')}
     {requests && link(1,'入群申请',pending?.total)}
     {rules && can('groups.listSpeakers') && link(6,'发言统计')}

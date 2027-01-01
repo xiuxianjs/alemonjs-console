@@ -34,7 +34,7 @@ export async function testImport(t, { reader, admin, group, withAppContext, api,
     const g = { ...group, groupId: '909' };
     const { trackSpeaker } = await import('../lib/features/groups/stats.js');
     await trackSpeaker(g, '81', '现昵称', true, 'event');
-    await assert.rejects(reader('previewLegacyGroup', g));
+    await assert.rejects(api.previewLegacyGroup({ ...group, ...g }));
     const index = await withAppContext('example-admin', () => api.listLegacyGroups({ platform: g.platform, botId: g.botId }));
     assert.deepEqual(
       index.items.map((x) => x.groupId),
@@ -69,20 +69,17 @@ export async function testImport(t, { reader, admin, group, withAppContext, api,
     }
     assert.equal((await reader('listSpeakers', g)).total, 1);
     assert.equal((await reader('getGroupRules', g)).revision, 0);
-    const { config } = await import('../lib/app/config.js');
-    const moderators = config().moderators;
     const { groupActions } = await import('../lib/features/groups/api.js');
     const temporary = 'migration-moderator';
-    moderators.push(temporary);
-    imports.addHook('afterCreate', 'revoke-migration', () => moderators.splice(moderators.indexOf(temporary), 1));
+    const actor = { callerApp: temporary };
+    imports.addHook('afterCreate', 'revoke-migration', () => { actor.callerApp = ''; });
     try {
-      await assert.rejects(groupActions.importLegacyGroup.handler({ ...g, confirm: true, fingerprint: p.fingerprint }, { callerApp: temporary }), /授权已失效/);
+      await assert.rejects(groupActions.importLegacyGroup.handler({ ...g, confirm: true, fingerprint: p.fingerprint }, actor), /调用来源/);
       assert.equal(await imports.count({ where: g }), 0);
       assert.equal((await reader('listSpeakers', g)).total, 1);
       assert.equal((await reader('getGroupRules', g)).revision, 0);
     } finally {
       imports.removeHook('afterCreate', 'revoke-migration');
-      if (moderators.includes(temporary)) moderators.splice(moderators.indexOf(temporary), 1);
     }
     const result = await Promise.all([apply(), apply()]);
     assert.deepEqual(result[0], result[1]);

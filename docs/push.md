@@ -18,7 +18,7 @@
 
 在「好友管理」或「群聊管理」选择机器人，勾选目标或输入多个逗号分隔的 ID。选择好友、群或可写频道后编辑文字、图片、图文和按钮。可立即发送，也可以按浏览器本地时间预约。推送记录显示每个目标的状态、已确认气泡数、尝试次数和最近的状态变化。适配器的内容支持和平台权限会影响实际展示。
 
-其他插件需要 `pushers` 授权，管理名单、频率等操作还需 `moderators`。请求排队和读取期间撤销相应权限会阻止返回结果。撤权不会撤回已经提交到平台的消息。恢复授权后先按原 requestId 查询记录，避免重复创建。批量重试会跳过回执不明的目标，需核实后指定单个 index 并显式传入 acceptDuplicateRisk。
+框架负责标识调用插件。同一机器人上的不同插件独立查询各自的任务。重启后请先按原 requestId 查询，避免重复创建。批量重试会跳过回执不明的目标，需核实后指定单个 index 并显式传入 acceptDuplicateRisk。
 
 ## 名单导入导出
 
@@ -29,7 +29,7 @@
 - 联系人按原始字符串 ID 合并。默认保留目标已有的名称和备注，缺失时补齐。勾选优先使用文件值后，可替换平台字段和旧导入值，仍保留手动设置。空备注与用 ID 代替的名称不会覆盖已有资料。移除人工记录后恢复显示平台记录。
 - 分组和标签按类型与名称合并，已有分组保留目标端编号，新增分组使用新编号。关联取并集，空分组也会保留。文件中暂时不在通讯录里的成员 ID 只保留关联，在名单重新出现时恢复匹配。
 - 导入会影响后续推送的本地范围。已有任务和未包含在文件里的对象保持不变。导入本身不会发送消息、添加好友或加入群聊。
-- 面板需具备对应目录的 view.friends 或 view.groups。导出还需 contacts.export，导入还需 contacts.import 和 push.manageLists。插件调用需 pushers 授权，确认导入还需 moderators 授权。
+- 面板需具备对应目录的 view.friends 或 view.groups。导出还需 contacts.export，导入还需 contacts.import 和 push.manageLists。
 
 ### 从 Excel 和 CSV 迁移
 
@@ -48,7 +48,7 @@
 - 选择「后台执行」提交到 SQL 队列。送入预览的联系人达到 1,000 条时默认开启，可手动切换。文件读取、字段映射和预览仍在提交前完成，成功入队后可关闭页面。控制台提交后预留 5 秒取消时间。插件 API 直接排队。
 - 在「后台任务」可查看排队、处理中、已暂停、已完成、已取消或失败。进度只计算送入后台的联系人，按 500 条更新校验进度，解析阶段已排除的错误行另计入跳过数。单个任务最多 10 万名联系人，请求含明细最多 17 MiB，名单数据最多 16 MiB。
 - 排队、处理中或已暂停的任务可取消。目录、分组和导入记录在同一 SQL 事务中提交，取消成功不会写入部分名单。若提交已经完成，可从「导入记录」撤销。等待期间目标名单发生变化时，任务会失败，需要重新预览。完成或取消时清除任务中的原始载荷。可重试的失败任务保留映射后名单，点击「清除重试数据」可释放该内容，保留失败记录和明细。
-- 使用单个调度实例。服务重启后从已保存的进度恢复被中断的运行任务，已暂停的任务保持暂停。插件提交、查询和取消需要 pushers 与 moderators 权限，任务按插件和目标目录隔离。控制台按目录管理任务，需要对应的查看、导入及名单管理权限。
+- 使用单个调度实例。服务重启后从已保存的进度恢复被中断的运行任务，已暂停的任务保持暂停。任务按插件和目标目录隔离。控制台按目录管理任务，需要对应的查看、导入及名单管理权限。
 
 插件示例沿用下文的 scope、table 和 mapping。先取预览，再由操作者确认是否提交。若直接使用 JSON 名单，跳过 inspectContactTable，传 bundle 和 skipInvalid 即可。
 
@@ -91,7 +91,7 @@ inspectContactTable 的 lines 用于将平台校验错误换算为原始行号�
 - 「重试任务」只对保留了原始载荷的失败任务开放。按当前目录重新计算新增、合并与跳过数量，核对后确认。重试沿用任务编号，增加 retries 次数，从头校验，保留原来的失败记录。旧版本已清除的载荷无法恢复。如需停止保留失败数据，选择「清除重试数据」，插件调用 cancelContactImportJob。重试前若权限失效或校验仍未通过，请先处理对应问题。
 - 对于部分成功的任务，点击「修正失败行」，或从「导入记录 → 查看失败明细」进入。勾选要修正的行，可跨页选择，编辑 ID、名称、备注、分组、标签和目标类型。多个分组或标签可用分号分隔。默认保留已有名称和备注，可切换为优先使用修正值。先校验并核对数量，再确认。文件级失败没有可编辑行，需要重新选择文件。
 - 修正操作只写入所选行，并在原记录标记已修正，生成独立的新记录。已经修正的行不能重复提交。撤销产生实际更改的修正记录时，原失败行会重新开放编辑。失败明细中的原始内容保留用于核对。
-- 控制台权限与名单导入一致。插件需要同时配置 pushers 和 moderators。任务编号与导入记录编号不同，整批重试使用任务 id，在线修正使用导入记录 importId。
+- 控制台权限与名单导入一致。任务编号与导入记录编号不同，整批重试使用任务 id，在线修正使用导入记录 importId。
 
 ```ts
 import {
@@ -136,7 +136,7 @@ changes 使用 getContactFailures 原始数组的零基 index，不能用原表�
 
 撤销适用于升级后生成且有实际变更的成功记录。撤销会恢复本次修改前的人工联系人、分组和标签，删除本次新建的记录，保留其他变更。若相关条目已被再次修改，或新增联系人已用于其他分组标签，系统拒绝整次撤销。可以先核对较新的记录，按相反顺序逐次撤销。已撤销的记录不能重复撤销。平台关系、后台同步快照、已发送消息和已有推送任务不受影响。旧版本没有保存撤销数据，无法追溯撤销。
 
-控制台需要相应目录查看权限、contacts.import 和 push.manageLists。插件使用模板管理、历史与撤销需同时配置 pushers 和 moderators。以下示例用 alemonjs-console/client 导出的函数，scope 指包含 platform、botId 和 kind 的目标目录。表格 API 的 table、mapping 和 options 分别为读取结果、字段对应关系和读取参数。
+控制台需要相应目录查看权限、contacts.import 和 push.manageLists。以下示例用 alemonjs-console/client 导出的函数，scope 指包含 platform、botId 和 kind 的目标目录。表格 API 的 table、mapping 和 options 分别为读取结果、字段对应关系和读取参数。
 
 ```ts
 import {
@@ -232,7 +232,7 @@ const commit = () => importContactBundle({ ...input, digest: preview.digest, con
 
 确认导入后，记录独立保存到 SQL。同一类别的同一 ID 只保留一条，可再次导入修改备注名。listFriends 和 listGroups 返回合并名单，每个字段按手动设置、采用的文件值、平台值确定来源，人工补充行带 manual 标记。后续平台同步不会清空人工记录。明确录入的 ID 会参与分组、标签和后续全量推送。若某个 ID 已失效，请在「管理人工名单」移除。移除不会修改平台关系、已有推送任务或同步记录。QQ 官方机器人的群全选仅使用人工普通群 OpenID，频道服务器不能用作普通群。
 
-插件读取需 pushers 授权，写入还需 moderators。ids 可用纯文本或字符串数组。previewContactIds 返回去重行 rows、重复数 duplicates 和校验值 digest。每行的 matched 表示识别结果，kind 表示可导入的建议分类，allowed 限定可选类型，source 说明依据。预览过期后重新识别并核对。
+ids 可用纯文本或字符串数组。previewContactIds 返回去重行 rows、重复数 duplicates 和校验值 digest。每行的 matched 表示识别结果，kind 表示可导入的建议分类，allowed 限定可选类型，source 说明依据。预览过期后重新识别并核对。
 
 ```ts
 import { previewContactIds, importContactIds, listManualContacts, removeManualContacts,
@@ -258,7 +258,7 @@ const remove = (ids: string[]) =>
 
 每批最多 100 个目标。所有批次在一次 SQL 事务中建立，后台逐个发送。推送记录按批展示，重试、取消也按批操作。提交前若名单变化，需要重新选择。定时任务不会自动包含提交后新增的好友和群。仅返回服务器或频道集合的平台需要明确选择文字频道，不能向每个服务器自动选择频道。QQ 官方机器人不能从频道列表推导普通群 OpenID。
 
-授权的插件可以先调用 previewDirectoryPush 展示名单，再在用户确认后调用 createDirectoryPush。kind 取 friends 或 groups。以下示例仅预览，提交函数需在确认后调用。
+调用插件可以先调用 previewDirectoryPush 展示名单，再在用户确认后调用 createDirectoryPush。kind 取 friends 或 groups。以下示例仅预览，提交函数需在确认后调用。
 
 ```ts
 import { previewDirectoryPush, createDirectoryPush } from 'alemonjs-console/client'
@@ -281,7 +281,7 @@ async function afterConfirmation(requestId: string) {
 
 「好友管理」和「群聊管理」均可新建、编辑、改名和删除名单。先在列表勾选对象再新建名单可带入当前选择。全量推送在编辑器内选择「调整范围与排除」即可排除指定对象。成员关联保存在独立 SQL 表中，自动同步不重置分组。离开目录的 ID 不参与发送，以后同一 ID 回到目录时恢复匹配。部分同步的目录可能包含历史对象，务必核对最终名单。
 
-面板成员需要对应通讯录查看权限和「管理推送分组和标签」权限才能编辑。定向推送还需创建推送和全量推送权限。插件读写使用 pushers 授权，修改分组或频率还须加入 moderators。配置是账号共享的，推送历史仍按调用方隔离。
+面板成员需要对应通讯录查看权限和「管理推送分组和标签」权限才能编辑。定向推送还需创建推送和全量推送权限。配置是账号共享的，推送历史仍按调用方隔离。
 
 ```ts
 import { listContactLists, changeContactList, previewDirectoryPush,
@@ -332,7 +332,7 @@ await setPushRate({ ...account, revision: policy.revision, confirm: true,
 
 ## 插件接入
 
-在 alemonjs-console 配置的 pushers 数组中授权调用插件的注册名。调用方身份由 Expose 提供。不同插件即使使用相同的请求编号也不能相互查询或修改。控制台管理会话可以管理全部来源的任务。
+调用方身份由 Expose 提供。不同插件即使使用相同的请求编号也不能相互查询或修改。控制台管理会话可以管理全部来源的任务。
 
 ```ts
 import { createPush, getPush, listPushes, retryPush, cancelPush } from 'alemonjs-console/client'
@@ -365,7 +365,7 @@ const page = await listPushes({ ...bot, limit: 15, offset: 0 })
 
 ### 失败行处理与审计
 
-插件需要同时获得 `pushers` 和 `moderators` 授权。任务、记录、失败行、修正和撤销按调用插件、目标平台、机器人和目录隔离。控制台管理者可按目录统一处理。升级时会在 SQL 表 `ac_contact_imports` 增加 caller 字段并按原操作人回填，外部数据库需要允许新增列。公共名单本身仍由同一机器人下的授权插件共享。
+任务、记录、失败行、修正和撤销按调用插件、目标平台、机器人和目录隔离。控制台管理者可按目录统一处理。升级时会在 SQL 表 `ac_contact_imports` 增加 caller 字段并按原操作人回填，外部数据库需要允许新增列。公共名单本身仍由同一机器人下的已加载插件共享。
 
 ```ts
 import {
@@ -403,7 +403,7 @@ const csv = await writeContactFailures(issues, 'csv', 'pending')
 
 旧版文件记录缺少逐字段来源，升级后沿用原先固定的两项值。旧版 ID 录入的非 ID 名称视为手动别名，系统生成的「手动导入」不视为备注。可在「同步差异」逐项恢复。导出的文件包含有效值，跨账号迁移后采用的值按文件来源记录。
 
-插件需要同时具有 pushers 和 moderators 授权。面板需要目录查看权、contacts.import 和 push.manageLists。以下接口只读写控制台本地 SQL 数据，不会修改平台好友资料或发送消息。
+面板需要目录查看权、contacts.import 和 push.manageLists。以下接口只读写控制台本地 SQL 数据，不会修改平台好友资料或发送消息。
 
 ```ts
 import { getContactProfile, updateContactProfile, listContactConflicts } from 'alemonjs-console/client'
@@ -435,7 +435,7 @@ const save = () => updateContactProfile({
 | 保留本地 | 保留手动或文件字段，记录已核对的两个值 | 相同差异不再提示，平台值变化后重新比较 |
 | 恢复平台 | 去掉该字段的本地固定值 | 跟随平台更新 |
 
-插件使用 `alemonjs-console/client`。需要 pushers 和 moderators 权限。查询与提交必须使用同一平台、机器人和目录。单页最多 100 条，逐项提交最多 5000 个 ID。逐项 changes 和全部 all 二选一。多页选择时比较每页的 digest，若不一致，应重新读取并让用户再次确认。
+插件使用 `alemonjs-console/client`。查询与提交必须使用同一平台、机器人和目录。单页最多 100 条，逐项提交最多 5000 个 ID。逐项 changes 和全部 all 二选一。多页选择时比较每页的 digest，若不一致，应重新读取并让用户再次确认。
 
 ```ts
 import {
@@ -531,7 +531,7 @@ if (status.failures && status.lastAttemptAt) {
 - `suppressDuplicates` 默认开启。每轮异常按收件人分别去重，成功后不再重复。关闭后按 `intervalSeconds` 持续提醒，默认 1800 秒，可填 60–86400 秒。
 - `notifyRecovery` 默认开启。恢复后仅向本轮有成功发送回执且仍在配置中的对象通知一次，已确认异常也可收到恢复消息。平台确认发送不代表对方已读。删除对象或停用外发会清除相应的通知状态。
 - 复用推送限频和推送记录。重启后从 SQL 继续处理。明确失败时按顺序切换备用账号，全部失败后按提醒间隔重试。回执不确定时停止自动重发。所有机器人离线时请同时关注控制台告警。
-- 控制台在原同步策略权限上额外要求 `push.createPush`。插件需同时配置 `pushers` 和 `moderators`，撤销授权会阻止该插件配置的后续发送。
+- 控制台在原同步策略权限上额外要求 `push.createPush`。
 
 ### 通知 API
 
@@ -601,7 +601,7 @@ async function saveAfterReview() {
 
 - 仅明确失败的记录允许重试。确认后会创建关联的新记录，保留原失败明细。原通知已恢复、已确认、目标变化、已有后续重试或回执不确定时，不会重复发送失效的告警。
 - 新版记录从升级后开始写入独立的 SQL 表 `ac_sync_notifications`。旧版单次投递仍在「推送记录」中。同步记录的保留期不清理通知历史。
-- 控制台测试沿用通知设置权限。查看历史、查看详情及重试还需要 `push.history`。插件需要同时具备 `pushers` 和 `moderators` 授权。
+- 控制台测试沿用通知设置权限。查看历史、查看详情及重试还需要 `push.history`。
 - `listContactSyncNotifications` 接收 `offset`、`limit` 和可选 `state`。每页 1–100 条，默认 20 条。结果包括 `pending`、`confirmed`、`failed`、`unconfirmed`、`cancelled`。
 - `getContactSyncNotification` 返回单条通知和有序的 `attempts`。每项的 `role` 为 0 表示主账号，1 至 5 表示备用账号序号。`requestId` 可关联推送任务。`retryOf` 与 `retriedBy` 用于追溯前后记录。
 - `testContactSyncNotification` 的 `targetIndex` 从 0 开始，使用已保存的对象。相同调用方对同一目录重发同一次请求时复用 `requestId`，新的测试使用新的编号。测试和重试都需要当前配置版本和显式确认，排队中可通过详情接口继续查询。
@@ -707,7 +707,7 @@ const keepThirtyDays = () => setContactSyncNotificationRetention({
 | switches、switchedNotifications、rescued | 切换次数、发生切换的通知数、切换后成功的通知数 |
 | routes | 每条切换路径的来源 from、去向 to 和切入后的发送结果 |
 
-`exportContactSyncNotificationReport` 接受相同筛选条件，另需 `format` 为 `xlsx` 或 `csv`，返回 `Uint8Array`。插件需同时具备 `pushers` 和 `moderators` 授权。控制台沿用通知历史查看权限，导出另需 `contacts.export`。
+`exportContactSyncNotificationReport` 接受相同筛选条件，另需 `format` 为 `xlsx` 或 `csv`，返回 `Uint8Array`。控制台沿用通知历史查看权限，导出另需 `contacts.export`。
 
 ```ts
 import { writeFile } from 'node:fs/promises'
@@ -752,7 +752,7 @@ await writeFile('同步通知周报.xlsx', bytes, { flag: 'wx' })
 
 #### 定时报表插件 API
 
-控制台沿用通知记录权限并要求 `contacts.export`。其他插件须同时具备 `pushers` 和 `moderators` 授权，后台发送前会再次核对插件授权和当前计划版本。
+控制台沿用通知记录权限并要求 `contacts.export`。后台投递前会核对计划版本和启用状态。
 
 | 方法 | 用途 |
 | --- | --- |

@@ -65,7 +65,7 @@ export async function syncHistoryTests(t, withAppContext) {
       };
       await assert.rejects(call('resolveContactConflicts', { ...batch, confirm: false }));
       await assert.rejects(call('resolveContactConflicts', { ...batch, changes: [...batch.changes, batch.changes[0]] }));
-      await assert.rejects(call('resolveContactConflicts', batch, 'example-pusher'));
+      await assert.rejects(call('resolveContactConflicts', batch, ' '));
       let checks = 0;
       await assert.rejects(
         resolveContactConflicts(

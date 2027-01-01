@@ -52,7 +52,7 @@ export async function requestTests(t, { withAppContext, runtimeScope, core }) {
       observeRequest(invite),
       observeRequest({ ...invite, tag: 'milky.group_invited_join_request' })
     ]);
-    await assert.rejects(list({}, 'example-pusher'));
+    await assert.rejects(list({}, ' '));
     assert.equal((await list({ botId: '4413' })).total, 0);
     assert.ok((await requestAccounts()).some((x) => x.botId === a.botId && x.platform === a.platform));
     const page = await list();
@@ -61,7 +61,7 @@ export async function requestTests(t, { withAppContext, runtimeScope, core }) {
     const f = page.items.find((x) => x.kind === 'friend').id;
     const g = page.items.find((x) => x.kind === 'invitation').id;
     await assert.rejects(decide(f, { confirm: false }));
-    await assert.rejects(decide(f, {}, 'example-pusher'));
+    await assert.rejects(decide(f, {}, ' '));
     await assert.rejects(decideRequest({ ...a, botId: '4413', id: f, confirm: true, approve: true }, () => {}, actor));
     let checked = 0;
     await assert.rejects(

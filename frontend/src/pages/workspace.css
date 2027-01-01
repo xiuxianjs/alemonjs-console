@@ -206,7 +206,6 @@ body .client [role='switch'][aria-checked='true'] {
 }
 :root[data-theme] {
   .client .client-settings fieldset > .card .settings-box,
-  .client .plugin-access,
   .client .delivery-target,
   .client .delivery-options,
   .client .bubble-list {
@@ -323,15 +322,6 @@ body .client .live-chat-card.card > .toolbar select[aria-label] {
 }
 .client .client-trend {
   margin-bottom: 8px;
-}
-body .client .plugin-access {
-  padding: 0 0 15px;
-  border: 0 !important;
-  box-shadow: none;
-}
-.client .plugin-access .settings-box {
-  padding: 0;
-  margin-top: 8px;
 }
 body .client [role='switch'] {
   padding: 2px !important;
@@ -1676,11 +1666,8 @@ body .client [role='switch'][aria-checked='true'] > span {
   .shell.client .client-settings > .card { padding:8px; gap:6px; }
   .shell.client .client-settings .settings-secondary { gap:4px; }
   .shell.client .client-settings > fieldset > .card { padding:10px; gap:7px; }
-  .shell.client .client-settings .plugin-access { gap:8px; }
-  .shell.client .client-settings .plugin-access .settings-box { max-height: 25dvh; overflow:auto; }
   .shell.client .client-settings .sync-account-list { max-height: 16dvh; }
   .shell.client .client-settings > .card button { font-size:12px; padding-inline:6px; min-height:32px; }
-  .shell.client .client-settings .plugin-access input { min-width:0; flex:1; }
   .shell.client .wf .wfBody > .flow-tabs button { font-size:12px; padding-inline:5px; margin:0; }
   .shell.client .wf .wfBody .wfBar { gap:4px; padding:4px; }
   .shell.client .wf .wfBody .wfBar > input { min-width:100px; }
@@ -1743,25 +1730,10 @@ dialog.dialog:has(.sync-sections) {width:min(650px,calc(100vw - 24px));}
 }
 
 /* Keep authorization controls outside the scrolling grant list. */
-.shell.client .client-settings .plugin-access { padding:0; gap:8px; }
-.shell.client .client-settings .plugin-access .settings-box {
-  margin:0;
-  overflow:auto;
-  max-height:clamp(84px, 100dvh - 575px, 300px);
-}
-.shell.client .client-settings .plugin-access > label {
-  display:flex;
-  align-items:center;
-  gap:8px;
-}
-.shell.client .client-settings .plugin-access > label select { min-width:0; flex:1; }
 .shell.client .wf .wfBody .wfStart .detail-trigger { justify-content:space-between; }
 @media(max-width:760px) {
-  .shell.client .client-settings .plugin-access > h3 { display:none; }
-  .shell.client .client-settings .plugin-access { gap:5px; }
   .shell.client .client-settings .mobile-caption { max-width:110px; padding-inline:4px; }
   .shell.client .client-settings > .card > .flex { gap:4px; }
-  .shell.client .client-settings .plugin-access .settings-box { max-height:clamp(78px, 100dvh - 550px, 260px); }
   .shell.client .wfBody[data-steps=true] .workflow-steps { max-height:calc(100dvh - 430px); }
   .shell.client .wf .wfBody > .flow-tabs { gap:2px; }
   .shell.client main .wf .wfBody { gap:4px; }

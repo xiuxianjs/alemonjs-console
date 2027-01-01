@@ -55,6 +55,24 @@ try {
       assert.equal(await page.locator('.contact-finder button').filter({hasText: /推送/}).count(), 0);
       assert.equal(await page.locator('.directory-count').count(), 0);
       await side.getByText(name,{exact:true}).first().click();
+      if (tab === '好友') {
+        const { observeRelationship } = await import('../lib/features/contacts/relationship.js');
+        const emit = (event, tag) => observeRelationship(account, {
+          Platform: account.platform, BotId: account.botId, UserId:'120', name:event, tag
+        });
+        const refresh = async () => {
+          const response = page.waitForResponse(res => res.url().includes('/api/contacts?') && res.ok());
+          await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+          await response;
+        };
+        emit('private.friend.remove');
+        await refresh();
+        await page.locator('.contact-facts').getByText(/已解除好友关系/).first().waitFor();
+        assert.equal(await page.getByRole('button',{name:'发消息',exact:true}).count(),0);
+        emit('private.friend.add','friend_add');
+        await refresh();
+        await page.locator('.contact-facts').getByText(/已解除好友关系/).first().waitFor({state:'hidden'});
+      }
       await click('发消息');
       await page.waitForURL('**/#/chat');
       await page.locator('.qq-live-sidebar').getByText(name,{exact:true}).waitFor();

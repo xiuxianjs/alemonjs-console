@@ -7,7 +7,7 @@
 | 顺序 | 结果 | 验收依据 |
 | --- | --- | --- |
 | 1. 报表归档、保留与清理 | 已通过 | test/reports.mjs 验证跨账号、目录、周期、同时间游标、版本冲突、手动和自动清理。test/lifecycle.test.mjs 验证导出权限。test/browser.mjs 验证 JSON 下载、保留设置和清理确认。见[操作说明](push.md#报表归档与清理) |
-| 2. 纯文字批量推送 | 已通过 | test/push-benchmark.mjs 验证每次发送刷新、唯一投递、掉线、账号不唯一和临时撤权。test/push.mjs 与 test/sync-restart.test.mjs 覆盖部分送达、限频、恢复和防重复 |
+| 2. 纯文字批量推送 | 已通过 | test/push-benchmark.mjs 验证每次发送刷新、唯一投递、掉线、账号不唯一和新安装插件无配置推送。test/push.mjs 与 test/sync-restart.test.mjs 覆盖部分送达、限频、恢复和防重复 |
 | 3. 平台与插件 API | 已通过离线核对 | test/push.mjs 核对 29 个平台的社交能力和 87 种推送范围组合。test/browser.mjs 验证离线 Telegram 仍能查看本地好友且无远程刷新入口。test/platform-boundary.test.mjs 校验公开 Hook 边界。test/client-contract.mjs 覆盖 71 个名单与推送、41 个群管和 5 个社交操作的客户端绑定与声明 |
 | 4. 构建与回归 | 已通过 | Node.js 22.22.3，npm test 100 项，npm run test:local 62 项，npm run test:postgres 和隔离 MySQL 各 61 项。npm run test:browser 含权限检查，npm run test:operations 覆盖 72 种布局。本地包核对注册入口、117 个操作、类型声明、前端资源和文档 |
 

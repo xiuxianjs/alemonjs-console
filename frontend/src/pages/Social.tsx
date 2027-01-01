@@ -15,7 +15,6 @@ import type { ReplyBlock } from '@/api/console';
 import { Item as ListItem, ItemContent, ItemActions } from '@/components/ui/item';
 import { DropdownMenu, type MenuAction } from '@/components/ui/dropdown-menu';
 import { Sheet } from '@/components/ui/sheet';
-import { Badge } from '@/components/ui/badge';
 import { useDraft } from './drafts';
 import { Empty } from '@/components/ui/empty';
 import { SearchInput } from '@/components/ui/input-group';
@@ -244,7 +243,6 @@ export default function Social({
       });
   }
   useEffect(() => {
-    showManual(false);
     showDirectoryPush(false);
     set([]);
     storeSnapshot(undefined);
@@ -259,6 +257,33 @@ export default function Social({
     go(0);
     load(restore?.page);
   }, [key, kind, history]);
+  // Read the local snapshot only. Background updates must not reset the list,
+  // interrupt an edit or issue another platform sync.
+  useEffect(() => {
+    if (!bot || !readable || busy || !snapshot || (kind !== 'friends' && kind !== 'groups')) return;
+    let live = true, reading = false;
+    const refreshReach = async () => {
+      if (reading || document.hidden || !live) return;
+      reading = true;
+      try {
+        const next = await contacts<Snapshot>(sessionId, kind, bot, false, '', 0, undefined, true);
+        if (!live || JSON.stringify(next.items) === JSON.stringify(snapshot.items)) return;
+        storeSnapshot(next);
+        set(next.items);
+      } catch {
+        // Keep the last visible snapshot during transient connection loss.
+      } finally {
+        reading = false;
+      }
+    };
+    const timer = window.setInterval(refreshReach, 30000);
+    document.addEventListener('visibilitychange', refreshReach);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshReach);
+    };
+  }, [key, kind, sessionId, busy, readable, snapshot]);
   const disabled = busy || !bot || (kind === 'requests' && !!bot.requestsReadOnly) || !!bot.routingBlocked || !['ready', 'observed'].includes(bot.state);
   function operation(x: Item, op: string, title = names[op], value?: boolean | number): MenuAction {
     return {
@@ -376,7 +401,6 @@ export default function Social({
       ? { platform: bot.Platform, botId: String(bot.BotId), kind: kind as ContactProfileQuery['kind'] }
       : undefined;
   const [labelSelection,setLabelSelection] = useState<string[]>([]);
-  const [manualTarget, showManual] = useState(false);
   const [directoryPush, showDirectoryPush] = useState(false);
   const pushHeading = useRef<HTMLHeadingElement>(null);
   const [inviteTab, showInvites] = useState(false);
@@ -458,7 +482,7 @@ export default function Social({
                     {delivery.checkbox(x)}
                     <button type="button" className="push-person" disabled={busy || !delivery.canTarget(x)} onClick={()=>delivery.toggleTarget(x)}>
                       <ContactAvatar row={x} friend={kind === 'friends'} platform={bot.Platform} botId={bot.BotId}/>
-                      <span><b>{x.name || x.id}</b><small>{x.note ? x.note+' · ' : ''}{x.id}</small>{(x.reach?.blockedReason || x.reach?.relation === 'removed' || x.reach?.proactive === 'no') && <ReachStatus row={x} privateChat={kind==='friends'}/>}</span>
+                      <span><b>{x.name || x.id}</b><small>{x.note ? x.note+' · ' : ''}{x.id}</small>{(x.reach?.blockedReason || x.reach?.relation === 'removed' || x.reach?.proactive === 'no' || x.reach?.lastPush?.state === 'unconfirmed' || (x.reach?.source === 'sync' && x.reach.relation === 'unknown')) && <ReachStatus row={x} privateChat={kind==='friends'}/>}</span>
                     </button>
                   </div>}/>}
                 </div>
@@ -498,12 +522,9 @@ export default function Social({
       {busy && !bot && <Loading>正在读取名单…</Loading>}
       {bot && <>
         {delivery.warnings}
-        {delivery.canSend && readable && <Button variant="outline" aria-pressed={manualTarget}
-          onClick={()=>showManual(!manualTarget)}>{manualTarget ? '从名单选择' : '指定 ID 发送'}</Button>}
-        {(manualTarget || !readable || !snapshot || !delivery.canSend) && delivery.toolbar}
-        {!manualTarget && readable && searchControl}
-        {!manualTarget && delivery.actions}
-        {!manualTarget && readable && <div className="push-targets" role="region" aria-label="推送候选名单">
+        {readable && searchControl}
+        {delivery.actions}
+        {readable && <div className="push-targets" role="region" aria-label="推送候选名单">
           {!busy && readable && !pageRows.length && <Empty>{q ? '没有匹配的联系人' : '暂无可选对象'}</Empty>}
           {<WindowRows scope={"SocialpageRows:"+(kind+q)} estimate={48} rows={pageRows} render={x=><div className="book-line" key={x.id}>
             {delivery.checkbox(x)}<Avatar name={x.name || x.id}/>
@@ -533,25 +554,11 @@ export default function Social({
           }}>
           <DialogHost.Provider value={document.body}>
         {inbox && !joinInbox && <Button ref={refreshList} disabled={busy || !bot?.features.includes('requests')} onClick={() => load(current, true)}>刷新列表</Button>}
-          {bot && !inbox && <DetailView title="账号状态与同步详情">
-            <div className='actions'>
-            <Badge variant={!bot.routingBlocked && bot.state === 'ready' ? 'success' : 'secondary'}>
-              {bot.routingBlocked ? '账号无法唯一定位，仅可读取本地记录' : bot.state === 'ready' ? '在线' : bot.state === 'observed' ? '已收到事件，连接状态未知' : bot.state}
-            </Badge>
-            {(kind === 'friends' || kind === 'groups') && <small>{bot.features.includes(kind) ? '支持平台同步' : '无远程列表'}</small>}
-            {bot.seen > 0 ? <small>最近记录 · {new Date(bot.seen).toLocaleString()}</small> : <small>离线快照 · 只读</small>}
-          </div>
-          </DetailView>}
         {manageGroup && (!readable || (!busy && !items.length)) && (
           <Button variant='outline' disabled={busy} onClick={() => manageGroup()}>选择已知群聊</Button>
         )}
         {showRequests && !joinInbox && <Button disabled={busy} onClick={()=>refreshGroups(n=>n+1)}>刷新申请</Button>}
         {joinInbox && <Button disabled={busy} onClick={()=>refreshGroups(n=>n+1)}>刷新列表</Button>}
-        {pushAllowed && delivery.canSend && !showRequests && <Button disabled={busy} onClick={() => {
-          delivery.clearSelection();
-          showManual(true);
-          showDirectoryPush(true);
-        }}>指定 ID 发送</Button>}
         {showRequests && directory && <div className="directory-menu-label">{names[kind]}操作</div>}
         {((bot && directory && readable && bot.features.includes(kind) && can('contacts.sync'))) &&
           <Button ref={refreshList} disabled={inbox ? busy || !bot?.features.includes('requests') : disabled} onClick={() => load(current, true)}>{showRequests ? '刷新'+names[kind]+'列表' : '刷新列表'}</Button>}
@@ -620,7 +627,6 @@ export default function Social({
       {pushAllowed && !directoryPush && delivery.dialogs}
       {directoryPush && pushAllowed && <Dialog title={pushTitle} close={() => {
         showDirectoryPush(false);
-        showManual(false);
         delivery.clearSelection();
       }}>{picker}</Dialog>}
       {!shell && tabs}
@@ -637,7 +643,6 @@ export default function Social({
                 {!embedded && (layout && bot ? <ContactBook key={key+kind} tabs={tabs}
                   pushChecked={pushAllowed && delivery.reviewIds ? ids => {
                     if (!delivery.reviewIds?.(ids)) return false;
-                    showManual(false);
                     showDirectoryPush(true);
                     return true;
                   } : undefined}
@@ -741,6 +746,10 @@ export default function Social({
                       <div><span>{kind==='groups'?'群号':'好友 ID'}</span><b>{x.id}</b></div>
                       <div><span>{kind==='groups' && !x.manual && !x.localNote && /^\d+$/.test(x.note) ? '群成员' : '备注'}</span>
                         <span>{x.note ? (kind==='groups' && !x.manual && !x.localNote && /^\d+$/.test(x.note) ? x.note+' 人' : x.note) : '未设置'}</span></div>
+                      {x.reach && !x.server && (x.reach.blockedReason || x.reach.lastPush?.state === 'unconfirmed' ||
+                        (x.reach.source === 'sync' && x.reach.relation === 'unknown')) && (
+                        <div><span>发送状态</span><ReachStatus row={x} privateChat={kind === 'friends'} /></div>
+                      )}
                       <div ref={connectProfile} className="profile-membership"/>
                       {kind==='groups' && !x.server && !x.manual && <GroupPreview key={key+x.id} bot={bot} id={x.id} />}
                     </div>}

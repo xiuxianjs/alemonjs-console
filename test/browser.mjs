@@ -253,6 +253,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await text("保存分群配置").click();
   await text("确认保存",page.getByRole("alertdialog")).click();
   await text("本群配置已保存").waitFor();
+  await verifyRankingScroll(page);
   await page.getByLabel("互动统计周期").selectOption("week");
   await text("该时段暂无发言记录").waitFor();
   await page.getByText(/活跃榜按活跃天数/).waitFor();
@@ -396,8 +397,10 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('柠檬').first().waitFor();
   await selectRobot(page,JSON.stringify(['telegram','stored']));
   await text('离线示例').first().waitFor();
-  await contactAction('账号状态与同步详情');
-  await text('无远程列表').waitFor(); await page.keyboard.press('Escape');
+  await page.locator('summary[aria-label="切换机器人"]').click();
+  await page.locator('.robot-menu button').filter({hasText:'账号状态与同步详情'}).click();
+  await page.getByRole('dialog',{name:'账号状态与同步详情'}).waitFor();
+  await text('无远程列表').first().waitFor(); await page.keyboard.press('Escape');
   await page.locator('.contact-menu-trigger').click();
   if(await text('刷新列表').count())throw Error('无远程好友列表时不应展示刷新');
   await selectRobot(page,JSON.stringify(['onebot','42']));
@@ -672,9 +675,19 @@ async function verify(page, password, screenshot, entryUrl) {
       await text('发送群消息').first().click();
       await page.getByLabel('文字频道', { exact: true }).selectOption('501');
     } else {
-      await contactAction('指定 ID 发送');
-      await page.getByLabel('群聊或会话 ID').fill('-822');
-      await text('按 ID 发送').click();
+      assert.equal(await page.locator('.contact-menu').getByText('账号状态与同步详情').count(),0);
+      assert.equal(await page.getByText('指定 ID 发送',{exact:true}).count(),0);
+      await page.keyboard.press('Escape');
+      await nav('聊天室');
+      await selectRobot(page,JSON.stringify([platform,'42']));
+      await page.getByLabel('会话快捷操作',{exact:true}).click();
+      await text('按 ID 打开会话').click();
+      const temporary=page.getByRole('dialog',{name:'按 ID 打开会话'});
+      await text('群聊',temporary).click();
+      await temporary.getByRole('textbox').first().fill('-822');
+      await text('打开会话',temporary).click();
+      await page.locator('.chat-title').filter({hasText:'-822'}).waitFor();
+      await page.getByRole('button',{name:'气泡设计器',exact:true}).first().click();
     }
     const modal = page.getByRole('dialog', { name: '发送群消息', exact: true });
     await text('新增气泡', modal).click();
@@ -687,16 +700,23 @@ async function verify(page, password, screenshot, entryUrl) {
     await text('确认发送群消息', modal).click();
     await page.getByText(/平台已确认发送/).waitFor();
   }
-  await page.getByLabel('群聊或会话 ID').fill('-991,-992,-991');
-  await text('按 ID 批量发送（2）').click();
-  const compose = page.getByRole('dialog', { name: '发送群消息', exact: true });
-  await text('新增气泡', compose).click();
-  const builder = page.getByRole('dialog', { name: '气泡设计器' });
-  await builder.getByRole('textbox', { name: '回复文字' }).fill('定时发送示例');
-  await text('应用气泡', builder).click();
-  await compose.locator('input[type=datetime-local]').fill('2099-12-31T12:00');
-  await text('确认定时推送', compose).click();
-  await page.getByText(/已创建定时推送/).waitFor();
+  await nav('消息推送');
+  await page.getByRole('button',{name:'新建推送',exact:true}).click();
+  await selectRobot(page,JSON.stringify(['telegram','42']));
+  await page.getByLabel('任务名称',{exact:true}).fill('定时发送示例');
+  await text('收件人').click();
+  const recipients=page.getByRole('dialog',{name:'选择收件人'});
+  await recipients.getByLabel('指定群聊').click();
+  await recipients.getByLabel('群聊或会话 ID').fill('-991,-992,-991');
+  await text('加入',recipients).click();
+  await text('确认收件人（2）',recipients).click();
+  await bubbleEditor(page).write('定时发送示例');
+  await text('发送设置').click();
+  await page.locator('input[type=datetime-local]').fill('2099-12-31T12:00');
+  await text('确定',page.getByRole('dialog')).click();
+  await text('确认定时推送').click();
+  await page.locator('.task-entry').filter({hasText:'定时发送示例'}).first().waitFor();
+  await nav('聊天室');
   const retries = [];
   await page.route('**/api/push', async route => {
     const body = route.request().postDataJSON();
@@ -1058,21 +1078,23 @@ async function verify(page, password, screenshot, entryUrl) {
   await page.locator('.chat-title').click();
   const cardDialog = page.getByRole('dialog', {name:'群名片'});
   await cardDialog.getByRole('button',{name:'发消息'}).click();
-  await chatButton('会话工具').click();
+  assert.equal(await chatButton('会话工具').count(),0);
+  await chatButton('刷新消息').click();
+  await chatButton('会话资料').click();
   await chatButton('会话文件').click();
   await page.locator('button[aria-pressed="true"]').getByText('文件',{exact:true}).or(page.getByRole('button',{name:'文件',exact:true,pressed:true})).first().waitFor();
   await page.keyboard.press('Escape');
-  await chatButton('会话工具').click();
+  await chatButton('会话资料').click();
   await chatButton('会话图片').click();
   await page.getByRole('dialog',{name:'会话图片'}).getByRole('button',{name:'关闭',exact:true}).click();
-  await chatButton('会话工具').click();
-  await chatButton('群管中心').click();
-  const groupConsole = page.getByRole('dialog',{name:'本群管理'});
-  await groupConsole.getByText('onebot / 42 / 777',{exact:false}).first().waitFor();
+  await chatButton('会话资料').click();
+  await chatButton('平台能力').click();
+  const groupConsole = page.getByRole('dialog',{name:'平台能力',exact:true});
+  await groupConsole.waitFor();
+  assert.equal(await groupConsole.getByText('入群与离群').count(),0);
   assert.equal(await groupConsole.getByText('切换群聊',{exact:true}).count(),0);
   await groupConsole.getByRole('button',{name:'返回聊天'}).click();
   await groupConsole.waitFor({state:'hidden'});
-  await chatButton('会话资料').click();
   await page.getByLabel('会话备注',{exact:true}).fill('内部讨论群');
   await page.locator('.chat-title').getByText('内部讨论群',{exact:false}).waitFor();
   await page.getByLabel('会话备注',{exact:true}).fill('');
@@ -1205,7 +1227,8 @@ async function verify(page, password, screenshot, entryUrl) {
   await page.getByRole('button',{name:'发送消息',exact:true}).click();
   await text('聊天发送回归').waitFor();
   await chatButton('会话快捷操作').click();
-  await chatButton('全部会话').click();
+  for (const name of ['全部会话','发起私聊','查找群聊']) assert.equal(await chatButton(name).count(),0);
+  await page.keyboard.press('Escape');
   await side.getByText('会话群聊',{exact:true}).click({button:'right'});
   await page.getByRole('button',{name:'会话详情 · 会话群聊'}).click();
   const infoDialog = page.getByRole('dialog',{name:'会话详情'});
@@ -1276,4 +1299,47 @@ async function verify(page, password, screenshot, entryUrl) {
   if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('统计页横向溢出');
   if (errors.length) throw Error(errors.join(', '));
   return 'passed';
+}
+
+async function verifyRankingScroll(page) {
+  const rankingRoute = '**/api/groups/getGroupInteraction';
+  await page.route(rankingRoute, async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const size=10, n=route.request().postDataJSON().page; json.data.page=n;
+    json.data.total = 400;
+    json.data.items = Array.from({length:size}, (_, i) => {
+      const rank = (n-1)*size+i+1;
+      return {rank, name:'榜单成员'+rank, messages:401-rank};
+    });
+    await route.fulfill({response,json});
+  });
+  await page.getByLabel('互动统计周期').selectOption('yesterday');
+  const member = page.getByText('榜单成员1',{exact:true});
+  await member.waitFor();
+  const pane = await member.evaluateHandle(el=>{
+    for(let p=el.parentElement;p;p=p.parentElement)
+      if(/auto|scroll/.test(getComputedStyle(p).overflowY)&&p.clientHeight<p.scrollHeight)return p;
+    return document.scrollingElement;
+  });
+  const pos=()=>pane.evaluate(el=>el.scrollTop);
+  await page.mouse.move(820,500);
+  const lastMember = page.getByText('榜单成员400',{exact:true});
+  for(let i=0;i<110 && !await lastMember.isVisible();i++){
+    const start=await pos();
+    await page.mouse.wheel(0,240);
+    await page.waitForTimeout(90);
+    const end=await pos();
+    assert.ok(end-start<=245,'发言榜跳动 '+start+' → '+end);
+  }
+  await lastMember.waitFor();
+  await page.waitForTimeout(180);
+  const bottom = await pos();
+  await page.mouse.wheel(0,-240);
+  await page.waitForTimeout(250);
+  assert.ok(Math.abs(bottom - await pos() - 240) <= 4);
+  await pane.evaluate(el=>el.scrollTop=0);
+  await member.waitFor();
+
+  await page.unroute(rankingRoute);
 }

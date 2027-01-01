@@ -25,6 +25,34 @@ async function open() {
     return db.models[name] ?? db.define(name, fields, { ...settings, indexes: indexes.map((fields) => ({ fields })) });
   }
   try {
+    const chatPreferences = model('ac_chat_preferences', {
+      id: { ...primary }, owner: D.STRING(64), updated: D.BIGINT, payload: D.TEXT('long')
+    }, [['owner','updated'],['updated']]);
+    const chatRooms = model('ac_chat_rooms', {
+      id: { ...primary }, account: D.STRING(64), updated: D.BIGINT, address: D.TEXT
+    }, [['account','updated'],['updated']]);
+    const chatHealth = model('ac_chat_health', {
+      id: { ...primary }, payload: D.TEXT
+    });
+    const chatProfiles = model('ac_chat_profiles', {
+      id: { ...primary },
+      reader: D.STRING(64),
+      until: D.BIGINT
+    }, [['until']]);
+    const chatReads = model('ac_chat_reads', {
+      id: { ...primary },
+      through: D.BIGINT
+    });
+    const chatIncoming = model('ac_chat_incoming', {
+      id: { ...primary },
+      room: D.STRING(64),
+      at: D.BIGINT,
+      mentioned: D.INTEGER
+    }, [['room', 'at'], ['at']]);
+    const chatReceipts = model('ac_chat_receipts', {
+      id: { ...primary },
+      at: D.BIGINT
+    }, [['at']]);
     const chatMessages = model('ac_chat_messages', {
       id: { ...primary },
       room: D.STRING(64),
@@ -354,6 +382,13 @@ async function open() {
       speakers,
       imports,
       coverage,
+      chatPreferences,
+      chatRooms,
+      chatHealth,
+      chatProfiles,
+      chatReads,
+      chatIncoming,
+      chatReceipts,
       chatMessages,
       rooms,
       rules,
@@ -408,12 +443,20 @@ async function open() {
       speakers,
       imports,
       coverage,
+      chatPreferences,
+      chatRooms,
+      chatHealth,
+      chatProfiles,
+      chatReads,
+      chatIncoming,
+      chatReceipts,
       chatMessages,
       rooms,
       rules,
       requests,
       challenges,
       logs,
+      instance,
       owned: !instance
     };
   } catch (e) {

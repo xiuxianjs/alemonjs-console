@@ -66,28 +66,24 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
   const records = async () => (await admin('listVerifications')).items;
   const verify = async (id) => (await records()).find((r) => r.userId === id);
   const answer = () => sent.at(-1).text.match(/入群验证 ([A-Z0-9]+)/)[1];
-  await t.test('群管操作通过入口后撤销授权，执行前再次校验', async () => {
+  await t.test('群管操作通过入口后来源丢失，执行前再次校验', async () => {
     const { groupActions } = await import('../lib/features/groups/api.js');
-    const { config } = await import('../lib/app/config.js');
-    const moderators = config().moderators;
     const actor = { callerApp: 'temporary-moderator' };
-    moderators.push(actor.callerApp);
     const action = groupActions.updateGroupRules;
     const input = { ...group, groupId: 'revoked', confirm: true, revision: 0, patch: { guard: true } };
     assert.equal(action.authorize(input, actor), true);
     const pending = action.handler(input, actor);
-    moderators.pop();
-    await assert.rejects(pending, /群管授权已失效/);
+    actor.callerApp = '';
+    await assert.rejects(pending, /调用来源/);
     assert.equal((await reader('getGroupRules', { groupId: input.groupId })).revision, 0);
   });
-  await t.test('分群授权写入事务中撤权时回滚，群管调用落库后撤权时不发动作', async t => {
+  await t.test('分群授权写入事务中来源丢失时回滚，群管调用落库后来源丢失时不发动作', async t => {
     const { groupActions } = await import('../lib/features/groups/api.js');
-    const { config } = await import('../lib/app/config.js');
     const { rules, logs } = await db.sql();
-    const { moderators } = config();
-    const actor = { callerApp: 'mid-write' };
+    const source = 'mid-write';
+    const actor = { callerApp: source };
     const revoke = () => {
-      if (moderators.includes(actor.callerApp)) moderators.splice(moderators.indexOf(actor.callerApp), 1);
+      actor.callerApp = '';
     };
     const g = { ...group, groupId: '957' };
     for (const model of [rules, logs]) {
@@ -99,24 +95,24 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       });
     }
     try {
-      moderators.push(actor.callerApp);
+      actor.callerApp = source;
       await assert.rejects(groupActions.setGroupAccess.handler({
         ...g, list: 'admins', userId: '24', enabled: true, revision: 0, confirm: true
-      }, actor), /群管授权已失效/);
+      }, actor), /调用来源/);
       assert.equal(await rules.count({ where: g }), 0);
       assert.equal((await reader('getGroupRules', g)).revision, 0);
-      moderators.push(actor.callerApp);
+      actor.callerApp = source;
       const input = { ...g, action: 'muteAll', requestId: 'blocked', confirm: true };
-      await assert.rejects(groupActions.platformAction.handler(input, actor), /群管授权已失效/);
-      assert.equal((await logs.findOne({ where: { ...g, actor: actor.callerApp } })).get('state'), 'skipped');
+      await assert.rejects(groupActions.platformAction.handler(input, actor), /调用来源/);
+      assert.equal((await logs.findOne({ where: { ...g, actor: source } })).get('state'), 'skipped');
     } finally {
       revoke();
     }
   });
-  await t.test('分群配置隔离、读写授权与并发版本保护', async () => {
+  await t.test('分群配置隔离、调用来源与并发版本保护', async () => {
     await assert.rejects(api.getGroupRules(group));
     assert.equal((await reader('getGroupRules')).revision, 0);
-    await assert.rejects(reader('updateGroupRules', { patch: { guard: true }, revision: 0, confirm: true }));
+    await assert.rejects(api.updateGroupRules({ ...group, patch: { guard: true }, revision: 0, confirm: true }));
     const change = {
       patch: { welcomeMention:true, notify: true, verify: true, attempts: 2, timeout: 120, reminder: 30, welcome: '欢迎 {user}', leave: '离开 {id}' },
       revision: 0,
@@ -149,24 +145,21 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     const id = result.items[0].id;
     await assert.rejects(admin('decideJoinRequest', { groupId: 'other', id, approve: true, confirm: true }));
     const { requests } = await db.sql();
-    const { config } = await import('../lib/app/config.js');
-    const { moderators } = config();
     const { groupActions } = await import('../lib/features/groups/api.js');
     const actor = { callerApp: 'claim-revoked' };
     const update = requests.update;
-    moderators.push(actor.callerApp);
     requests.update = async function (data, options) {
       const result = await update.call(this, data, options);
-      if (data.actor === actor.callerApp && data.state === 'processing') moderators.splice(moderators.indexOf(actor.callerApp), 1);
+      if (data.actor === actor.callerApp && data.state === 'processing') actor.callerApp = '';
       return result;
     };
     try {
-      await assert.rejects(groupActions.decideJoinRequest.handler({ ...group, id, approve: true, confirm: true }, actor), /群管授权已失效/);
+      await assert.rejects(groupActions.decideJoinRequest.handler({ ...group, id, approve: true, confirm: true }, actor), /调用来源/);
       assert.equal((await requests.findByPk(id)).get('state'), 'pending');
       assert.equal(calls.filter(r => r.action === 'request.guild').length, 0);
     } finally {
       requests.update = update;
-      if (moderators.includes(actor.callerApp)) moderators.splice(moderators.indexOf(actor.callerApp), 1);
+      actor.callerApp = '';
     }
     const res = await Promise.allSettled([true, false].map((approve) => admin('decideJoinRequest', { id, approve, confirm: true })));
     assert.equal(res.filter((x) => x.status === 'fulfilled').length, 1);
@@ -301,7 +294,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     await patch({ guard: false, chat: true });
     const access = await reader('getGroupAccess');
     const grant = { revision: access.revision, list: 'admins', userId: '300', enabled: true, confirm: true };
-    await assert.rejects(reader('setGroupAccess', grant));
+    await assert.rejects(api.setGroupAccess({ ...group, ...grant }));
     await admin('setGroupAccess', grant);
     const permission = await reader('checkGroupPermission', { userId: '300' });
     assert.equal(permission.canManage, true);
@@ -365,7 +358,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     const a = { platform: 'qq-bot', botId: 'qq', groupId: 'open' };
     observe(a, 'connection.ready');
     const command = { ...a, requestId: 'op', userId: '305', action: 'ban', confirm: true };
-    await assert.rejects(reader('platformAction', command));
+    await assert.rejects(api.platformAction({ ...group, ...command }));
     await assert.rejects(admin('platformAction', { ...command, platform: 'onebot' }));
     const { operations } = await import('../lib/features/groups/api.js');
     const saved = { platformAction: operations.platformAction, listPlatformBlacklist: operations.listPlatformBlacklist };
@@ -406,7 +399,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     try {
       const preview = () => admin('previewCleanup', { days: 30 });
       const finish = (id, more = {}) => admin('resolveCleanup', { id, execute: true, confirm: true, ...more });
-      await assert.rejects(reader('previewCleanup', { days: 30 }));
+      await assert.rejects(api.previewCleanup({ ...group, days: 30 }));
       let p = await preview();
       assert.deepEqual(
         p.items.map((x) => x.userId),
@@ -470,7 +463,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     await speakers.update({ lastSeen: Date.now() - 8 * 86400000 }, { where: { directory: directory(g), userId: '801' } });
     assert.equal((await reader('listSpeakers', { ...g, inactive: true })).items[0].userId, '801');
     assert.equal((await reader('listSpeakers', g)).total, 1);
-    await assert.rejects(reader('listSpeakers', { days: 0 }));
+    await assert.rejects(api.listSpeakers({ ...group, days: 0 }));
   });
   await t.test('本地审批白名单、风险留审、黑名单优先与重复上报', async () => {
     await patch({ notify: false, autoApprove: true, allow: ['701', '702', '703'], blacklist: ['703'] });
@@ -521,7 +514,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       for (const [k, fn] of Object.entries(original)) operations[k] = (...args) => runAdapter(mock, () => fn(...args));
       assert.equal((await reader('getJoinPolicy', a)).id, '');
       const data = { ...a, enabled: true, id: '', confirm: true };
-      await assert.rejects(reader('setJoinPolicy', data));
+      await assert.rejects(api.setJoinPolicy({ ...group, ...data }));
       assert.equal((await admin('setJoinPolicy', data)).enabled, true);
       await assert.rejects(admin('setJoinPolicy', data));
       assert.equal((await admin('setJoinPolicy', { ...data, id: 'one', enabled: false })).enabled, false);
@@ -590,7 +583,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
         await event('message.create','guest',{...publicEvent, MessageText:key});
       assert.equal(messages().length,menuStart+4);
 
-      await assert.rejects(reader('sendGroupCard', { ...a, view: 'panel', confirm: true }));
+      await assert.rejects(api.sendGroupCard({ ...group, ...a, view: 'panel', confirm: true }));
       const receipt = await admin('sendGroupCard', { ...a, view: 'requests', confirm: true });
       assert.equal(receipt.mode, 'buttons');
       const payload = calls.filter((c) => c.action === 'message.send').at(-1).payload;
@@ -743,7 +736,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
       assert.deepEqual((await reader('getGroupBotInfo', { platform: 'qq-bot', botId: 'qq', groupId: 'open' })).permissions, ['mute']);
       assert.equal((await reader('getGroupMember', { userId: '111' })).role, 'member');
       rememberReply(group, [{ code: 2000, data: { id: 'owned' } }]);
-      await assert.rejects(reader('recallGroupReply', { confirm: true }));
+      await assert.rejects(api.recallGroupReply({ ...group, confirm: true }));
       await assert.rejects(admin('recallGroupReply', { groupId: 'other', confirm: true }));
       assert.equal((await admin('recallGroupReply', { confirm: true })).state, 'confirmed');
       await assert.rejects(admin('recallGroupReply', { confirm: true }));
@@ -780,34 +773,33 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
     const started = sent.length;
     try {
       operations.syncJoinRequests = (...args) => runAdapter(mock, () => old(...args));
-      await assert.rejects(reader('syncJoinRequests', a));
+      await assert.rejects(api.syncJoinRequests({ ...group, ...a }));
       const { requests } = await db.sql();
       const { groupActions } = await import('../lib/features/groups/api.js');
-      const { moderators } = (await import('../lib/app/config.js')).config();
       const actor = { callerApp: 'sync-historical-requests' };
       const revoke = () => {
-        if (moderators.includes(actor.callerApp)) moderators.splice(moderators.indexOf(actor.callerApp), 1);
+      actor.callerApp = '';
       };
       const bulk = requests.bulkCreate;
       const fetchPage = mock.action;
       let pages = 0;
       try {
-        moderators.push(actor.callerApp);
+        actor.callerApp = 'sync-historical-requests';
         mock.action = async request => {
           pages++;
           revoke();
           return fetchPage(request);
         };
-        await assert.rejects(groupActions.syncJoinRequests.handler(a, actor), /群管授权已失效/);
+        await assert.rejects(groupActions.syncJoinRequests.handler(a, actor), /调用来源/);
         assert.equal(pages, 1);
         mock.action = fetchPage;
-        moderators.push(actor.callerApp);
+        actor.callerApp = 'sync-historical-requests';
         requests.bulkCreate = async function (...args) {
           const result = await bulk.apply(this, args);
           revoke();
           return result;
         };
-        await assert.rejects(groupActions.syncJoinRequests.handler(a, actor), /群管授权已失效/);
+        await assert.rejects(groupActions.syncJoinRequests.handler(a, actor), /调用来源/);
         assert.equal(await requests.count({ where: { ...a, userId: 'user-1' } }), 0);
       } finally {
         mock.action = fetchPage;
@@ -932,7 +924,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
           ['111']
         );
         const act = (action, id = action) => ({ ...g, userId: '111', action, requestId: id, value: '测试', confirm: true });
-        await assert.rejects(reader('platformAction', act('rename')));
+        await assert.rejects(api.platformAction({ ...group, ...act('rename') }));
         await assert.rejects(admin('platformAction', act('ban')));
         for (const [action, hook, param, v] of [
           ['rename', 'guild.update', 'name', '测试'],
@@ -956,7 +948,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
         fail = false;
       }
       stamp = undefined;
-      await assert.rejects(reader('getGroupMuteState'));
+      await assert.rejects(api.getGroupMuteState({ ...group, ...{} }));
       const qq = await reader('getGroupCapabilities', { platform: 'qq-bot', botId: 'offline' });
       assert.ok(qq.items.some((x) => x.key === 'policy' && x.status === 'offline'));
       assert.ok(!qq.items.some((x) => x.key === 'admin' || x.key === 'welcomeMention'));
@@ -1066,7 +1058,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
         assert.equal(communityCalls[at].payload.BotId, g.botId);
         const cmd = (action, extra = {}) => ({ ...g, action, requestId: 'p' + ++seq, confirm: true, userId: '81', ...extra });
         const exec = (...args) => admin('communityAction', cmd(...args));
-        await assert.rejects(reader('communityAction', cmd('kick')));
+        await assert.rejects(api.communityAction({ ...group, ...cmd('kick') }));
         await assert.rejects(exec('kick', { userId: '99' }));
         await assert.rejects(exec('ban', { userId: '90' }));
         await assert.rejects(exec('assignRole', { resourceId: '23' }));
@@ -1127,7 +1119,7 @@ export async function groupsTest(t, { emit, plugin, withAppContext, runtimeScope
           v12.items.some((x) => x.key === 'verification') && !v12.items.some((x) => ['approval', 'kick', 'mute', 'rename'].includes(x.key))
         );
         await assert.rejects(admin('platformAction', { action: 'muteAll', requestId: 'mustnot', confirm: true }));
-        await assert.rejects(reader('listJoinRequests'));
+        await assert.rejects(api.listJoinRequests({ ...group, ...{} }));
         rename = true;
         assert.ok((await reader('getGroupCapabilities')).items.some((x) => x.key === 'rename'));
         await admin('platformAction', { action: 'rename', value: '测试名称', requestId: 'group-rename-v12', confirm: true });

@@ -23,7 +23,7 @@ test('独立后台同步与群管，无 Web 服务器', async (t) => {
   if (named && !/^\/tmp\/acpg\.[a-zA-Z0-9]+$/.test(named)) throw Error('仅允许专用临时数据库');
   writeFileSync(
     process.env.CFG_PATH,
-    'apps: []\nalemonjs-console:\n  activity: true\n  statistics: false\n  moderators: [example-admin, segment-manager, second-manager]\n  pushers: [example-pusher, other-pusher, segment-manager, second-manager]\n  groupReaders: [reader]\n' +
+    'apps: []\nalemonjs-console:\n  activity: true\n  statistics: false\n' +
       (mysql
         ? `  database: ac-test\ndb:\n  instances:\n    ac-test:\n      dialect: mysql\n      mysql:\n        uri: mysql://root@localhost/console_test?socketPath=${encodeURIComponent(
             mysql
@@ -156,6 +156,36 @@ test('独立后台同步与群管，无 Web 服务器', async (t) => {
     assert.equal((await listMembers({ ...q, groupId: '18' })).total, 0);
     if (!named && !mysql) assert.equal(readFileSync('data/alemonjs-console/console.sqlite').subarray(0, 15).toString(), 'SQLite format 3');
   });
+  await t.test('重连补查两个目录，普通成员离开不等于机器人离群，失败核验合并', async () => {
+    const { socialContacts } = await import('../lib/infrastructure/social-contacts.js');
+    const { verifyDirectory } = await import('../lib/features/contacts/worker.js');
+    const group = { scope: 'group', id: '17' };
+    const friend = { scope: 'user', id: '7' };
+    const count = op => calls.filter(([action, payload]) => action === op && payload.BotId === a.botId).length;
+    const before = count('me.friends'), rooms = count('guild.list');
+    await send({ name: 'connection.ready' });
+    await until(() => count('me.friends') > before && count('guild.list') > rooms);
+    await send({ name: 'member.remove', UserId: '991' });
+    assert.equal(socialContacts.reason(a, group), '');
+    await send({ name: 'member.remove', UserId: a.botId });
+    assert.match(socialContacts.reason(a, group), /解除/);
+    assert.equal(socialContacts.reason(a, friend), '');
+    await send({ name: 'private.friend.remove', UserId: friend.id });
+    assert.match(socialContacts.reason(a, friend), /解除/);
+    await until(() => !socialContacts.reason(a, friend));
+    await until(() => !socialContacts.reason(a, group));
+    const baseline = count('me.friends');
+    for (let i=0;i<100;i++) verifyDirectory(a, 'user');
+    await until(() => count('me.friends') > baseline);
+    assert.equal(count('me.friends'), baseline + 1);
+    const previousGroups = count('guild.list');
+    const previousMembers = count('member.list');
+    for (let i = 0; i < 100; i++) verifyDirectory(a, 'group');
+    await until(() => count('guild.list') > previousGroups);
+    await new Promise(resolve => setTimeout(resolve, 450));
+    assert.equal(count('guild.list'), previousGroups + 1);
+    assert.equal(count('member.list'), previousMembers);
+  });
   await t.test('事件刷新与最近发言、失败保留', async () => {
     generation++;
     await send({ name: 'member.add' });
@@ -198,16 +228,13 @@ test('独立后台同步与群管，无 Web 服务器', async (t) => {
     assert.equal((await call({ ...c, operation: 'unmute', requestId: 'undo', seconds: 0 })).state, 'confirmed');
     assert.equal((await call({ ...c, operation: 'kick', requestId: 'remove', seconds: 0 })).state, 'confirmed');
   });
-  await t.test('插件群管落库后核验身份，拒绝变更、未知、错群、错人和临时撤权', async () => {
-    const { config } = await import('../lib/app/config.js');
-    const allowed = config().moderators;
+  await t.test('插件群管落库后核验身份，拒绝变更、未知、错群、错人', async () => {
     const actor = 'transient-moderator';
     const base = { ...q, userId: '7', operation: 'kick', confirm: true };
     const run = requestId => withAppContext(actor, () => moderateMember({ ...base, requestId }));
     const count = () => calls.filter(([op]) => op === 'member.kick').length;
     const prior = count();
     const original = liveProfile;
-    allowed.push(actor);
     try {
       const changes = [{ role: 'admin' }, { role: 'owner' }, {}, null, { role: 'member', IsMaster: true },
         { role: 'member', IsBot: true }, { role: 'member', group_id: '88' }, { role: 'member', user_id: '8' }];
@@ -219,18 +246,9 @@ test('独立后台同步与群管，无 Web 服务器', async (t) => {
       assert.equal((await run('failed-check')).state, 'skipped');
       liveProfile = original;
       assert.equal((await run('changed-0')).state, 'skipped');
-      liveProfile = () => {
-        allowed.splice(allowed.indexOf(actor), 1);
-        return { role: 'member' };
-      };
-      await assert.rejects(run('revoked'));
-      assert.ok(!allowed.includes(actor));
-      allowed.push(actor);
-      assert.equal((await run('revoked')).state, 'skipped');
       assert.equal(count(), prior);
     } finally {
       liveProfile = original;
-      if (allowed.includes(actor)) allowed.splice(allowed.indexOf(actor), 1);
     }
   });
   await t.test('机器人与主人保护标记持久化，旧快照缺少标记时拒绝处置', async () => {
@@ -285,34 +303,29 @@ test('独立后台同步与群管，无 Web 服务器', async (t) => {
     assert.equal((await listMembers(q)).total, 0);
   });
   const { groupsTest } = await import('./groups.mjs');
-  await t.test('同步写入期间撤销插件授权，事务回滚且不产生平台异常', async (t) => {
-    const { config } = await import('../lib/app/config.js');
+  await t.test('同步写入期间模拟本地取消，事务回滚且不产生平台异常', async (t) => {
     const { getContactSyncStatus } = await import('../lib/features/contacts/policy.js');
     const { syncContacts } = await import('alemonjs-console/client');
     const { sets } = await db.sql();
     const src = { ...a, kind: 'friends' };
     const before = await listFriends(a);
     const status = await getContactSyncStatus(src);
-    const actor = 'transient-sync';
-    const allowed = config().moderators;
+    const actor = 'transaction-sync';
     const original = sets.upsert;
     t.mock.method(platform, 'fetchList', async () => ({ partial: false, rows: [{ id: '999', name: '禁止写入' }] }));
     t.mock.method(sets, 'upsert', async function (data, options) {
       const result = await original.call(this, data, options);
-      if (data.kind === src.kind && data.botId === src.botId && allowed.includes(actor)) allowed.splice(allowed.indexOf(actor), 1);
+      if (data.kind === src.kind && data.botId === src.botId) throw Object.assign(Error('取消'),{name:'AbortError'});
       return result;
     });
-    allowed.push(actor);
     try {
       await assert.rejects(withAppContext(actor, () => syncContacts(src)));
-      assert.equal(allowed.includes(actor), false);
       assert.deepEqual(await listFriends(a), before);
       assert.deepEqual(await getContactSyncStatus(src), status);
     } finally {
-      if (allowed.includes(actor)) allowed.splice(allowed.indexOf(actor), 1);
     }
   });
-  await t.test('跨插件推送权限、目标路由、请求去重、回执和通讯录刷新', async () => {
+  await t.test('插件直接推送、目标路由、请求去重、回执和通讯录刷新', async () => {
     const client = await import('alemonjs-console/client');
     const { socialOps } = await import('../lib/features/contacts/social.js');
     const push = socialOps.pushMessage;
@@ -326,7 +339,6 @@ test('独立后台同步与群管，无 Web 服务器', async (t) => {
         return [{ code: 2000, data: payload.UserId !== '91' }];
       }
     };
-    runtimeScope.run(fixture, () => core.getConfigValue())['alemonjs-console'] = { pushers: ['example-pusher'] };
     socialOps.pushMessage = (...args) => runtimeScope.run(fixture, () => push(...args));
     const run = (fn) => withAppContext('example-pusher', fn);
     const cmd = { ...a, scope: 'user', id: '90', text: '运营通知', confirm: true, requestId: 'push-1' };
@@ -334,7 +346,7 @@ test('独立后台同步与群管，无 Web 服务器', async (t) => {
       const caps = await client.getSocialCapabilities(a);
       assert.ok(caps.features.includes('sendUser'));
       assert.equal(caps.routingBlocked, false);
-      await assert.rejects(withAppContext('example-admin', () => client.pushMessage(cmd)));
+      await assert.rejects(client.pushMessage(cmd));
       await assert.rejects(run(() => client.pushMessage({ ...cmd, confirm: false })));
       const pair = await Promise.all([1, 2].map(() => run(() => client.pushMessage(cmd))));
       assert.ok(pair.some((x) => x.state === 'confirmed'));
@@ -345,13 +357,14 @@ test('独立后台同步与群管，无 Web 服务器', async (t) => {
       await assert.rejects(run(() => client.pushMessage({ ...cmd, text: '不同内容' })));
       const receipt = await run(() => client.getPushReceipt({ ...a, requestId: cmd.requestId }));
       assert.equal(receipt.state, 'confirmed');
+      assert.equal((await withAppContext('example-admin',()=>client.getPushReceipt({...a,requestId:cmd.requestId}))).state,'unknown');
       const failed = { ...cmd, id: '91', requestId: 'push-2' };
       for (let i = 0; i < 2; i++) assert.equal((await run(() => client.pushMessage(failed))).state, 'unconfirmed');
       assert.equal(log.length, 2);
       const r = await run(() => client.pushMessage({ ...cmd, scope: 'group', id: '17', requestId: 'group-msg' }));
       assert.equal(r.state, 'confirmed');
       assert.equal(log.at(-1).payload.ChannelId, '17');
-      await assert.rejects(run(() => client.syncContacts({ ...a, kind: 'friends' })));
+      assert.ok(await run(() => client.syncContacts({ ...a, kind: 'friends' })));
       const updated = await withAppContext('example-admin', () => client.syncContacts({ ...a, kind: 'friends' }));
       assert.ok(updated.total);
     } finally {

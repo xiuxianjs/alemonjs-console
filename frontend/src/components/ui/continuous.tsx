@@ -136,21 +136,27 @@ export function WindowRows<T>({rows, render, estimate = 68, table = false, scope
         adjust.current();
       });
     }
+    function measure(node: HTMLElement, index: number) {
+      const next = node.nextElementSibling as HTMLElement | null;
+      const height = next && next.offsetParent === node.offsetParent ? next.offsetTop-node.offsetTop : node.offsetHeight;
+      return heights.measure(index, height);
+    }
     const observer = new ResizeObserver(entries=>{
       let changed = false;
       for (const entry of entries) {
         const index = indexes.get(entry.target);
         const node = entry.target as HTMLElement;
         if (index === undefined || !node.offsetHeight) continue;
-        const next = node.nextElementSibling as HTMLElement | null;
-        const height = next && next.offsetParent === node.offsetParent ? next.offsetTop-node.offsetTop : node.offsetHeight;
-        if (heights.measure(index, height)) changed = true;
+        if (measure(node, index)) changed = true;
       }
       // Mounted rows already occupy their measured height. Neither outside
       // spacer changes until the window moves, so avoid rendering them twice.
       if (changed) schedule();
     });
     for (let i=from; i<to && el && !el.hasAttribute('data-spacer'); i++, el=el.nextElementSibling as HTMLElement | null) {
+      // Appending a page can enable virtualization while the reader is at the
+      // bottom of the previous batch. Measure before the first range lookup.
+      if (el.offsetHeight) measure(el, i);
       indexes.set(el,i);
       observer.observe(el);
     }

@@ -17,6 +17,7 @@ const backend = new Set([
   'sequelize',
   'yaml',
   'node:crypto',
+  'node:async_hooks',
   'node:fs',
   'node:fs/promises',
   'node:path',

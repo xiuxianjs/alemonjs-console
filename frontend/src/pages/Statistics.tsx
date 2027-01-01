@@ -187,8 +187,8 @@ export default function Statistics({ openSettings }: { openSettings?: () => void
                   </div>
                 )}
                 {!!data.commands.length && !commands.length && <p>没有匹配的指令或应用</p>}
-                {<WindowRows scope={"Statisticscommands:"+(term)} estimate={88} rows={commands} render={c => (
-                  <article className='rounded-md border p-3 break-all'>
+                {<WindowRows scope={"Statisticscommands:"+(term)} estimate={88} rows={commands} render={(c, index) => (
+                  <article key={index} className='rounded-md border p-3 break-all'>
                     <strong>{c.command}</strong> · {c.app} ·{' '}
                     {{ custom: '自定义', dsl: '路由', regular: '正则', prefix: '前缀', exact: '精确' }[c.kind]}
                     <div className='flex flex-wrap gap-3 text-sm mt-2 tabular-nums'>

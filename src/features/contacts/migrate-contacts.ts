@@ -1,4 +1,5 @@
 import { socialContacts } from '../../infrastructure/social-contacts.js';
+import { importReach } from '../../infrastructure/contacts-local.js';
 import { QueryTypes } from 'sequelize';
 import { account, hash, key, read, validId } from '../../infrastructure/storage.js';
 import { sql, write } from '../../infrastructure/sql.js';
@@ -12,18 +13,23 @@ export async function migrateContacts() {
   await write(() =>
     db.transaction(async transaction => {
       const marker = hash('framework-contacts-v1');
-      if (await get(marker, false, transaction)) return;
+      const fields = hash('framework-contacts-fields-v2');
+      if (await get(fields, false, transaction)) return;
+      const migrated = !!(await get(marker, false, transaction));
       if (await db.getQueryInterface().tableExists('ac_contact_reach', { transaction })) {
         const legacy = await db.query<{ platform: string; botId: string; directory: string; payload: string }>(
           'SELECT * FROM ac_contact_reach',
           { transaction, type: QueryTypes.SELECT }
         );
-        for (const row of legacy) {
+        importReach(legacy.map(row => {
           const a = account(row);
           const kind = (['friends', 'groups'] as const).find(k => key(a, k) === row.directory);
-          if (kind) socialContacts.restore(a, kind, JSON.parse(row.payload));
-        }
+          if (!kind) throw Error('旧联系人目录无法匹配，保留原表以便排查');
+          return { account: a, kind, payload: row.payload };
+        }), migrated);
       }
+      await saveSetting(fields, true, transaction);
+      if (migrated) return;
       const rows = await sets.findAll({ where: { kind: ['friends', 'groups', 'recent', 'manual'] }, transaction });
       for (const row of rows) {
         if (row.get('kind') === 'manual') continue;

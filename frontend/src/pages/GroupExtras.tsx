@@ -14,8 +14,23 @@ import type { Group, Rules } from '../../../src/features/groups/rules';
 type Request = <T>(method: string, input: unknown) => Promise<T>;
 import type { GroupCapabilities as Capabilities } from '../../../src/features/groups/capabilities';
 export type { Capabilities };
+export const chatSections = {
+  info: '群资料与机器人权限',
+  refresh: '刷新群成员',
+  capabilities: '平台能力',
+  summary: '群管理统计',
+  mute: '全员禁言与禁言状态',
+  member: '成员资料',
+  community: '频道与身份组',
+  rename: '修改群名',
+  card: '群名片与头衔',
+  admin: '平台管理员'
+};
+export type ChatSection = keyof typeof chatSections;
+
 type Props = {
   compactAdmin?: boolean;
+  chatSection?: ChatSection;
   initialUser?: string;
   caps: Capabilities;
   group: Group;
@@ -55,7 +70,7 @@ function Counters({ stats }: { stats: Totals }) {
     </div>
   );
 }
-export function GroupExtras({ compactAdmin, initialUser, caps, group: g, migrate, legacyGroups, request, wait, busy, move, refresh }: Props) {
+export function GroupExtras({ chatSection, compactAdmin, initialUser, caps, group: g, migrate, legacyGroups, request, wait, busy, move, refresh }: Props) {
   const [pickOld, openOld] = useState(false);
   const ask = useConfirm();
   const [status, report] = useState(''),
@@ -81,10 +96,19 @@ export function GroupExtras({ compactAdmin, initialUser, caps, group: g, migrate
     });
     return ()=>cancelAnimationFrame(frame);
   },[initialUser,compactAdmin]);
+  const refreshMembers = caps.items.some(x=>x.key==='directory' && x.status==='available') && permitted('groups.refreshGroupMembers') && (
+    <Button onClick={() => run(async () => {
+      await request('refreshGroupMembers', g);
+      report('已请求刷新成员');
+    })}>刷新成员</Button>
+  );
+  const displays = (part:ChatSection) => !chatSection || part===chatSection;
+  const memberTarget = displays('member') || displays('card') || displays('admin');
+  const profile = displays('refresh') || displays('info') || displays('rename') || displays('community') || memberTarget;
   const title = [g.platform, g.botId, g.groupId].join(' / ');
   useEffect(() => {
     let live = true;
-    if (!migrate && caps.items.some((x) => x.key === 'rules'))
+    if ((!chatSection || chatSection==='summary') && !migrate && caps.items.some((x) => x.key === 'rules'))
       Promise.all([
         permitted('groups.groupStats') ? request<Totals>('groupStats', g) : undefined,
         permitted('groups.getGroupRules') ? request<{ rules: Rules }>('getGroupRules', g) : undefined
@@ -189,6 +213,18 @@ export function GroupExtras({ compactAdmin, initialUser, caps, group: g, migrate
       report([a, b].flatMap((x) => (x.status === 'rejected' ? [String(x.reason)] : [])).join(' · '));
   }
   const matches = options.filter((x) => x.groupId.includes(search));
+  const capabilities = (
+  <div className='grid gap-2 sm:grid-cols-2 lg:grid-cols-3'>
+    {caps.items.map((x) => (
+      <div key={x.key} className='rounded-lg bg-muted px-3 py-2 text-sm'>
+        {x.label}
+        <small className='block'>
+          {x.reason || (x.source === 'local' ? '插件本地' : x.source === 'derived' ? '由成员资料推算' : '平台接口')}
+        </small>
+      </div>
+    ))}
+  </div>
+  );
   return (
     <Card>
       <fieldset className='grid min-w-0 gap-3 break-words border-0 m-0 p-0' disabled={busy}>
@@ -292,26 +328,15 @@ export function GroupExtras({ compactAdmin, initialUser, caps, group: g, migrate
           </>
         ) : (
           <>
-            <DetailView title="平台能力">
-            <div className='grid gap-2 sm:grid-cols-2 lg:grid-cols-3'>
-              {caps.items.map((x) => (
-                <div key={x.key} className='rounded-lg bg-muted px-3 py-2 text-sm'>
-                  {x.label}
-                  <small className='block'>
-                    {x.reason || (x.source === 'local' ? '插件本地' : x.source === 'derived' ? '由成员资料推算' : '平台接口')}
-                  </small>
-                </div>
-              ))}
-            </div>
-            </DetailView>
-            {!feature('rules') && <p>当前适配器未接入群管事件和处置流程。</p>}
-            {feature('rules') && (
+            {displays('capabilities') && (chatSection ? capabilities : <DetailView title="平台能力">{capabilities}</DetailView>)}
+            {!chatSection && !feature('rules') && <p>当前适配器未接入群管事件和处置流程。</p>}
+            {displays('summary') && feature('rules') && (
               <>
                 <div className='row'>
                   <h2>累计处置</h2>
-                  <Allowed action='groups.listGuardLogs'>
+                  {!chatSection && <Allowed action='groups.listGuardLogs'>
                     <Button onClick={() => move(g, 3)}>查看记录</Button>
-                  </Allowed>
+                  </Allowed>}
                 </div>
                 {summary && <Counters stats={summary} />}
                 {rules && (
@@ -330,7 +355,7 @@ export function GroupExtras({ compactAdmin, initialUser, caps, group: g, migrate
                 )}
               </>
             )}
-            {feature('muteAll') && (
+            {displays('mute') && feature('muteAll') && (
               <div className='actions flex-wrap'>
                 {operation('muteAll', 'muteAll', '全员禁言')}
                 {operation('muteAll', 'unmuteAll', '解除全员禁言')}
@@ -362,26 +387,14 @@ export function GroupExtras({ compactAdmin, initialUser, caps, group: g, migrate
                 </div>
               </div>
             )}
-            {(can('directory') || can('roomMembers')) && (
+            {profile && (can('directory') || can('roomMembers') || can('roomInfo')) && (
               <>
+                {displays('info') && <>
                 <h3>实时群资料</h3>
                 <div className='actions flex-wrap'>
                   {(permitted('groups.getGroupInfo') || (permitted('groups.getGroupBotInfo') && feature('botInfo'))) &&
                     (can('directory') || can('roomInfo')) && <Button onClick={() => run(liveInfo)}>读取群资料与权限</Button>}
-                  {can('directory') && (
-                    <Allowed action='groups.refreshGroupMembers'>
-                      <Button
-                        onClick={() =>
-                          run(async () => {
-                            await request('refreshGroupMembers', g);
-                            report('已请求刷新成员');
-                          })
-                        }
-                      >
-                        刷新成员
-                      </Button>
-                    </Allowed>
-                  )}
+                  {!chatSection && refreshMembers}
                 </div>
                 {meta && (
                   <p>
@@ -404,7 +417,9 @@ export function GroupExtras({ compactAdmin, initialUser, caps, group: g, migrate
                     )}
                   </p>
                 )}
-                <div ref={memberField} className='grid gap-2 sm:grid-cols-[1fr_auto]'>
+                </>}
+                {chatSection==='refresh' && refreshMembers}
+                {memberTarget && <div ref={memberField} className='grid gap-2 sm:grid-cols-[1fr_auto]'>
                   <Input
                     aria-label='成员 ID' placeholder='成员 ID'
                     value={uid}
@@ -418,8 +433,8 @@ export function GroupExtras({ compactAdmin, initialUser, caps, group: g, migrate
                       查询成员
                     </Button>
                   )}
-                </div>
-                {(feature('memberSearch') || feature('roomMembers')) && (
+                </div>}
+                {displays('community') && (feature('memberSearch') || feature('roomMembers')) && (
                   <Community
                     group={g}
                     caps={caps}
@@ -433,29 +448,30 @@ export function GroupExtras({ compactAdmin, initialUser, caps, group: g, migrate
                     report={report}
                   />
                 )}
-                {feature('rename') && (
+                {((displays('rename') && feature('rename')) || (displays('card') && (feature('card') || feature('title'))) ||
+                    (displays('admin') && feature('admin'))) && (
                   <>
-                    <h3>{feature('card') ? '群与成员设置' : '修改群名'}</h3>
-                    {feature('card') && <small>成员操作使用上方成员 ID。名片和头衔留空可清除。平台管理员与插件授权独立。</small>}
-                    <Input
-                      aria-label={feature('card') ? '新群名、名片或头衔' : '新群名'}
-                      placeholder={feature('card') ? '新群名、名片或头衔' : '新群名'}
+                    {!chatSection && <h3>{feature('card') ? '群与成员设置' : '修改群名'}</h3>}
+                    {displays('card') && feature('card') && <small>成员操作使用上方成员 ID。名片和头衔留空可清除。</small>}
+                    {chatSection!=='admin' && <Input
+                      aria-label={chatSection==='card' ? '新名片或头衔' : !chatSection && feature('card') ? '新群名、名片或头衔' : '新群名'}
+                      placeholder={chatSection==='card' ? '新名片或头衔' : !chatSection && feature('card') ? '新群名、名片或头衔' : '新群名'}
                       maxLength={128}
                       value={value}
                       onInput={(e) => change(e.currentTarget.value)}
-                    />
+                    />}
                     <div className='actions flex-wrap'>
-                      {operation('rename', 'rename', '修改群名', !value.trim())}
-                      {operation('card', 'card', '修改名片', !uid)}
-                      {operation('title', 'title', '设置头衔', !uid)}
-                      {operation('admin', 'grantAdmin', '设为平台管理员', !uid)}
-                      {operation('admin', 'revokeAdmin', '撤销平台管理员', !uid)}
+                      {displays('rename') && operation('rename', 'rename', '修改群名', !value.trim())}
+                      {displays('card') && operation('card', 'card', '修改名片', !uid)}
+                      {displays('card') && operation('title', 'title', '设置头衔', !uid)}
+                      {displays('admin') && operation('admin', 'grantAdmin', '设为平台管理员', !uid)}
+                      {displays('admin') && operation('admin', 'revokeAdmin', '撤销平台管理员', !uid)}
                     </div>
                   </>
                 )}
               </>
             )}
-            {member && (
+            {memberTarget && member && (
               <p>
                 {member.name} · {member.role || '角色未知'} · {member.joinedAt ? new Date(member.joinedAt).toLocaleString() : '入群时间未知'}
               </p>

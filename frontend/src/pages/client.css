@@ -475,7 +475,8 @@
   .client .client-settings[data-section='0'] fieldset > .card:not(:nth-child(1)),
   .client .client-settings[data-section='1'] fieldset > .card:not(:nth-child(2)),
   .client .client-settings[data-section='2'] fieldset > .card:not(:nth-child(3)),
-  .client .client-settings[data-section='3'] fieldset > .card:not(:nth-child(4)) {
+  .client .client-settings[data-section='3'] fieldset > .card:not(:nth-child(4)),
+  .client .client-settings[data-section='4'] fieldset > .card:not(:nth-child(5)) {
     display: none;
   }
 }
@@ -951,46 +952,6 @@
 .client .client-settings > .card:first-child p {
   font-size: 13px;
   color: var(--dim);
-}
-.client .client-settings .plugin-access {
-  gap: 9px;
-}
-.client .plugin-access label {
-  display: grid;
-  gap: 8px;
-  margin-top: 12px;
-}
-.client .plugin-access select {
-  padding: 9px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--field);
-  color: inherit;
-  max-width: 100%;
-  width: 100%;
-}
-.client .plugin-access > .actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.client .plugin-access > .actions input {
-  flex: 1;
-  min-width: 135px;
-}
-.client .plugin-access details {
-  margin-top: 12px;
-}
-.client .plugin-access summary {
-  padding: 10px 0;
-  cursor: pointer;
-  color: var(--accent);
-}
-.client .client-settings fieldset .card .plugin-access {
-  border-bottom: none;
-}
-.client .client-settings fieldset .card .plugin-access h3 {
-  margin: 15px 0 0;
 }
 .client .section-caption {
   display: none;
@@ -1614,15 +1575,6 @@ html .client dialog.console-panel[open]:is(.qq-room-drawer, .qq-room-pop, .qq-hi
   font-size: 12px;
   color: var(--dim);
   height: 25px;
-}
-.client .client-settings .plugin-access {
-  padding-top: 0;
-}
-.client .plugin-access select {
-  height: 44px;
-}
-.client .client-settings .plugin-access > label {
-  margin: 0;
 }
 .client .settings-overview button[aria-pressed='true'] {
   color: var(--accent);

@@ -6,7 +6,6 @@ import { get, put } from './settings.js';
 import { scope } from './policy.js';
 import type { ListScope } from './audience.js';
 import {
-  permittedCaller,
   validateTargets,
   routes,
   type AlertTarget,
@@ -329,14 +328,9 @@ export async function getContactSyncReport(q: ReportQuery) {
   check(row, '找不到该目录的报表', 404);
   return { ...summary(JSON.parse(String(row.get('payload')))), tables: JSON.parse(String(row.get('tables'))) as ReportTable[] };
 }
-async function valid(job: Stored, index?: number) {
+async function valid(job: Stored) {
   const rule = (await rules())[planKey({ ...job.source, period: job.period })];
-  return (
-    !!rule?.plan.enabled &&
-    rule.plan.revision === job.planRevision &&
-    permittedCaller(job.app) &&
-    (index === undefined || permittedCaller(job.retryApps?.[index]))
-  );
+  return !!rule?.plan.enabled && rule.plan.revision === job.planRevision;
 }
 export async function retryContactSyncReport(q: ReportRetry, authorize: () => void, app?: string) {
   const a = scope(q);
@@ -399,7 +393,7 @@ async function generate(k: string, rule: Rule, now: number) {
   }
   await write(async () => {
     const book = await rules();
-    if (book[k]?.plan.revision !== p.revision || book[k].plan.nextAt !== p.nextAt || !permittedCaller(rule.app)) return;
+    if (book[k]?.plan.revision !== p.revision || book[k].plan.nextAt !== p.nextAt) return;
     book[k].plan.nextAt = w.next;
     await db.transaction(async (transaction) => {
       if (data)
@@ -420,7 +414,7 @@ export async function reportAllowed(ref: NoticeRef, requestId: string) {
     d?.state === 'pending' &&
     d.nextAt === undefined &&
     d.attempts.at(-1)?.requestId === requestId &&
-    valid(job, Number(ref.target))
+    valid(job)
   );
 }
 async function deliver(id: string, index: number, now: number, submit: Submit) {
@@ -433,7 +427,7 @@ async function deliver(id: string, index: number, now: number, submit: Submit) {
       const last = d.attempts.at(-1);
       const order = routes(j.source, j.targets[index]);
       if (!last || last.result === 'failed') {
-        if (!(await valid(j, index))) {
+        if (!(await valid(j))) {
           d.state = 'cancelled';
           delete d.nextAt;
           await save(j);
@@ -460,7 +454,7 @@ async function deliver(id: string, index: number, now: number, submit: Submit) {
       const d = j.deliveries[index],
         a = d.attempts.at(-1);
       if (d.state !== 'pending' || a?.requestId !== requestId) return;
-      const allowed = await valid(j, index);
+      const allowed = await valid(j);
       if (item?.state === 'sending' || (item?.state === 'waiting' && allowed)) {
         if (a.result !== item.state) {
           a.result = item.state;
@@ -471,7 +465,7 @@ async function deliver(id: string, index: number, now: number, submit: Submit) {
       a.endedAt = Math.max(now, Date.now());
       a.result =
         item?.state === 'waiting' ? 'cancelled' : item?.state === 'failed' && item.confirmed ? 'unconfirmed' : item?.state ?? 'failed';
-      if (a.result !== 'confirmed') a.reason = !allowed ? '报表计划已变化或授权失效' : item?.error || '报表推送未创建或已取消';
+      if (a.result !== 'confirmed') a.reason = !allowed ? '报表计划已变化或已停用' : item?.error || '报表推送未创建或已取消';
       let next = false;
       if (a.result === 'failed' && allowed) {
         if (a.role + 1 < routes(j.source, j.targets[index]).length) next = true;
@@ -488,7 +482,7 @@ async function deliver(id: string, index: number, now: number, submit: Submit) {
 }
 export async function dispatchReports(submit: Submit, now = Date.now()) {
   for (const [k, rule] of Object.entries(await rules())) {
-    if (!rule.plan.enabled || !rule.plan.nextAt || rule.plan.nextAt > now || !permittedCaller(rule.app)) continue;
+    if (!rule.plan.enabled || !rule.plan.nextAt || rule.plan.nextAt > now) continue;
     try {
       await generate(k, rule, now);
     } catch {
@@ -619,12 +613,12 @@ async function sweepReports(now: number, manual?: { q: ScheduleQuery & { revisio
     const rule = book[k];
     if (manual)
       check(manual.q.confirm === true && rule?.days && rule.revision === manual.q.revision, '请确认已保存的非零保留期和版本', 409);
-    if (!rule?.days || (!manual && !permittedCaller(rule.app))) continue;
+    if (!rule?.days) continue;
     const ids = await expired(rule, now);
     for (let i = 0; i < ids.length; i += 100) {
       const count = await write(async () => {
         const current = (await retentionRules())[k];
-        if (current?.revision !== rule.revision || (!manual && !permittedCaller(current.app))) return -1;
+        if (current?.revision !== rule.revision) return -1;
         const { db, reportRuns } = await sql();
         return db.transaction(async (transaction) => {
           manual?.authorize();

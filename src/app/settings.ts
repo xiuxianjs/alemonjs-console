@@ -1,16 +1,20 @@
 import { AppConfig, getConfig } from 'alemonjs';
 import { check } from 'alemonjs/panel';
-import { account, hash, validId } from '../infrastructure/storage.js';
-import { collectionDefaults, type Options } from './config.js';
+import { account, hash } from '../infrastructure/storage.js';
+import { historyDefaults, collectionDefaults, type Options } from './config.js';
 
 const name = 'alemonjs-console';
 export const defaults: Required<Options> = {
   database: '', legacyRoot: '', syncSeconds: 1800, syncAccounts: [],
-  ...collectionDefaults, groupReaders: [], pushers: [], moderators: []
+  ...historyDefaults, ...collectionDefaults
 };
 
 function normalize(key: string, value: unknown) {
   check(Object.prototype.hasOwnProperty.call(defaults, key), '未知配置项');
+  if (key === 'chatDays' || key === 'workflowDays') {
+    check(typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 3650, '保留期限须为 1–3650 天的整数');
+    return value;
+  }
   if (key === 'syncSeconds') {
     check(typeof value === 'number' && Number.isInteger(value) && value >= 60 && value <= 86400, '同步间隔须为 60–86400 的整数');
     return value;
@@ -19,15 +23,11 @@ function normalize(key: string, value: unknown) {
     check(typeof value === 'string' && value.length <= 1024 && !/[\x00-\x1f]/.test(value), '请检查实例名或目录');
     return value.trim();
   }
-  if (Array.isArray(defaults[key as keyof Options])) {
+  if (key === 'syncAccounts') {
     check(Array.isArray(value) && value.length <= 1000, '列表最多支持 1000 项');
-    if (key === 'syncAccounts') {
-      const rows = value.map(account);
-      check(new Set(rows.map(row => JSON.stringify(row))).size === rows.length, '同步账号重复');
-      return rows;
-    }
-    check(value.every(v => validId(v) && !/\s/.test(v)), '请填写有效的插件包名');
-    return [...new Set(value)];
+    const rows = value.map(account);
+    check(new Set(rows.map(row => JSON.stringify(row))).size === rows.length, '同步账号重复');
+    return rows;
   }
   check(typeof value === 'boolean', '开关值无效');
   return value;

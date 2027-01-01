@@ -16,13 +16,8 @@ OneBot 11、Milky、ICQQ 和 QQ 官方普通群按适配器上报的事件处理
 
 ## 复用 API
 
-在宿主配置中按插件名授权，重载控制台插件生效。默认两项均为空。moderators 包含读取权限，授权范围覆盖全部群。调用插件需要自行校验聊天操作者及其管理范围。
+框架提供调用插件身份。插件可跨群调用群管理接口。调用插件需要自行校验聊天操作者及其管理范围。
 
-```yaml
-alemonjs-console:
-  groupReaders: [example-reader]
-  moderators: [example-admin]
-```
 
 在插件运行上下文中调用，身份由框架提供。下面的写操作需由管理员确认后执行。
 
@@ -95,7 +90,7 @@ ID 用字符串。列表返回 `{ total, items }`，支持 offset 和 limit，�
 
 ## 新增 SDK 接口
 
-从 `alemonjs-console/client` 导入。读取需 groupReaders 或 moderators，写入及生成清理预览需 moderators。插件授权覆盖所有群，与聊天管理员名单独立。调用插件必须使用可信的消息发送者 ID 核对权限。清理预览按调用插件和群绑定，转给聊天用户时还要绑定发起人，避免让另一名操作者使用该编号。
+从 `alemonjs-console/client` 导入。调用插件必须使用可信的消息发送者 ID 核对权限。清理预览按调用插件和群绑定，转给聊天用户时还要绑定发起人，避免让另一名操作者使用该编号。
 
 | 接口 | 除群标识外的参数 |
 | --- | --- |
@@ -160,7 +155,7 @@ await resolveCleanup({ ...group, id: plan.id, execute: false, confirm: true })
 
 ### 插件调用
 
-以下方法从 `alemonjs-console/client` 导入。读取需 groupReaders 或 moderators。修改平台策略、修改本群规则和发送消息需 moderators，调用插件必须校验实际操作者。
+以下方法从 `alemonjs-console/client` 导入。配置和执行操作前，调用插件必须校验实际操作者。
 
 | 方法 | 群标识之外的参数或返回值 |
 | --- | --- |
@@ -185,7 +180,7 @@ const png = await renderGroupCard({ ...group, view: 'ranking', days: 7 })
 
 ## 入群申请通知模板
 
-在群管中心启用「收到申请时在群内通知」，或由获授权的插件通过 updateGroupRules 设置 patch.notify 和 patch.requestTemplate。使用 getGroupRules 读取当前 revision，保存时传 confirm 和该版本。留空沿用原通知，关闭 notify 后不发送。
+在群管中心启用「收到申请时在群内通知」，或由已加载的插件通过 updateGroupRules 设置 patch.notify 和 patch.requestTemplate。使用 getGroupRules 读取当前 revision，保存时传 confirm 和该版本。留空沿用原通知，关闭 notify 后不发送。
 
 模板最长 2000 字符，支持 {name}、{openid}、{openid8}（前八位）、{verify}（申请说明）、{qa}（最多三组问答）、{source}、{risk}、{bot}。只使用框架公开的申请详情。变量都为空的行自动省略，替换后的内容不再解析。整段为空回退默认提示。文本最多 3500 个字符，QQ 按钮卡片保留成员 ID 和前十个非空模板行。申请标识 flag 不能用于模板。
 

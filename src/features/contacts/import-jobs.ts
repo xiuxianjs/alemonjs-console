@@ -1,6 +1,5 @@
 import { Op, type Model } from 'sequelize';
 import { check } from 'alemonjs/panel';
-import { config } from '../../app/config.js';
 import { sql, write, importCaller as caller } from '../../infrastructure/sql.js';
 import { hash, validId } from '../../infrastructure/storage.js';
 import { directory, logImport, importScope as scope, type ImportHistory, type ImportQuery } from './import-log.js';
@@ -121,7 +120,6 @@ async function prepareRetry(q: ImportQuery, app?: string) {
   check(row && row.get('payload'), '仅保留原始数据的失败任务可以重试', 409);
   const { input, app: original } = JSON.parse(String(row.get('payload'))) as { input: ContactJobInput; app?: string };
   check(view(row).retryable, '请修正失败行后重新导入', 409);
-  if (original) check(config().pushers?.includes(original) && config().moderators?.includes(original), '原插件未获名单管理权限', 403);
   const { summary } = await plan(input);
   const job = view(row);
   const digest = hash(job.id, job.retries, summary.digest);
@@ -193,7 +191,6 @@ async function processNext() {
   const where = { id, state: 'running' };
   const authorize = () => {
     if (!enabled) throw Error('导入服务正在停止');
-    if (app) check(config().pushers?.includes(app) && config().moderators?.includes(app), '插件导入授权已失效', 403);
   };
   const issues: ContactIssue[] = [];
   try {
