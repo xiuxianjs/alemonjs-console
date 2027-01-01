@@ -1,3 +1,4 @@
+import { readBots, readProfile, savedAccounts } from '@/api/viewReads';
 import {ChevronDown} from 'lucide-preact';
 import {BotAvatar, useAccount} from './Client';
 import { DialogHost } from '@/components/ui/dialog';
@@ -110,7 +111,7 @@ function GroupPreview({ bot, id }: { bot: Bot; id: string }) {
   </>;
 }
 export default function Social({
-  openChat, pushPicker, invitationsOnly,
+  openChat, pushPicker, onSubmitPush, invitationsOnly,
   showRequests, returnDirectory, embedded,
   joinInbox,
   tabs: renderTabs,
@@ -123,6 +124,7 @@ export default function Social({
   joinInbox?: (platform: string, botId: string) => import('preact').ComponentChildren;
   openChat?: (key:string,room:import('@/api/contacts').Row)=>void;
   pushPicker?: boolean;
+  onSubmitPush?: () => void;
   invitationsOnly?: boolean;
   showRequests?: boolean;
   returnDirectory?: () => void;
@@ -190,7 +192,7 @@ export default function Social({
     identify(undefined);
     toggleMenu(false);
     if (key && !pushPicker && !embedded && !group && bot && bot.state !== 'offline') {
-      void call<{name?:string;avatar?:string}[]>('bots',{profile:true}).then(list=>{
+      void readProfile(sessionId, key).then(list=>{
         if(live) identify(list[0]);
       }).catch(()=>{});
     }
@@ -215,8 +217,8 @@ export default function Social({
   async function accounts(refresh = false) {
     await run(async () => {
       const [live, stored] = await Promise.allSettled([
-        call<Bot[]>('bots', { refresh }),
-        contacts<{ platform: string; botId: string; features?: string[] }[]>(sessionId, mode === 'requests' && !joinInbox ? 'requestAccounts' : 'accounts')
+        readBots(sessionId, refresh, true),
+        mode === 'requests' && !joinInbox ? contacts<{ platform: string; botId: string; features?: string[] }[]>(sessionId, 'requestAccounts') : savedAccounts(sessionId, refresh)
       ]);
       const unavailable = live.status === 'rejected' && stored.status === 'rejected';
       setAccountError(unavailable);
@@ -252,7 +254,7 @@ export default function Social({
     });
   }
   useEffect(() => {
-    if (!account) void accounts(true);
+    if (!account) void accounts();
   }, []);
   function load(restorePage = 0, refresh = false, notice = '') {
     if (!readable || joinInbox) return;
@@ -448,7 +450,7 @@ export default function Social({
   const current = Math.min(page, Math.max(0, pageCount - 1));
   const pageRows = rows.slice(current * 30, current * 30 + 30);
   const tabs = renderTabs?.(layout ? snapshot?.stats?.total ?? snapshot?.items.length : undefined);
-  const delivery = useDelivery({ bot, kind, data: snapshot, pageRows, query: q, busy, wait, message, notify });
+  const delivery = useDelivery({ onSubmitPush, bot, kind, data: snapshot, pageRows, query: q, busy, wait, message, notify });
   useLayoutEffect(() => {
     if (page !== current) go(current);
     if (!joinInbox && key && !busy) views?.set(mode, { bot: key, query: q, page: current, focusId });
@@ -477,7 +479,7 @@ export default function Social({
         发送账号 · {bot?.Platform} · {bot?.BotId}
       </h3>}
       {message && <p role="status">{message}</p>}
-      {busy && <Loading>正在读取名单…</Loading>}
+      {busy && !bot && <Loading>正在读取名单…</Loading>}
       {bot && <>
         {delivery.warnings}
         {delivery.canSend && readable && <Button variant="outline" aria-pressed={manualTarget}
@@ -674,7 +676,7 @@ export default function Social({
                     {bot.routingBlocked && delivery.warnings}
                     <Pagination page={current} pages={pageCount} onChange={go} start={heading} /></>}
                   scope={{platform:bot.Platform,botId:String(bot.BotId),kind}}
-                  profileSlot={profileSlot || undefined} rows={rows} selected={activeContact?.id || ''} choose={selectContact} version={bookVersion} labels={can('push.manageLists') ? ids => {setLabelSelection(ids);manage(true)} : undefined}/> :
+                  loading={busy && !snapshot} profileSlot={profileSlot || undefined} rows={rows} selected={activeContact?.id || ''} choose={selectContact} version={bookVersion} labels={can('push.manageLists') ? ids => {setLabelSelection(ids);manage(true)} : undefined}/> :
           <aside className="contact-book"><div className="contact-finder">{searchControl}</div>{tabs}</aside>)}
 
         {showRequests && <div className="contact-content" key={'inbox'+key+groupVersion}>
@@ -694,7 +696,7 @@ export default function Social({
       </div>}
       {accountError && bot && !busy && <p role='alert'>刷新失败，当前仍显示上一次的账号信息。</p>}
       {!directoryPush && message && <p ref={requestStatus} tabIndex={-1} role='status' className='break-all'>{message}</p>}
-      {busy && <Loading>正在与适配器通信…</Loading>}
+      {busy && !bot && <Loading>正在与适配器通信…</Loading>}
       {!bot && !busy && !accountError && <Empty>{inbox ? '暂无支持申请的账号或近期申请记录' : '未发现机器人。请等待平台连接或收到首条事件后刷新账号。'}</Empty>}
       {bot && (
         <>
@@ -723,6 +725,7 @@ export default function Social({
               {kind === 'requests' && requestError && <p role='alert' className='warn break-all'>
                 读取申请失败，请点击「刷新列表」重试。{items.length > 0 && '当前保留上次记录，审批已暂停。'}{requestError}
               </p>}
+              {busy && !items.length && !snapshot && !requestError && <Loading>正在读取名单…</Loading>}
               {!busy && !rows.length && !requestError && (
                 <Empty>{q ? '没有匹配记录，请调整搜索条件' : kind === 'requests' ? history ? '暂无申请记录' : '暂无待处理申请' : '暂无' + names[kind] + '记录'}</Empty>
               )}

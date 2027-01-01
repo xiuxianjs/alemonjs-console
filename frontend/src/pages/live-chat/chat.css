@@ -1100,3 +1100,6 @@ dialog.console-panel.qq-history {
 :root[data-short-view] .client .chat-editor:has(.chat-attached) .chat-emoji.qq-emotes {
   bottom: calc(100% - 40px);
 }
+
+.qq-live-shell .chat-message header > button.truncate { min-height: 24px; margin-block: -2px; }
+.qq-live-shell .qq-directory-head .chat-search input { min-height: 24px; }

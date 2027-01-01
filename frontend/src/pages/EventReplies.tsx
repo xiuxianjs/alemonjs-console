@@ -1,3 +1,4 @@
+import { useViewPreference } from './viewPreference';
 import { useConfirm } from '@/components/ui/alert-dialog';
 import { CopyReply, PasteReply, draftImport, DraftBackup } from './SingleReply';
 import { GroupDiagnosis } from './GroupDiagnosis';
@@ -102,7 +103,9 @@ export default function EventReplies() {
   const { state } = useConsole();
   const [editing, edit] = useState<EventReply>();
   const [query, search] = useState('');
-  const [activeOnly, filter] = useState(false);
+  const [status, changeStatus] = useViewPreference<string>('events.filter', ['all','enabled'], 'all');
+  const activeOnly = status === 'enabled';
+  const filter = (active: boolean) => changeStatus(active ? 'enabled' : 'all');
   const byEvent = new Map(state.responses.map((rule) => [rule.event, rule]));
   const events = Object.entries(state.eventNames).filter(
     ([key, name]) => (!activeOnly || byEvent.get(key)?.enabled) && (name + key).toLowerCase().includes(query.trim().toLowerCase())

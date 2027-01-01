@@ -1,3 +1,4 @@
+import { Loading } from '@/components/ui/skeleton';
 import { createPortal } from 'preact/compat';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { ChevronDown, Pencil, Plus, RefreshCw, Trash2, Users } from 'lucide-preact';
@@ -13,7 +14,7 @@ import type { ContactLists, ListScope } from '../../../src/features/contacts/aud
 import './contacts.css';
 
 type Entry = { reach?: import('@/api/contacts').Row['reach']; id: string; name: string; note: string; manual?: boolean };
-type Props = { pushChecked?: (ids:string[]) => boolean; managerTools: import('preact').ComponentChildren; labels?: (ids:string[]) => void; profileSlot?: HTMLDivElement; controls: import('preact').ComponentChildren; tabs: import('preact').ComponentChildren; scope: ListScope; rows: Entry[]; selected: string; choose: (id: string) => void; version: number };
+type Props = { loading?: boolean; pushChecked?: (ids:string[]) => boolean; managerTools: import('preact').ComponentChildren; labels?: (ids:string[]) => void; profileSlot?: HTMLDivElement; controls: import('preact').ComponentChildren; tabs: import('preact').ComponentChildren; scope: ListScope; rows: Entry[]; selected: string; choose: (id: string) => void; version: number };
 function sourceLabel(row: Entry) {
   const source = row.reach?.source;
   return source ? { event: '消息事件', sync: '平台同步', manual: '人工添加', import: '名单导入', history: '历史记录' }[source]
@@ -27,7 +28,7 @@ function Face({ row, scope }: { row: Entry; scope: ListScope }) {
     groupId={scope.kind === 'groups' ? row.id : undefined} />;
 }
 
-export function ContactBook({ pushChecked, managerTools, labels, profileSlot, controls, tabs, scope, rows, selected, choose, version }: Props) {
+export function ContactBook({ loading, pushChecked, managerTools, labels, profileSlot, controls, tabs, scope, rows, selected, choose, version }: Props) {
   const { sessionId, can } = useConsole();
   const ask = useConfirm();
   const friend = scope.kind === 'friends';
@@ -36,7 +37,9 @@ export function ContactBook({ pushChecked, managerTools, labels, profileSlot, co
   const permitted = can('push.manageLists');
   const readable = permitted || can('view.push');
   const [book, show] = useState<ContactLists>();
-  const [busy, lock] = useState(false);
+  const [saving, lock] = useState(false);
+  const [reading, setReading] = useState(false);
+  const busy = saving || reading;
   const [error, fail] = useState('');
   const [opened, open] = useState(false);
   const [draft, edit] = useState<{ id?: string; name: string }>();
@@ -53,11 +56,16 @@ export function ContactBook({ pushChecked, managerTools, labels, profileSlot, co
     if (!readable) return;
     let live = true;
     fail('');
-    show(undefined);
+    setReading(true);
     check([]);
     void request('listContactLists').then(value => {
       if (live) show(value);
-    }).catch(e => { if (live) fail(String(e)); });
+    }).catch(e => {
+      if (live) {
+        show(undefined);
+        fail(String(e));
+      }
+    }).finally(() => { if (live) setReading(false); });
     return () => { live = false; };
   }, [sessionId, readable, revision, version]);
   const groups = useMemo(() => {
@@ -153,7 +161,7 @@ export function ContactBook({ pushChecked, managerTools, labels, profileSlot, co
       </>, profileSlot)}
       {!opened && status}
       <div className="contact-tree">
-        {(groups.folders.length === 2 ? [groups.folders[0]] : folders).map(g => <div key={g.id}>
+        {loading && !rows.length ? <Loading>正在读取联系人…</Loading> : (groups.folders.length === 2 ? [groups.folders[0]] : folders).map(g => <div key={g.id}>
           <button className="folder-toggle" aria-expanded={!folded.has(g.id)} onClick={()=>{
             const next = new Set(folded);
             if (!next.delete(g.id)) next.add(g.id);

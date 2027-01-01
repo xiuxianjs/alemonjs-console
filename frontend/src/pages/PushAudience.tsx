@@ -1,3 +1,4 @@
+import { Loading } from '@/components/ui/skeleton';
 import { useEffect, useState } from 'preact/hooks';
 import { admin } from '@/api/console';
 import { Button } from '@/components/ui/button';
@@ -61,7 +62,7 @@ export function RateDialog({ account, close }: Options) {
         <p>
           {account.platform} · {account.botId} 的所有推送任务共用额度，包括定时推送、重试和插件推送。每个气泡按一次发送计算。
         </p>
-        {!rate && !error && <p role='status'>正在读取推送频率…</p>}
+        {!rate && !error && <Loading>正在读取推送频率…</Loading>}
         {!rate && error && <Button variant='outline' onClick={() => retry(n=>n+1)}>重新读取频率</Button>}
         {rate && (
           <fieldset disabled={busy || !can('push.manageRate')} className='stack min-w-0'>

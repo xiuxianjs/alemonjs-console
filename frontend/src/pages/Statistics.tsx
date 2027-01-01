@@ -1,6 +1,9 @@
-import {Pane,useAccount} from './Client';
-import { useEffect, useState } from 'preact/hooks';
-import { admin } from '@/api/console';
+import { viewRead } from '@/api/viewReads';
+import { Loading } from '@/components/ui/skeleton';
+import { useViewPreference } from './viewPreference';
+import { Pane, useAccount } from './Client';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { admin, AdminError } from '@/api/console';
 import { Input } from '@/components/ui/input';
 import { Pagination } from '@/components/ui/pagination';
 import { Card } from '@/components/ui/card';
@@ -17,54 +20,75 @@ export default function Statistics() {
   const { sessionId } = useConsole();
   const [info, setInfo] = useState<Accounts>(),
     [key, select] = useState(''),
-    [period, setPeriod] = useState(7),
-    [scope, setScope] = useState(''),
-    [tab, choose] = useState(0);
+    [period, setPeriod] = useViewPreference<number>('stats.period', [1,7,30,90], 7),
+    [scope, setScope] = useViewPreference<string>('stats.scope', ['', 'group', 'private'], ''),
+    [tab, choose] = useViewPreference<number>('stats.tab', [0,1,2], 0);
   const [query, search] = useState(''),
     [page, go] = useState(0);
   const [retry, retryQuery] = useState(0);
-  const [version, reload] = useState(0),
-    [data, result] = useState<MessageStatistics>(),
-    [error, fail] = useState('');
+  const [version, reload] = useState(0);
+  const [accountError, failAccounts] = useState('');
+  const preferredRef = useRef(preferred);
+  preferredRef.current = preferred;
+  const forced = useRef(false);
+  const [queryError, fail] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [snapshot, result] = useState<{id: string; value: MessageStatistics}>();
+  const error = accountError || queryError;
   const account = info?.accounts.find(a => JSON.stringify(a) === key);
+  const queryId = JSON.stringify([sessionId,key,scope,period]);
+  const data = snapshot?.id === queryId ? snapshot.value : undefined;
   useEffect(() => {
     let live = true;
-    fail('');
-    setInfo(undefined);
-    admin<Accounts>(sessionId, 'statistics', '', { accounts: true })
+    failAccounts('');
+    setRefreshing(true);
+    viewRead(sessionId, ['stats.accounts'], () => admin<Accounts>(sessionId, 'statistics', '', { accounts: true }))
+      .load(version > 0)
       .then(i => {
         if (!live) return;
+        const match = i.accounts.find(a => JSON.stringify([a.platform, a.botId]) === preferredRef.current);
+        forced.current = version > 0;
         setInfo(i);
-        const match = i.accounts.find(a => JSON.stringify([a.platform, a.botId]) === preferred);
-        select(old => JSON.stringify(match ?? i.accounts.find(a => JSON.stringify(a) === old) ?? i.accounts[0] ?? null));
+        select(old => JSON.stringify(i.accounts.find(a => JSON.stringify(a) === old) ?? match ?? i.accounts[0] ?? null));
       })
       .catch(e => {
-        if (live) fail(String(e));
-      });
-    return () => {
-      live = false;
-    };
-  }, [sessionId, version,preferred]);
+        if (!live) return;
+        if (e instanceof AdminError && [401,403].includes(e.status)) {
+          setInfo(undefined);
+          result(undefined);
+        }
+        failAccounts(String(e));
+      })
+      .finally(() => { if (live) setRefreshing(false); });
+    return () => { live = false; };
+  }, [sessionId,version]);
   useEffect(() => {
+    const match = info?.accounts.find(a => JSON.stringify([a.platform, a.botId]) === preferred);
+    if (match) select(JSON.stringify(match));
+  }, [preferred]);
+  useEffect(() => { go(0); }, [queryId]);
+  useEffect(() => {
+    if (!account) { setPending(false); return; }
     let live = true;
-    result(undefined);
-    go(0);
-    if (!account) return;
+    setPending(true);
     fail('');
     const now = Date.now();
-    const until = now + 1;
     const from = (Math.floor(now / day) - period + 1) * day;
-    admin<MessageStatistics>(sessionId, 'statistics', '', { ...account, scope: scope || undefined, from, until })
-      .then(r => {
-        if (live) result(r);
-      })
+    const refresh = forced.current;
+    forced.current = false;
+    viewRead(sessionId, ['stats', account.platform, account.botId, scope, from / day], () =>
+      admin<MessageStatistics>(sessionId, 'statistics', '', { ...account, scope: scope || undefined, from, until: now + 1 })
+    ).load(refresh)
+      .then(value => { if (live) result({id: queryId, value}); })
       .catch(e => {
-        if (live) fail(String(e));
-      });
-    return () => {
-      live = false;
-    };
-  }, [account, scope, period, sessionId, retry]);
+        if (!live) return;
+        if (e instanceof AdminError && [401,403].includes(e.status)) result(undefined);
+        fail(String(e));
+      })
+      .finally(() => { if (live) setPending(false); });
+    return () => { live = false; };
+  }, [account, queryId, retry]);
   const term = query.trim().toLowerCase();
   const commands = data?.commands.filter(c => !term || c.command.toLowerCase().includes(term) || c.app.toLowerCase().includes(term)) ?? [];
   const pageSize = 20;
@@ -73,18 +97,28 @@ export default function Statistics() {
   const max = Math.max(1, ...(data?.trend.map(t => t[metric]) ?? []));
   return (
     <Card>
+      <Pane>
+        <div className="client-section">
+          <h3>数据分析</h3>
+          {['消息统计', '用户统计', '指令统计'].map((label, i) => (
+            <Button key={label} aria-pressed={tab === i} variant={tab === i ? 'default' : 'outline'} onClick={() => choose(i)}>
+              {label}
+            </Button>
+          ))}
+        </div>
+      </Pane>
       <div className='stack min-w-0'>
         <div className='flex items-center justify-between'>
           <h2>数据分析</h2>
-          <Button variant='outline' onClick={() => reload(version + 1)}>
+          <Button variant='outline' disabled={refreshing || pending} onClick={() => reload(version + 1)}>
             刷新统计
           </Button>
         </div>
-        {!info && !error && <p role='status'>正在读取统计账号…</p>}
+        {!info && !error && <Loading>正在读取统计账号…</Loading>}
         {error && <div className='flex flex-wrap items-center gap-2'>
           <p role='alert' className='min-w-0 break-all'>{error}</p>
-          <Button variant='outline' onClick={() => account ? retryQuery(n => n + 1) : reload(n => n + 1)}>
-            {account ? '重试当前查询' : '重试读取账号'}
+          <Button variant='outline' onClick={() => accountError ? reload(n => n + 1) : retryQuery(n => n + 1)}>
+            {accountError ? '重试读取账号' : '重试当前查询'}
           </Button>
         </div>}
         {info && !info.enabled && <p>采集已关闭。可在插件配置中开启「消息统计」。已有数据仍按 90 天保留。</p>}
@@ -111,14 +145,8 @@ export default function Statistics() {
               </NativeSelect>
             </div>
             <p id='stats-period-note' className='text-sm text-muted-foreground'>按 UTC 零点划分日期，包含今天截至查询时的数据。</p>
-            <Pane><div className="client-section"><h3>数据分析</h3>
-              {['消息统计', '用户统计', '指令统计'].map((label, i) => (
-                <Button aria-pressed={tab === i} variant={tab === i ? 'default' : 'outline'} onClick={() => choose(i)}>
-                  {label}
-                </Button>
-              ))}
-            </div></Pane>
-            {!data && !error && <p role='status'>正在查询统计…</p>}
+
+            {!data && !error && <Loading>正在查询统计…</Loading>}
             {data && tab === 2 && (
               <>
                 <p>按实际执行次数排序。执行完成不代表消息已送达，权限拒绝和参数错误单独统计。</p>

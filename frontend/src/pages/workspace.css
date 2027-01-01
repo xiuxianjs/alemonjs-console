@@ -1390,3 +1390,54 @@ body .client [role='switch'][aria-checked='true'] > span {
 :root[data-short-view] .client .studio .workspace :is(.stage, .bubble-stage) {
   position: static;
 }
+
+/* Reserve the list track before the lazy page mounts its portal. */
+@media (min-width: 961px) {
+  .shell.client[data-pane='reserved'] .client-slot:empty {
+    display: block;
+    background: var(--client-list);
+  }
+  .shell.client[data-pane='reserved'] .client-slot:empty::before {
+    content: '';
+    display: block;
+    height: 34px;
+    margin: 14px;
+    border-radius: 6px;
+    background: var(--rail);
+    box-shadow: 0 60px var(--rail), 0 116px var(--rail), 0 172px var(--rail);
+  }
+  .shell.client > main { scrollbar-gutter: stable; }
+  .shell.client > main:has(> :is(.live-chat-card, .contact-layout)) { scrollbar-gutter: auto; }
+}
+.view-skeleton {
+  display: grid;
+  gap: 12px;
+  padding-block: 12px;
+  min-width: 0;
+}
+.view-skeleton [aria-hidden='true']:not(.skeleton-row) { background: var(--rail); }
+.skeleton-title { width: 34%; height: 24px; margin-bottom: 10px; }
+.skeleton-row { display: flex; min-width: 0; align-items: center; gap: 12px; min-height: 40px; }
+.skeleton-icon { width: 32px; height: 32px; flex: none; }
+.skeleton-row > div:last-child { flex: 1; display: grid; gap: 6px; }
+.skeleton-row > div:last-child > div { width: 64%; height: 10px; }
+.skeleton-row > div:last-child > div + div { width: 40%; }
+.skeleton-metrics { grid-template-columns: repeat(4,minmax(0,1fr)); min-height: 104px; }
+.skeleton-chart { padding: 0; }
+.skeleton-plot { height: 134px; }
+.skeleton-messages { max-width: 440px; }
+@media (max-width: 960px) {
+  .skeleton-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+
+.client-settings fieldset > * { scroll-margin-top: calc(var(--bar, 52px) + 12px); }
+
+/* Lazy directory routes occupy the header row even before the module arrives. */
+@media (min-width: 961px) {
+  .shell.client:is([data-page="5"],[data-page="8"],[data-page="9"],[data-page="10"]) > main:has(> .skeleton-page) {
+    grid-row: 1 / 3;
+    padding-top: var(--bar);
+    overflow: hidden;
+    scrollbar-gutter: auto;
+  }
+}

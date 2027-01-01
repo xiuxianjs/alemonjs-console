@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { useAccount } from './Client';
 import { Avatar } from '@/components/ui/avatar';
 import { Activity, RefreshCw } from 'lucide-preact';
-import { admin } from '@/api/console';
+import { Loading } from '@/components/ui/skeleton';
+import { viewRead } from '@/api/viewReads';
+import { admin, AdminError } from '@/api/console';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useVisiblePoll } from './useVisiblePoll';
@@ -10,19 +12,20 @@ import type { RobotStatus } from '../../../src/features/runtime-status';
 import './runtime-status.scss';
 
 export function RuntimeStatus({ sessionId }: { sessionId: string }) {
-  const [s, set] = useState<RobotStatus>();
+  const statusRead = viewRead(sessionId, ['runtime'], () => admin<RobotStatus>(sessionId, 'runtime-status', '', {}), 8000);
+  const [s, set] = useState<RobotStatus | undefined>(statusRead.cached);
   const [error, fail] = useState(false);
   const [busy, loading] = useState(false);
   const lock = useRef(false);
-  async function refresh() {
+  async function refresh(force = true) {
     if (lock.current) return;
     lock.current = true;
     loading(true);
     try {
-      set(await admin<RobotStatus>(sessionId, 'runtime-status', '', {}));
+      set(await statusRead.load(force));
       fail(false);
-    } catch {
-      set(undefined);
+    } catch (error) {
+      if (error instanceof AdminError && [401, 403].includes(error.status)) set(undefined);
       fail(true);
     } finally {
       lock.current = false;
@@ -30,7 +33,7 @@ export function RuntimeStatus({ sessionId }: { sessionId: string }) {
     }
   }
   useEffect(() => {
-    void refresh();
+    void refresh(false);
   }, []);
   useVisiblePoll(true, 15000, refresh);
   const { account } = useAccount();
@@ -58,15 +61,16 @@ export function RuntimeStatus({ sessionId }: { sessionId: string }) {
             ALemonJS {s.version ?? '版本未知'} · {new Date(s.at).toLocaleTimeString()} 更新
           </small>
         )}
-        <Button disabled={busy} onClick={refresh} aria-label='刷新运行状态'>
+        <Button disabled={busy} onClick={() => void refresh()} aria-label='刷新运行状态'>
           <RefreshCw size={15} />
           刷新
         </Button>
       </header>
-      {error ? (
+      {error && s && <p role='alert'>刷新失败，仍显示上次读取的运行状态。</p>}
+      {error && !s ? (
         <p role='alert'>运行状态读取失败，请检查权限或稍后刷新。</p>
       ) : !s ? (
-        <p>正在读取运行状态…</p>
+        <Loading variant="metrics">正在读取运行状态…</Loading>
       ) : (
         <>
           {selected && (

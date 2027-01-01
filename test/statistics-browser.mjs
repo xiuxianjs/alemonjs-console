@@ -22,6 +22,14 @@ try {
     for (const width of [320, 1366]) {
       await page.setViewportSize({ width, height: 720 });
       await page.goto(app.url + '?viewport=' + width + '#/statistics');
+      if (width === 1366) {
+        await page.getByRole('region', {name:'每日活跃用户 · UTC'}).waitFor();
+        assert.equal(await period.inputValue(), '90');
+        const restoredScope = page.getByLabel('会话范围', {exact:true});
+        assert.equal(await restoredScope.inputValue(), 'private');
+        await restoredScope.selectOption('');
+        await page.getByRole('button', {name:'消息统计',exact:true}).click();
+      }
       await trend.waitFor();
       for (const [days, total] of [[1, 2], [7, 3], [30, 4], [90, 5]]) {
         await period.selectOption(String(days));
@@ -47,13 +55,36 @@ try {
       assert.equal(await users.locator('strong').first().textContent(), '1');
       await page.route('**/api/statistics', route => route.fulfill({ status: 503, json: { message: '模拟查询失败' } }), { times: 1 });
       const scope = page.getByLabel('会话范围', { exact: true });
-      await scope.selectOption('private');
+      const uncached = width === 320 ? 'private' : 'group';
+      await scope.selectOption(uncached);
       await page.getByText(/模拟查询失败/).waitFor();
       await page.getByRole('button', { name: '重试当前查询' }).click();
       await users.waitFor();
-      assert.equal(await scope.inputValue(), 'private');
+      assert.equal(await scope.inputValue(), uncached);
       assert.equal(await period.inputValue(), '90');
-      assert.equal(await users.locator('strong').first().textContent(), '0');
+      assert.equal(await users.locator('strong').first().textContent(), uncached === 'group' ? '1' : '0');
+      if (width === 1366) {
+        const main = page.locator('main');
+        const before = await main.evaluate(el => el.clientWidth);
+        const chart = await users.elementHandle();
+        let resume;
+        const paused = new Promise(resolve => { resume = resolve; });
+        await page.route('**/api/statistics', async route => {
+          await paused;
+          await route.continue();
+        }, { times: 1 });
+        const request = page.waitForRequest('**/api/statistics');
+        await page.getByRole('button', {name:'刷新统计'}).click();
+        await request;
+        try {
+          assert.equal(await main.evaluate(el => el.clientWidth), before);
+          assert.ok(await chart.evaluate(el => el.isConnected));
+        } finally {
+          resume();
+        }
+        await page.waitForFunction(() => !Array.from(document.querySelectorAll('button')).find(el => el.textContent.includes('刷新统计'))?.disabled);
+        assert.equal(await main.evaluate(el => el.clientWidth), before);
+      }
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       console.log('PASS statistics', width);
     }

@@ -1,3 +1,4 @@
+import { useViewPreference } from './viewPreference';
 import {List} from './Client';
 import { imagesIn } from '@/contracts/bubbles';
 import { useMemo, useState, useRef } from 'preact/hooks';
@@ -48,7 +49,7 @@ export default function Assets() {
   const heading = useRef<HTMLHeadingElement>(null);
   const refs = useMemo(() => references(state), [state]);
   const [query, search] = useState(''),
-    [filter, select] = useState(''),
+    [filter, select] = useViewPreference<string>('assets.filter', ['', 'used', 'unused'], ''),
     [page, go] = useState(0);
   const term = query.trim().toLowerCase();
   const ids = state.assets.filter(
@@ -60,7 +61,7 @@ export default function Assets() {
     <Card className="client-assets">
       <List title="素材分类" entries={['全部素材','已引用','未发现静态引用'].map((title,i)=>{
         const value=['','used','unused'][i];
-        return {title,icon:i?'Folder':'Images',active:filter===value,hint:state.assets.filter(id=>!i||refs.has(id)===(i===1)).length+' 张图片',run:()=>{select(value);go(0)}};
+        return {title,icon:i?'Folder':'Images',active:filter===value,hint:state.assets.filter(id=>!i||refs.has(id)===(i===1)).length+' 张图片',run:()=>{if (filter !== value) {select(value);go(0)}}};
       })}/>
       <div className='row'>
         <h2 ref={heading} tabIndex={-1}>

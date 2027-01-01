@@ -1,3 +1,5 @@
+import { Loading } from '@/components/ui/skeleton';
+import { viewRead } from '@/api/viewReads';
 import { Avatar } from '@/components/ui/avatar';
 import { admin } from '@/api/console';
 import { Input } from '@/components/ui/input';
@@ -82,17 +84,20 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
       ? { channel: true }
       : undefined;
   const scope = saved?.scope === 'direct' ? 'direct' : privateChat ? 'user' : route?.channel ? 'channel' : 'group';
-  const [formats, setFormats] = useState<import('alemonjs').PushFormats>();
+  const formatRead = viewRead(context.sessionId, ['push-formats', bot.Platform, bot.BotId, scope], () =>
+    admin<import('alemonjs').PushFormats>(context.sessionId, 'push', '', {
+      method: 'getPushCapabilities',
+      input: { platform: bot.Platform, botId: bot.BotId, scope }
+    }), 5000);
+  const cachedFormats = formatRead.cached();
+  const [formats, setFormats] = useState(cachedFormats?.supported ? cachedFormats : undefined);
   const [fault, setFault] = useState('');
   const [attempt, retry] = useState(0);
   useEffect(() => {
     let live = true;
-    setFormats(undefined);
+    setFormats(!attempt && cachedFormats?.supported ? cachedFormats : undefined);
     setFault('');
-    admin<import('alemonjs').PushFormats>(context.sessionId, 'push', '', {
-      method: 'getPushCapabilities',
-      input: { platform: bot.Platform, botId: bot.BotId, scope }
-    })
+    formatRead.load(attempt > 0)
       .then(f => {
         if (live) {
           if (f?.supported) setFormats(f);
@@ -186,10 +191,9 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
           <div className='message-settings'>
             <div className='stack'>
               {!formats ? (
-                <p role='status'>
-                  {fault || '正在查询推送能力…'}
-                  {fault && <Button onClick={() => retry(x => x + 1)}>重新查询</Button>}
-                </p>
+                fault ? <p role='alert'>
+                  {fault} <Button onClick={() => retry(x => x + 1)}>重新查询</Button>
+                </p> : <Loading variant="messages">正在查询推送能力…</Loading>
               ) : (
                 <>
                   <small className='block mb-2 push-limits' role='note'>

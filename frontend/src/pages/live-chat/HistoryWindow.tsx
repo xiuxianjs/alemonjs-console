@@ -1,3 +1,4 @@
+import { Loading } from '@/components/ui/skeleton';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Search, ListFilter } from 'lucide-preact';
 import { Input } from '@/components/ui/input';
@@ -14,6 +15,7 @@ export function HistoryWindow({initialKind='全部',address, name, sender, close
   const {sessionId} = useConsole();
   const [query, search] = useState('');
   const [needle, submit] = useState('');
+  const [author, submitAuthor] = useState(sender.trim());
   const [user, select] = useState(sender);
   const [direction, changeDirection]=useState('');
   const [until, endDate]=useState('');
@@ -40,9 +42,14 @@ export function HistoryWindow({initialKind='全部',address, name, sender, close
     return () => document.removeEventListener('keydown',key);
   },[]);
   useEffect(()=>{
-    const timer=setTimeout(()=>submit(query.trim()),250);
+    if (needle === query.trim() && author === user.trim()) return;
+    const timer=setTimeout(()=>{
+      submit(query.trim());
+      submitAuthor(user.trim());
+      page('');
+    },250);
     return ()=>clearTimeout(timer);
-  },[query]);
+  },[query, user, needle, author]);
   useEffect(()=>{
     if (!before) {
       show([]);
@@ -55,7 +62,7 @@ export function HistoryWindow({initialKind='全部',address, name, sender, close
     const start = date ? new Date(date+'T00:00:00').getTime() : 0;
     const end = until ? new Date(until+'T00:00:00') : new Date(start);
     end.setDate(end.getDate()+1);
-    const params = new URLSearchParams({kind:'chat', address, before:before || (date || until ? String(+end)+'-'+'0'.repeat(64) : ''), q:needle,sender:user.trim(),direction,category:kind==='全部'?'':kind});
+    const params = new URLSearchParams({kind:'chat', address, before:before || (date || until ? String(+end)+'-'+'0'.repeat(64) : ''), q:needle,sender:author,direction,category:kind==='全部'?'':kind});
     void fetch('./api/contacts?'+params, {
       headers: {'X-Panel-Session':sessionId},
       signal: AbortSignal.any([controller.signal,AbortSignal.timeout(14000)])
@@ -72,7 +79,7 @@ export function HistoryWindow({initialKind='全部',address, name, sender, close
     }).catch(e=>{ if(!controller.signal.aborted) report(String(e)); })
     .finally(()=>{ if(!controller.signal.aborted) wait(false); });
     return ()=>controller.abort();
-  },[address,sessionId,needle,user,date,until,direction,kind,before,tick]);
+  },[address,sessionId,needle,author,date,until,direction,kind,before,tick]);
   const latest = new Date();
   const today = new Date(latest.getTime()-latest.getTimezoneOffset()*60000).toISOString().slice(0,10);
   return <DialogSurface className="qq-float qq-history console-panel" close={close} aria-label="消息记录">
@@ -81,22 +88,22 @@ export function HistoryWindow({initialKind='全部',address, name, sender, close
     </PanelHeader>
     <label className="chat-search"><Search size={15} />
       <Input ref={input} type="search" placeholder="搜索聊天记录" aria-label="搜索聊天记录" maxLength={128} value={query}
-        onInput={e=>{search(e.currentTarget.value); page('');}}/>
+        onInput={e=>{search(e.currentTarget.value);}}/>
     </label>
     <div className="history-tabs">
       {tabs.map(key=><Button variant="ghost" key={key} aria-pressed={kind===key} onClick={()=>{tab(key);page('')}}>{key}</Button>)}
       <Button variant="ghost" aria-pressed={filters} aria-expanded={filters} onClick={()=>expand(!filters)}>筛选<ListFilter size={14}/></Button>
     </div>
     {filters && <div className="history-conditions">
-      <Input type="search" placeholder="发言人 ID" aria-label="发言人 ID" maxLength={256} value={user} onInput={e=>{select(e.currentTarget.value);page('')}}/>
+      <Input type="search" placeholder="发言人 ID" aria-label="发言人 ID" maxLength={256} value={user} onInput={e=>{select(e.currentTarget.value)}}/>
       <Input type="date" value={date} aria-label="记录日期" title="开始日期，单独选择时查询当天" max={until || today} onInput={e=>{choose(e.currentTarget.value);page('')}}/>
       <Input type="date" aria-label="截止日期" title="截止日期" min={date} max={today} value={until} onInput={e=>{endDate(e.currentTarget.value);page('')}}/>
       <select aria-label="消息方向" value={direction} onChange={e=>{changeDirection(e.currentTarget.value);page('')}}>
         <option value="">全部来源</option><option value="mine">机器人发送</option><option value="others">用户发送</option>
       </select>
-      <Button variant="ghost" onClick={()=>{select('');choose('');endDate('');changeDirection('');page('')}}>重置</Button>
+      <Button variant="ghost" onClick={()=>{select('');submitAuthor('');choose('');endDate('');changeDirection('');page('')}}>重置</Button>
     </div>}
-    <div className="history-results" ref={results}>
+    <div className="history-results" ref={results} aria-busy={busy}>
       {items.map((item,i)=>{
         const stamp = new Date(item.at);
         const name=item.mine?'我':item.name || item.sender;
@@ -117,7 +124,7 @@ export function HistoryWindow({initialKind='全部',address, name, sender, close
           </article>
         </div>;
       })}
-      {busy && <p>查询中…</p>}
+      {busy && !items.length && <Loading variant="messages">正在查询记录…</Loading>}
       {!busy && error && <p role="alert">{error} <Button onClick={()=>retry(i=>i+1)}>重试</Button></p>}
       {!busy && !error && !items.length && <p>{more ? '本页未找到匹配项，可继续查看更早消息' : '未找到匹配的消息'}</p>}
       {more && !error && <Button variant="ghost" disabled={busy} onClick={()=>page(more)}>继续查找更早消息</Button>}

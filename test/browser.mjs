@@ -189,9 +189,42 @@ async function verify(page, password, screenshot, entryUrl) {
   await page.waitForFunction(() => document.querySelector('input[placeholder="搜索名称或 ID"]')?.value === '测试群');
   await searchGroup.fill('');
   await page.goForward();
+  await sections.getByText('处置记录', { exact: true }).waitFor();
+  let capabilityReads = 0;
+  const countChecks = request => {
+    if (request.url().endsWith('/getGroupCapabilities')) capabilityReads++;
+  };
+  page.on('request', countChecks);
   await manage('处置记录');
-  await page.getByLabel('筛选记录状态').waitFor();
+  const recordState = page.getByLabel('筛选记录状态');
+  await recordState.selectOption('confirmed');
+  const recordControl = await recordState.elementHandle();
+  await manage('处置记录');
+  assert.equal(await recordState.inputValue(), 'confirmed');
+  assert.ok(await recordControl.evaluate(el => el.isConnected));
   await manage('群管理设置');
+  const saveGroup = page.getByRole('button', { name: '保存分群配置', exact: true });
+  const saveNode = await saveGroup.elementHandle();
+  assert.equal(capabilityReads, 0);
+  let resumeRules;
+  const pausedRules = new Promise(resolve => { resumeRules = resolve; });
+  await page.route('**/api/groups/getGroupRules', async route => {
+    await pausedRules;
+    await route.continue();
+  }, { times: 1 });
+  const waiting = page.waitForRequest('**/api/groups/getGroupRules');
+  const rulesDone = page.waitForResponse('**/api/groups/getGroupRules');
+  await manage('刷新本群');
+  await waiting;
+  try {
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(el => el.textContent === '刷新本群' && el.disabled));
+    assert.ok(await saveNode.evaluate(el => el.isConnected));
+  } finally {
+    resumeRules();
+  }
+  await rulesDone;
+  assert.equal(capabilityReads, 1);
+  page.off('request', countChecks);
   await page.getByRole("button",{name:"群聊互动",exact:true}).click();
   await text("启用本群互动与发言统计").click();
   for(const name of ['/柠檬互动 · 本群菜单','/柠檬活跃榜 · 持续参与','/柠檬我的群名片 · 个人足迹','/柠檬群年度报告 · 全群回顾','/柠檬我的年度报告 · 本人回顾'])await text(name).click();
@@ -1001,8 +1034,10 @@ async function verify(page, password, screenshot, entryUrl) {
   await page.getByRole('button',{name:'关闭搜索',exact:true}).click();
   await page.getByRole('button',{name:'引用为文字',exact:true}).first().click();
   assert.match(await composer.inputValue(),/测试成员/);
+  const roomListNode = await page.locator('.chat-rooms').elementHandle();
   await side.getByText('会话好友',{exact:true}).click();
   assert.equal(await composer.inputValue(),'');
+  assert.ok(await roomListNode.evaluate(node => node.isConnected), '切换会话应保留列表节点');
   await side.getByText('会话群聊',{exact:true}).click();
   assert.match(await composer.inputValue(),/测试成员/);
   await composer.fill('');

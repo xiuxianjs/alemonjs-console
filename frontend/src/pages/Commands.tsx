@@ -1,3 +1,4 @@
+import { useViewPreference } from './viewPreference';
 import { CopyReply, PasteReply, draftImport, DraftBackup } from './SingleReply';
 import { GroupDiagnosis } from './GroupDiagnosis';
 import { ReplyWarnings } from './ReplyWarnings';
@@ -200,12 +201,17 @@ function Editor({ index, close }: { index: number; close: () => void }) {
   );
 }
 
-export default function Commands({ initialFilter = 'all' }: { initialFilter?: string }) {
+export default function Commands({ initialFilter }: { initialFilter?: string }) {
   const ask = useConfirm();
   const { state, save, busy } = useConsole();
   const [editing, edit] = useState<number | null>(null);
   const [query, search] = useState('');
-  const [filter, filterBy] = useState(initialFilter);
+  const [savedFilter, saveFilter] = useViewPreference<string>('commands.filter', ['all','enabled','disabled'], 'all');
+  const [filter, updateFilter] = useState(initialFilter || savedFilter);
+  function filterBy(next: string) {
+    updateFilter(next);
+    saveFilter(next);
+  }
   const matches = (s: string) => s.toLowerCase().includes(query.trim().toLowerCase());
   const rules = state.rules
     .map((rule, i) => ({ rule, i }))

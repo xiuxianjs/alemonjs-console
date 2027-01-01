@@ -1,6 +1,7 @@
+import { Loading } from '@/components/ui/skeleton';
+import {readBots, readProfile, recentOverview, savedAccounts} from '@/api/viewReads';
 import {BotAvatar, useAccount} from './Client';
 import { ChevronDown, RefreshCw } from 'lucide-preact';
-import { admin } from '@/api/console';
 import { Avatar } from '@/components/ui/avatar';
 import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { Card } from '@/components/ui/card';
@@ -22,6 +23,7 @@ export default function Recent({ allow, initial }: { initial?: {key:string;room:
   const [roomFilter, setRoomFilter] = useState('all');
   const [categories, expandCategories] = useState(false);
   const [accountRevision, updateAccounts] = useState(0);
+  const firstRead = useRef(true);
   const shouldOpen = useRef(!initial);
   const kind = 'recent';
   const { sessionId, can } = useConsole();
@@ -58,11 +60,11 @@ export default function Recent({ allow, initial }: { initial?: {key:string;room:
     let alive = true;
     warnAccount('');
     void Promise.allSettled([
-      admin<Bot[]>(sessionId, 'social', '', { op: 'bots', refresh: true }),
-      contacts<{ platform: string; botId: string }[]>(sessionId, 'accounts')
+      readBots(sessionId, accountRevision > 0),
+      savedAccounts(sessionId, accountRevision > 0)
     ]).then(([live, saved]) => {
       if (!alive) return;
-      const all = live.status === 'fulfilled' ? [...live.value] : [];
+      const all: Bot[] = live.status === 'fulfilled' ? [...live.value] : [];
       if (saved.status === 'fulfilled')
         for (const a of saved.value) {
           if (!all.some(b => b.Platform === a.platform && String(b.BotId) === a.botId))
@@ -103,7 +105,10 @@ export default function Recent({ allow, initial }: { initial?: {key:string;room:
           const scanAll=roomFilter==='unread' || !!matchAlias;
           const batch=scanAll ? 150 : Math.min(150,(page+1)*30);
           const fetchPage=(index:number)=>contacts<Snapshot>(sessionId,kind,bot,false,matchAlias?'':query,index*batch/30,'',false,chatAccess,scope,batch);
-          const snapshot = await fetchPage(0);
+          const reuse = firstRead.current && !version && !accountRevision && !query && !page && roomFilter === 'all';
+          firstRead.current = false;
+          const first = await (reuse && bot ? recentOverview(sessionId, bot, chatAccess, true) : fetchPage(0));
+          const snapshot = { ...first, items: [...first.items] };
           const end=Math.ceil(snapshot.total/batch);
           const pages=scanAll ? end : Math.min(Math.ceil((page+1)*30/batch),end);
           const needed=new Set<string>(!query && !scope ? pinned : []);
@@ -177,7 +182,7 @@ export default function Recent({ allow, initial }: { initial?: {key:string;room:
   useEffect(()=>{
     let current=true;
     identify(undefined);
-    if(bot && !offline) void admin<{name?:string;avatar?:string}[]>(sessionId,'social','',{op:'bots',bot:key,profile:true})
+    if(bot && !offline) void readProfile(sessionId, key, accountRevision > 0)
       .then(rows=>{if(current) identify(rows[0]);}).catch(()=>{});
     return ()=>{current=false;};
   },[sessionId,key,offline,accountRevision]);
@@ -273,16 +278,17 @@ export default function Recent({ allow, initial }: { initial?: {key:string;room:
       {deliveryStatus && <p className="qq-directory-status" role="status">{deliveryStatus}
         <button type="button" aria-label="关闭发送提示" onClick={()=>reportDelivery('')}>×</button>
       </p>}
+      {!bot && loading && <Loading>正在读取账号…</Loading>}
       {!bot && !loading && <Empty>暂无账号，请连接机器人。</Empty>}
       {directory && (room && chatAccess && data ?
-        <ChatShell key={JSON.stringify([key, room.scope, room.id, room.destination])}
+        <ChatShell key={JSON.stringify([sessionId,key])}
           {...directory} room={room} rail={rail} choose={enter} back={leave}
           compose={()=>delivery.sendRecent(room)} />
         : <div className="qq-live-shell" data-rail="true">
           <RoomList key={key} {...directory} {...rail} sending={busy} switchRoom={enter}/>
           <section className="qq-welcome">
             <Avatar name={bot?.Platform || '机器人'} />
-            <h3>{loading ? '正在读取会话…' : data?.items.length ? '选择左侧会话' : '暂无会话'}</h3>
+            <h3>{loading && !data ? '正在读取会话…' : data?.items.length ? '选择左侧会话' : '暂无会话'}</h3>
             <small>{chatAccess ? '通过搜索查找联系人或群聊' : '选择会话查看详情'}</small>
           </section>
         </div>)}

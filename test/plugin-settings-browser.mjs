@@ -26,6 +26,10 @@ try {
     const sections = page.locator('.client-slot');
     await sections.getByRole('button',{name:/通讯录同步/}).click();
     await interval.fill('59');
+    await page.locator('.client-head summary').click();
+    await button('消息记录设置').click();
+    await recent.waitFor();
+    assert.equal(await interval.inputValue(), '59');
     await sections.getByRole('button',{name:/基础配置/}).click();
     await button('保存配置 · 1').click();
     await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-invalid')==='true');

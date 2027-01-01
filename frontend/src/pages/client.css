@@ -376,6 +376,7 @@
   .shell.client:has(> nav[data-state='expanded']) {
     --rail-width: 192px;
   }
+  .shell.client[data-pane='reserved'],
   .shell.client:has(.client-slot:not(:empty)) {
     --pane-width: var(--list);
   }
@@ -429,36 +430,6 @@
     inset: 0;
     opacity: 0;
     overflow: hidden;
-  }
-  .client [data-route='0'] {
-    order: 0;
-  }
-  .client [data-route='5'] {
-    order: 1;
-  }
-  .client [data-route='8'] {
-    order: 2;
-  }
-  .client [data-route='1'] {
-    order: 3;
-  }
-  .client [data-route='4'] {
-    order: 4;
-  }
-  .client [data-route='6'] {
-    order: 5;
-  }
-  .client [data-route='12'] {
-    order: 6;
-  }
-  .client [data-route='2'] {
-    order: 7;
-  }
-  .client [data-route='3'] {
-    order: 8;
-  }
-  .client [data-route='7'] {
-    order: 9;
   }
   .client [data-route='13'] {
     order: 10;

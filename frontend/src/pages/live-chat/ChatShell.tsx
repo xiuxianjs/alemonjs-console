@@ -1,3 +1,5 @@
+import { invalidateRoomPreview } from '@/api/viewReads';
+import { Loading } from '@/components/ui/skeleton';
 import { identity, preferences, readMarks, mutedRooms, aliases, pinnedRooms, stars, draftCache, positions } from './roomState';
 import { ReachInfo } from '../Delivery';
 import { lazy, Suspense } from 'preact/compat';
@@ -119,9 +121,13 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
     const region=scroll.current;
     if (!region) return;
     const active=region.querySelector<HTMLElement>('.chat-room[aria-pressed="true"]');
-    if (active) region.scrollTop=Math.max(0,active.parentElement!.offsetTop-region.clientHeight/2+active.offsetHeight/2);
-    else region.scrollTop=0;
-  },[roomFilter,query,room?.id]);
+    if (!active) region.scrollTop=0;
+    else {
+      const bounds=region.getBoundingClientRect(), row=active.getBoundingClientRect();
+      if (row.top < bounds.top) region.scrollTop += row.top - bounds.top;
+      else if (row.bottom > bounds.bottom) region.scrollTop += row.bottom - bounds.bottom;
+    }
+  },[roomFilter,query,room && identity(room)]);
   const [found, results] = useState<Row[]>([]);
   const [lookupError, lookupFailed] = useState('');
   const [lookupBusy, looking] = useState(false);
@@ -336,7 +342,8 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
               </div>
             );
           })}
-          {!list.length && <p className="p-3 text-sm text-muted-foreground">{loading?'正在读取会话…':roomFilter==='unread'?'暂无未读会话':match?'没有匹配的会话':'暂无会话'}</p>}
+          {!list.length && loading && <Loading>正在读取会话…</Loading>}
+          {!list.length && !loading && <p className="p-3 text-sm text-muted-foreground">{roomFilter==='unread'?'暂无未读会话':match?'没有匹配的会话':'暂无会话'}</p>}
           {roomFilter!=='unread' && (page+1)*30<total && <Button className="w-full" variant="ghost" disabled={loading} onClick={()=>changePage(page+1)}>{loading?'加载中…':'加载更多会话'}</Button>}
           {partial && <small>仅显示已同步的会话</small>}
         </div>
@@ -363,7 +370,39 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
   );
 }
 
-export function ChatShell({ rail, room, bot, rows, previews, page, total, changePage, choose, back, compose, offline, enabled }: Props) {
+// The list belongs to the account. Only the conversation owns message history,
+// attachments and its draft guard; switching conversations must not remount the list.
+export function ChatShell(props: Props) {
+  const {sessionId} = useConsole();
+  const { bot, room, rail, rows, previews, page, total, changePage, offline, enabled, compose } = props;
+  const [compact, setCompact] = useState(() => preferences.get(sessionId)?.compact ?? false);
+  const [sending, wait] = useState(false);
+  const [railVisible, displayRail] = useState(false);
+  const [, invalidate] = useState(0);
+  const syncFlags = () => invalidate(n => n + 1);
+  const switchRef = useRef<(row: Row) => void>(() => {});
+  return (
+    <div className={compact ? "qq-live-shell chat-compact" : "qq-live-shell"} data-rail={railVisible}>
+      <RoomList hiddenThread={railVisible} syncFlags={syncFlags} switchRoom={row => switchRef.current(row)}
+        {...{bot,room,rows,previews,page,total,changePage,offline,enabled,sending,compose}} {...rail}/>
+      <Conversation key={identity(room)} {...props} {...{compact,setCompact,sending,wait,railVisible,displayRail,syncFlags,switchRef}} />
+    </div>
+  );
+}
+
+type ConversationProps = Props & {
+  compact: boolean;
+  setCompact: (next: boolean) => void;
+  sending: boolean;
+  wait: (next: boolean) => void;
+  railVisible: boolean;
+  displayRail: (next: boolean) => void;
+  syncFlags: () => void;
+  switchRef: {current: (row: Row) => void};
+};
+
+function Conversation({ rail, room, bot, rows, total, choose, back, compose, offline, enabled,
+  compact, setCompact, sending, wait, railVisible, displayRail, syncFlags, switchRef }: ConversationProps) {
   const { sessionId, can } = useConsole();
   const [messages, setMessages] = useState<Message[]>([]);
   const [more, setMore] = useState(false);
@@ -380,7 +419,7 @@ export function ChatShell({ rail, room, bot, rows, previews, page, total, change
 
   const currentHeader = useRef<HTMLDivElement>(null);
   const [album, openAlbum] = useState(false);
-  const [compact, setCompact] = useState(() => preferences.get(sessionId)?.compact ?? false);
+
   const [ctrlSend, changeShortcut] = useState(() => preferences.get(sessionId)?.ctrlSend ?? false);
   useEffect(() => {
     preferences.set(sessionId,{compact,ctrlSend});
@@ -401,9 +440,9 @@ export function ChatShell({ rail, room, bot, rows, previews, page, total, change
   const [memberPicker, pick] = useState(false);
   const [memberQuery, searchMembers] = useState('');
 
-  const [muted, mute] = useState(mutedRooms.has(roomId));
+  const muted = mutedRooms.has(roomId);
   const [alias, renameLocal] = useState(aliases.get(roomId) || '');
-  const [pinned, pin] = useState(pinnedRooms.has(roomId));
+  const pinned = pinnedRooms.has(roomId);
   const [favorites, setFavorites] = useState(() => stars.get(roomId) || new Set<string>());
   const [savedOnly, showSaved] = useState(false);
   const [image, setImage] = useState('');
@@ -451,7 +490,7 @@ export function ChatShell({ rail, room, bot, rows, previews, page, total, change
     requestAnimationFrame(() => editor.current?.focus());
   };
   const [metadata, showMetadata] = useState(false);
-  const [railVisible, displayRail] = useState(false);
+
   const returningFromList = useRef(false);
   useLayoutEffect(() => {
     const header = currentHeader.current;
@@ -473,6 +512,7 @@ export function ChatShell({ rail, room, bot, rows, previews, page, total, change
       });
     }
   }, [railVisible]);
+  useLayoutEffect(() => { switchRef.current = switchRoom; });
   const switchRoom = (row: Row) => {
     if (sending) return;
     if (identity(room) === identity(row)) {
@@ -480,8 +520,9 @@ export function ChatShell({ rail, room, bot, rows, previews, page, total, change
       else currentHeader.current?.querySelector<HTMLElement>('.chat-title')?.focus({ preventScroll: true });
       return;
     }
-    if (image) void guard(() => choose(row))();
-    else choose(row);
+    const open = () => { displayRail(false); choose(row); };
+    if (image) void guard(open)();
+    else open();
   };
   useEffect(()=>{
     if(!railVisible && !searching && !savedOnly && stick.current && newest.current && !document.hidden)
@@ -519,7 +560,7 @@ export function ChatShell({ rail, room, bot, rows, previews, page, total, change
     document.addEventListener('keydown',keydown);
     return () => document.removeEventListener('keydown',keydown);
   },[searchOpen,savedOnly,toolsOpen]);
-  const [sending, wait] = useState(false);
+
   const [receipt, inform] = useState('');
   const guard = useDraft(!!text || !!image || !!mention || sending);
   const log = useRef<HTMLDivElement>(null);
@@ -585,7 +626,7 @@ export function ChatShell({ rail, room, bot, rows, previews, page, total, change
   function togglePin() {
     if (pinned) pinnedRooms.delete(roomId);
     else pinnedRooms.add(roomId);
-    pin(!pinned);
+    syncFlags();
   }
   const visibleMessages = savedOnly ? messages.filter(item => favorites.has(item.key)) : messages;
   function jump(item:Message) {
@@ -719,8 +760,6 @@ export function ChatShell({ rail, room, bot, rows, previews, page, total, change
     }
   }
   return (
-    <div className={compact ? "qq-live-shell chat-compact" : "qq-live-shell"} data-rail={railVisible}>
-      <RoomList hiddenThread={railVisible} syncFlags={()=>{pin(pinnedRooms.has(roomId));mute(mutedRooms.has(roomId));}} {...{bot,room,rows,previews,page,total,changePage,offline,enabled,sending,switchRoom,compose}} {...rail}/>
       <section className="chat-thread">
         <header ref={currentHeader} className="chat-heading">
           <Button variant="ghost" disabled={sending} onClick={()=>displayRail(true)} aria-label="返回会话列表"><ArrowLeft /><span>返回会话列表</span></Button>
@@ -761,9 +800,9 @@ export function ChatShell({ rail, room, bot, rows, previews, page, total, change
           </div>
           {!photos.length && <small>可加载更早消息后再查看，也可以在聊天记录中搜索。</small>}
         </Dialog>}
-        {allowManagement && management !== undefined && <Suspense fallback={<p role="status">正在加载群管理…</p>}>
+        {allowManagement && management !== undefined && <Suspense fallback={<Loading>正在加载群管理…</Loading>}>
           <GroupConsole initialGroup={{platform:bot.Platform,botId:String(bot.BotId),groupId:room.id}}
-            initialTab={management.tab} initialUser={management.user} chatClose={()=>manage(undefined)} />
+            initialTab={management.tab} initialUser={management.user} chatClose={()=>{ invalidateRoomPreview(sessionId,bot.key,room.id); manage(undefined); }} />
         </Suspense>}
         {(details || card) && <RoomPanel updateCount={updateCount} manageProfile={allowManagement ? ()=>openManagement(9) : undefined}
           hasDraft={!!text || !!image || !!mention || sending} onLeave={back} bot={bot} room={room} compact={card}
@@ -788,7 +827,7 @@ export function ChatShell({ rail, room, bot, rows, previews, page, total, change
             const checked = e.currentTarget.checked;
             if (checked) mutedRooms.add(roomId);
             else mutedRooms.delete(roomId);
-            mute(checked);
+            syncFlags();
           }}/></label>
           <label className="qq-room-alias">会话备注
             <input value={alias} placeholder={room.name || room.id} maxLength={48} onInput={e=>{
@@ -796,6 +835,7 @@ export function ChatShell({ rail, room, bot, rows, previews, page, total, change
               renameLocal(next);
               if (next.trim()) aliases.set(roomId,next.trim());
               else aliases.delete(roomId);
+              syncFlags();
             }}/>
           </label>
           <small>备注与免打扰仅在本次网页会话生效。免打扰隐藏提醒，后台继续记录。收藏随原消息过期。</small>
@@ -850,7 +890,7 @@ export function ChatShell({ rail, room, bot, rows, previews, page, total, change
             stick.current = false;
             paginate(cursor);
           }}>查看更早消息</Button>}
-          {loading && <p>正在读取消息…</p>}
+          {loading && !messages.length && <Loading variant="messages">正在读取消息…</Loading>}
           {error && <p role="alert">{error}</p>}
           {!loading && !error && !messages.length && <p className="text-center text-muted-foreground">{searching ? more ? '本页未找到匹配项，可继续查看更早消息' : '未找到匹配的消息' : '近 30 天暂无消息记录'}</p>}
           {visibleMessages.map((event,index) => <QQ9Message key={event.key} event={event} previous={visibleMessages[index-1]}
@@ -870,7 +910,6 @@ export function ChatShell({ rail, room, bot, rows, previews, page, total, change
           <p className="p-3 text-sm text-muted-foreground">{offline ? '机器人离线' : room.reach?.blockedReason || '当前会话仅供查看'}</p>}
         {preview && <Dialog title="查看图片" close={() => inspect('')}><div className="chat-preview"><Picture id={preview} /></div></Dialog>}
       </section>
-    </div>
   );
 }
 

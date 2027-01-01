@@ -1,3 +1,5 @@
+import { readBots, readProfile, recentOverview, viewRead } from '@/api/viewReads';
+import { Loading } from '@/components/ui/skeleton';
 import { createContext, type ComponentChildren } from 'preact';
 import { createPortal } from 'preact/compat';
 import { useContext, useEffect, useState } from 'preact/hooks';
@@ -26,7 +28,7 @@ import {
   ArrowRight
 } from 'lucide-preact';
 import { admin } from '@/api/console';
-import { contacts, type Bot as Account, type Snapshot, type Row } from '@/api/contacts';
+import { type Bot as Account, type Snapshot, type Row } from '@/api/contacts';
 import { Avatar } from '@/components/ui/avatar';
 import { useConsole } from './shared';
 import type { messageStats } from '../../../src/features/statistics/messages';
@@ -169,7 +171,7 @@ export function ClientHeader({
       return;
     }
     let active = true;
-    void admin<Account[]>(sessionId, 'social', '', { op: 'bots' })
+    void readBots(sessionId)
       .then(rows => {
         if (!active) return;
         load(rows);
@@ -184,7 +186,7 @@ export function ClientHeader({
     let active = true;
     set(undefined);
     if (bot && !bot.routingBlocked && ['ready', 'observed'].includes(bot.state))
-      void admin<{ name?: string; avatar?: string }[]>(sessionId, 'social', '', { op: 'bots', bot: bot.key, profile: true })
+      void readProfile(sessionId, bot.key)
         .then(rows => {
           if (active) set(rows[0]);
         })
@@ -192,7 +194,7 @@ export function ClientHeader({
     return () => {
       active = false;
     };
-  }, [bot, sessionId]);
+  }, [bot?.key, bot?.state, bot?.routingBlocked, sessionId]);
   return (
     <>
       <div className='client-head'>
@@ -231,8 +233,8 @@ export function ClientHeader({
               </button>
             ))}
             {allowed(5) && <button onClick={() => go(5)}>打开聊天室</button>}
-            {allowed(13) && <button onClick={() => go(13)}>消息记录设置</button>}
-            <button onClick={() => go(0)}>运行状态</button>
+            {allowed(13) && <button onClick={() => go(13,'records')}>消息记录设置</button>}
+            {can('view.runtime') && <button onClick={() => go(0,'runtime')}>运行状态</button>}
           </div>
         </details>
       </div>
@@ -265,17 +267,7 @@ export function OverviewList({
     const pair = accountParts(account);
     if (!pair) return;
     const [Platform, BotId] = pair;
-    void contacts<Snapshot>(
-      sessionId,
-      'recent',
-      { Platform, BotId, key: account, state: '', features: [] },
-      false,
-      '',
-      0,
-      '',
-      false,
-      can('view.chat')
-    )
+    void recentOverview(sessionId, { Platform, BotId, key: account, state: '', features: [] }, can('view.chat'))
       .then(r => {
         if (active) set(r);
       })
@@ -302,7 +294,7 @@ export function OverviewList({
               x => x.scope === row.scope && x.id === row.id && JSON.stringify(x.destination) === JSON.stringify(row.destination)
             );
             return (
-              <button className='client-entry' onClick={() => open(row)}>
+              <button key={JSON.stringify([row.scope,row.id,row.destination])} className='client-entry' onClick={() => open(row)}>
                 <Avatar name={row.name || row.id} groupId={row.scope === 'group' ? row.id : undefined} />
                 <span>
                   {row.name || row.id}
@@ -312,7 +304,8 @@ export function OverviewList({
             );
           })}
           {query && !matches.length && <p>没有匹配的会话</p>}
-          {(error || !recent?.items.length) && (
+          {!recent && account && !error && <Loading>正在读取最近会话…</Loading>}
+          {(error || !account || recent && !recent.items.length) && (
             <button className='client-entry' onClick={() => go(5)}>
               {error ? '读取失败 · ' : ''}打开聊天室 <ArrowRight size={15} />
             </button>
@@ -325,8 +318,10 @@ export function OverviewList({
 export function Trend({ account, go }: { account: string; go: Nav }) {
   const { sessionId } = useConsole();
   const [data, set] = useState<Awaited<ReturnType<typeof messageStats>>>();
+  const [failed, fail] = useState(false);
   useEffect(() => {
     let live = true;
+    fail(false);
     set(undefined);
     if (!account) return;
     const pair = accountParts(account);
@@ -334,21 +329,24 @@ export function Trend({ account, go }: { account: string; go: Nav }) {
     const [platform, botId] = pair;
     const day = 86400000,
       now = Date.now();
-    void admin<Awaited<ReturnType<typeof messageStats>>>(sessionId, 'statistics', '', {
+    void viewRead(sessionId, ['stats', platform, botId, '', Math.floor(now / day) - 6], () => admin<Awaited<ReturnType<typeof messageStats>>>(sessionId, 'statistics', '', {
       platform,
       botId,
       from: (Math.floor(now / day) - 6) * day,
       until: now + 1
-    })
+    })).load()
       .then(x => {
         if (live) set(x);
       })
-      .catch(() => {});
+      .catch(() => { if (live) fail(true); });
     return () => {
       live = false;
     };
   }, [sessionId, account]);
-  if (!data?.trend.length) return null;
+  if (!data?.trend.length) return <div className="client-trend">
+    <h3>消息趋势</h3>
+    {failed ? <p>趋势读取失败</p> : !account || data ? <p>暂无统计数据</p> : <Loading variant="chart">正在读取消息趋势…</Loading>}
+  </div>;
   const peak = Math.max(1, ...data.trend.map(t => t.messages));
   const pts = data.trend.map((t, i) => [(i * 700) / Math.max(1, data.trend.length - 1), 94 - (t.messages * 84) / peak].join(',')).join(' ');
   return (

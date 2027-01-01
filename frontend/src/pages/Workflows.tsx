@@ -640,8 +640,8 @@ export default function Workflows({initialId}: {initialId?:string}) {
         <div className="flow-tabs">
           <button aria-pressed={!runs} onClick={returnToPreview}>编辑流程</button>
           <Allowed action="flow-history">
-            <button aria-pressed={!!runs&&!archive} disabled={loading} onClick={()=>run(true)}>运行记录</button>
-            <button aria-pressed={!!archive} disabled={loading} onClick={()=>run(true,1,'',true)}>历史归档</button>
+            <button aria-pressed={!!runs&&!archive} disabled={loading} onClick={()=>{ if (!runs || archive) void run(true); }}>运行记录</button>
+            <button aria-pressed={!!archive} disabled={loading} onClick={()=>{ if (!archive?.all) void run(true,1,'',true); }}>历史归档</button>
           </Allowed>
         </div>
         <div>
@@ -722,7 +722,7 @@ export default function Workflows({initialId}: {initialId?:string}) {
             <div className='row'>
               <h2>{runs?'执行详情':'运行检查'}</h2>
               <Allowed action='flow-history'>
-                <Button disabled={loading} onClick={() => run(true)}>
+                <Button disabled={loading} onClick={() => { if (!runs || archive) void run(true); }}>
                   执行记录
                 </Button>
                 <Button disabled={loading} onClick={() => run(true, 1, '', true)}>
@@ -732,7 +732,10 @@ export default function Workflows({initialId}: {initialId?:string}) {
             </div>
             {runs ? (
               <>
-                {can('flow-preview') && <Button onClick={returnToPreview}>← 返回模拟</Button>}
+                <div className="actions">
+                  {can('flow-preview') && <Button onClick={returnToPreview}>← 返回模拟</Button>}
+                  <Button disabled={loading} onClick={() => archive ? run(true, archive.page, archive.filter, archive.all) : run(true)}>刷新记录</Button>
+                </div>
                 {archive ? (
                   <>
                     <div className='row'>

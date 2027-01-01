@@ -1,3 +1,5 @@
+import { Loading } from '@/components/ui/skeleton';
+import { useViewPreference } from './viewPreference';
 import { List, useAccount } from './Client';
 import { Avatar } from '@/components/ui/avatar';
 import { ChevronRight, Settings, Users, Send } from 'lucide-preact';
@@ -135,7 +137,7 @@ function PluginAccess({ draft, update }: { draft: Draft; update: (patch: Partial
   );
 }
 const sections = ['会话与统计', '基础配置', '通讯录同步', '插件授权'];
-export default function PluginSettings() {
+export default function PluginSettings({recordRequest = 0}: {recordRequest?: number}) {
   const { sessionId } = useConsole();
   const ask = useConfirm();
   const [saved, setSaved] = useState<Snapshot>();
@@ -270,9 +272,20 @@ export default function PluginSettings() {
     if (!conflict) fail('');
   }
   const { account, setAccount, bots } = useAccount();
-  const [section, changeSection] = useState(1);
+  const [section, changeSection] = useViewPreference<number>('settings.section', [0,1,2,3], 1);
+  const fields = useRef<HTMLFieldSetElement>(null);
+  const openedRequest = useRef(0);
+  useEffect(() => {
+    if (!recordRequest || !draft || openedRequest.current === recordRequest) return;
+    openedRequest.current = recordRequest;
+    openSection(0);
+  }, [recordRequest, !!draft]);
   function openSection(index: number) {
     changeSection(index);
+    if (matchMedia('(max-width: 960px)').matches) {
+      fields.current?.children.item(index)?.scrollIntoView({block: 'start'});
+      return;
+    }
     interval.current?.closest('main')?.scrollTo(0, 0);
   }
   return (
@@ -321,8 +334,9 @@ export default function PluginSettings() {
         {error && <p role='alert'>{error}</p>}
         {(busy || message) && <p role='status'>{busy ? '正在处理配置…' : message}</p>}
       </Card>
+      {!draft && busy && <Loading variant="page">正在读取插件配置…</Loading>}
       {draft && (
-        <fieldset disabled={busy} className='grid min-w-0 gap-4 lg:grid-cols-2'>
+        <fieldset ref={fields} disabled={busy} className='grid min-w-0 gap-4 lg:grid-cols-2'>
           <Card className='stack min-w-0'>
             <h3>会话与统计</h3>
             {flags.map(([k, title, hint]) => (

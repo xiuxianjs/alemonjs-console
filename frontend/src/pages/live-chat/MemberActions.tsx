@@ -1,3 +1,4 @@
+import { invalidateRoomPreview } from '@/api/viewReads';
 import { useRef, useState } from 'preact/hooks';
 import { admin } from '@/api/console';
 import type { Bot, Row } from '@/api/contacts';
@@ -38,6 +39,7 @@ export function MemberActions({room, bot, user, name, role}: Props) {
       if (!confirmed) return;
       report('');
       await admin(sessionId, 'social', '', {bot:bot.key, op, group:room.id, id:user, user, value, confirm:true});
+      invalidateRoomPreview(sessionId, bot.key, room.id);
       finish(true);
       report(label + '已提交，请刷新成员列表核对。');
     } catch (error) {

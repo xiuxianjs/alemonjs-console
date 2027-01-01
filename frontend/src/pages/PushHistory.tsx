@@ -1,3 +1,4 @@
+import { Loading } from '@/components/ui/skeleton';
 import {List} from './Client';
 import Social from './Social';
 import { Dialog } from './shared';
@@ -53,11 +54,13 @@ export function pushNotice(r: Pick<PushRecord, 'state'> | undefined) {
 }
 export default function PushHistory({ back, destination }: { back: () => void; destination: string }) {
   const { sessionId, can } = useConsole();
+  const submitted = useRef(false);
   const [creating, create] = useState(false);
   const [kind, changeKind] = useState(can('view.friends') ? 'friends' : 'groups');
   const ask = useConfirm();
   const heading = useRef<HTMLHeadingElement>(null);
   const focusResults = useRef(false);
+  const manualRefresh = useRef(false);
   const review = useRef<{ abort: AbortController; version: string }>();
   const versionOf = (mail: PushMail) => JSON.stringify(mail.batches.map(b => [b.app,b.platform,b.botId,b.requestId,b.revision]));
   const [opened, expand] = useState('');
@@ -65,6 +68,7 @@ export default function PushHistory({ back, destination }: { back: () => void; d
   const [query, search] = useState('');
   const [page, go] = useState(0),
     [refresh, reload] = useState(0);
+  const [displayPage, displayed] = useState(0);
   const [data, show] = useState<{ items: PushMail[]; total: number }>(),
     [readError, setReadError] = useState(''),
     [loading, setLoading] = useState(true),
@@ -86,10 +90,10 @@ export default function PushHistory({ back, destination }: { back: () => void; d
           if (page > last) {
             review.current?.abort.abort();
             expand('');
-            show(undefined);
             live = false;
             setLoading(true);
             go(last);
+            manualRefresh.current = false;
             setNotice('记录数量已变化，已返回第 ' + (last + 1) + ' 页。');
             return;
           }
@@ -98,7 +102,10 @@ export default function PushHistory({ back, destination }: { back: () => void; d
             active.abort.abort();
             report('推送进度已变化，请重新核对目标后操作。');
           }
+          if (manualRefresh.current) setNotice('记录已刷新');
+          manualRefresh.current = false;
           setReadError('');
+          displayed(page);
           show(result);
           expand(previous => previous && !result.items.some(r=>JSON.stringify([r.app,r.platform,r.botId,r.requestId])===previous)?'':previous);
           if (result.items.some(t => ['pending', 'scheduled', 'sending'].includes(t.state))) timer = setTimeout(load, 3000);
@@ -112,6 +119,7 @@ export default function PushHistory({ back, destination }: { back: () => void; d
             search('');
             select('');
           }
+          manualRefresh.current = false;
           setReadError(e instanceof Error ? e.message : String(e));
         }
       } finally {
@@ -132,7 +140,7 @@ export default function PushHistory({ back, destination }: { back: () => void; d
       clearTimeout(timer);
     };
   }, [page, refresh, sessionId]);
-  const actionsLocked = busy || loading || !!readError;
+  const actionsLocked = busy || page !== displayPage || loading || !!readError;
   async function change(r: PushMail, cancel: boolean, index?: number, hidden = 0) {
     if (actionsLocked || review.current) return;
     const abort = new AbortController();
@@ -208,12 +216,16 @@ export default function PushHistory({ back, destination }: { back: () => void; d
   }
   const createControls = <>
         {(can('push.createPush') || can('push.manageRate')) && <Button onClick={()=>create(true)}>新建推送</Button>}
-        {creating && <Dialog title="新建推送" close={()=>{create(false);reload(n=>n+1)}}>
+        {creating && <Dialog title="新建推送" close={() => {
+          create(false);
+          if (submitted.current) reload(n => n + 1);
+          submitted.current = false;
+        }}>
           <div className="actions">
             <Button variant="outline" aria-pressed={kind==='friends'} onClick={()=>changeKind('friends')}>指定好友</Button>
             <Button variant="outline" aria-pressed={kind==='groups'} onClick={()=>changeKind('groups')}>指定群聊</Button>
           </div>
-          <Social mode={kind} pushPicker/>
+          <Social mode={kind} pushPicker onSubmitPush={() => { submitted.current = true; }}/>
         </Dialog>}
   </>;
   if (!can('push.history')) return <Card>{createControls}</Card>;
@@ -236,7 +248,8 @@ export default function PushHistory({ back, destination }: { back: () => void; d
         <Button
           disabled={busy || loading}
           onClick={() => {
-            setNotice('记录已刷新');
+            manualRefresh.current = true;
+            setNotice('');
             reload(x => x + 1);
           }}
         >
@@ -249,7 +262,8 @@ export default function PushHistory({ back, destination }: { back: () => void; d
           {error}
         </p>
       )}
-      <div role='status'>{loading ? '正在读取记录…' : !readError && notice}</div>
+      {loading && !data && <Loading>正在读取记录…</Loading>}
+      {!readError && notice && <div role='status'>{notice}</div>}
       {readError && <p role='alert' className='warn'>读取失败。{data && '当前显示上次记录，重试和取消已暂停。'}请刷新记录。{readError}</p>}
       {!readError && data?.total === 0 && <p>暂无推送记录</p>}
       {data?.items.map(r => {
@@ -387,14 +401,14 @@ export default function PushHistory({ back, destination }: { back: () => void; d
       })}
       {data && (
         <Pagination
-          page={page}
+          start={heading}
+          page={displayPage}
           pages={Math.ceil(data.total / 10)}
           onChange={n => {
             focusResults.current = true;
             setNotice('');
             report('');
             expand('');
-            show(undefined);
             go(n);
           }}
         />

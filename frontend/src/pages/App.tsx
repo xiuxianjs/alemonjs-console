@@ -1,5 +1,6 @@
+import { clearViewReads } from '@/api/viewReads';
 import { observeViewport } from './viewport';
-import {ClientHeader, OverviewList, Trend, Slot, List, AccountChoice} from './Client';
+import {ClientHeader, OverviewList, Trend, Slot, AccountChoice} from './Client';
 import type { Group } from '../../../src/features/groups/rules';
 import { RuntimeStatus } from './RuntimeStatus';
 import { SyncAlerts } from './ContactSyncPolicy';
@@ -93,7 +94,7 @@ const pages = [
   '群管中心',
   '数据分析', '插件配置'
 ];
-const groups = { 工作台: [0], 社交管理: [8, 5, 1], 消息与内容: [2, 7, 4, 3], 自动化: [6], 统计: [12], 系统: [13] };
+const groups = { 工作台: [0], 会话与联系人: [5, 8], 推送与素材: [1, 4], 指令与自动化: [2, 3, 7, 6], 分析与设置: [12, 13] };
 const icons = [
   LayoutDashboard,
   Send,
@@ -147,6 +148,7 @@ function ConsoleApp() {
   const commandView = useRef({ query: '', page: 0 });
   const socialViews = useRef(new Map<string, { bot: string; query: string; page: number; tools?: boolean; focusId?: string }>()).current;
   const [filter, setFilter] = useState('');
+  const [recordSettings, openRecords] = useState(0);
   const [roomKey, resetRoom] = useState(0);
   const [host,slot]=useState<HTMLDivElement|null>(null);
   const [account,setAccount]=useState('');
@@ -188,6 +190,8 @@ function ConsoleApp() {
     active.current = undefined;
     commandView.current = { query: '', page: 0 };
     socialViews.clear();
+    clearViewReads();
+    loadBots([]);
     setAccount('');
     pending(false);
     publish([]);
@@ -278,6 +282,11 @@ function ConsoleApp() {
     if (!allowed(i) || (busy && drafts.size)) return;
     if (i !== page && !(await allow())) return;
 
+    if (i === page && !status && !group && !chat && !joinInbox) {
+      showMenu('');
+      return;
+    }
+    if (i === 13 && status === 'records') openRecords(n => n + 1);
     setChatStart(chat);
     setJoinInbox(status === 'join');
     navigationSelected.current = menu === '导航';
@@ -339,7 +348,7 @@ function ConsoleApp() {
     };
   }, []);
   if (!session || !state) {
-    if (!connectionError) return <Loading>正在连接运营控制台…</Loading>;
+    if (!connectionError) return <Loading variant="page">正在连接运营控制台…</Loading>;
     return (
       <Alert variant='destructive'>
         {connectionError}{' '}
@@ -368,7 +377,8 @@ function ConsoleApp() {
     <ConsoleContext.Provider value={{ can, administrator:session.administrator, cardViews: session.cardViews, state, sessionId, busy, save, feedback }}>
       <DraftContext.Provider value={drafts}>
         <AccountChoice.Provider value={{account,setAccount,bots:clientBots,load:loadBots}}>
-        <div className='shell client' data-page={page}>
+        <div className='shell client' data-page={page}
+          data-pane={([0,4,6,12,13].includes(page) || (page===1 && can('push.history')) || (page===11 && room && !joinInbox)) ? 'reserved' : undefined}>
           <ClientHeader page={page} online={online} allowed={allowed} go={navigate} account={account} setAccount={setAccount}/>
 
           <Sidebar
@@ -433,11 +443,6 @@ function ConsoleApp() {
             {can('view.friends') && can('view.groups') && can('contacts.sync') && can('contacts.import') && can('push.manageLists') && (
               <SyncAlerts />
             )}
-            {[2,3,7].includes(page)&&<List title="消息与内容" entries={([2,3,7,4,6] as const).filter(allowed).map(i=>({
-              title:pages[i],icon:({2:'Terminal',3:'Box',7:'Zap',4:'Images',6:'Workflow'} as const)[i],
-              hint:({2:'触发条件与回复内容',3:'应用注册的指令',7:'事件触发与自动回复',4:'查看图片引用',6:'任务与执行记录'})[i],
-              active:i===page,run:()=>navigate(i)
-            }))}/>}
             {page === 0 && (
               <>
                 <OverviewList go={navigate} allowed={allowed} account={account} open={room=>navigate(5,'',undefined,{key:account,room})}/>
@@ -504,8 +509,8 @@ function ConsoleApp() {
               </>
             )}
             <PageBoundary key={page >= 8 && page <= 10 ? "contacts" : page} name={pages[page]} home={() => navigate(0)}>
-              <Suspense fallback={<Loading>正在加载页面…</Loading>}>
-                {page === 2 && <Commands initialFilter={filter || 'all'} />}
+              <Suspense fallback={<Loading variant="page">正在加载页面…</Loading>}>
+                {page === 2 && <Commands initialFilter={filter} />}
                 {page === 3 && <AppCommands view={commandView.current} />}
                 {page === 4 && <Assets />}
                 {page === 5 && <Recent allow={allow} initial={chatStart} />}
@@ -520,7 +525,7 @@ function ConsoleApp() {
                     setRoom(g);
                   }} />}
                 {page === 12 && <Statistics />}
-                {page === 13 && <PluginSettings key={sessionId} />}
+                {page === 13 && <PluginSettings key={sessionId} recordRequest={filter === 'records' ? recordSettings : 0} />}
                 {page >= 8 && page <= 10 && <Social
                   openChat={allowed(5) && can('view.chat') ? (key,room)=>navigate(5,'',undefined,{key,room}) : undefined}
                   tabs={total => <div className="contact-tabs" role="group" aria-label="联系人分类">

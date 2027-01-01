@@ -1,3 +1,5 @@
+import { Loading } from '@/components/ui/skeleton';
+import { viewRead, invalidateRoomPreview } from '@/api/viewReads';
 import { admin } from '@/api/console';
 import { useConfirm } from '@/components/ui/alert-dialog';
 import { MemberActions } from './MemberActions';
@@ -35,19 +37,25 @@ export function useGroupData<T>(room: Row, bot: Bot, action: 'getGroupInfo' | 'g
   const allowed = enabled && room.scope === 'group' && room.destination?.scope === 'group' && room.destination.id === room.id && can('groups.'+action);
   useEffect(() => {
     if (!allowed) return;
-    const controller = new AbortController();
+    let live = true;
+    warn('');
+    setResult(undefined);
     const body = { platform: bot.Platform, botId: String(bot.BotId), groupId: room.id, userId, ...(action==='listJoinRequests'?{state:'pending',offset:0,limit:1}:{}) };
-    void fetch('./api/groups/' + action,{
+    const request = () => fetch('./api/groups/' + action,{
       method:'POST', headers:{'X-Panel-Session': sessionId,'Content-Type':'application/json'},
-      body: JSON.stringify(body), signal:AbortSignal.any([controller.signal,AbortSignal.timeout(9000)])
+      body: JSON.stringify(body), signal:AbortSignal.timeout(9000)
     }).then(async res => {
       const response = await res.json();
       if (!res.ok) throw Error(response.message || '资料读取失败');
-      if (!controller.signal.aborted) setResult(response.data);
-    }).catch(e => { if (!controller.signal.aborted) warn(String(e)); });
-    return () => controller.abort();
+      return response.data as T;
+    });
+    const preview = viewRead(sessionId, ['room-preview',bot.key,room.id,action,userId], request, 4000);
+    const response = action === 'getGroupMember' ? request() : preview.load();
+    response.then(value => { if (live) setResult(value); })
+      .catch(e => { if (live) warn(String(e)); });
+    return () => { live = false; };
   },[allowed,bot.key,sessionId,room.id,userId,action]);
-  return {result,warning};
+  return {result: allowed ? result : undefined,warning};
 }
 
 export function PersonProfile({ room,bot,person,moderate }: {moderate:boolean; room: Row; bot: Bot; person: Person}) {
@@ -103,6 +111,7 @@ export function RoomPanel({room, bot, updateCount, manageProfile, hasDraft, onLe
       report('');
       await admin(sessionId,'social','',{bot:bot.key,op,id:room.id,group:room.id,confirm:true,
         ...(op==='rename' ? {value} : {})});
+      invalidateRoomPreview(sessionId, bot.key, room.id);
       if (op==='leave') { onLeave(); return; }
       rename('');
       edited(value);
@@ -122,7 +131,10 @@ export function RoomPanel({room, bot, updateCount, manageProfile, hasDraft, onLe
     load(true);
     report('');
     const timer=setTimeout(() => {
-      void contacts<Snapshot>(sessionId,'members',bot,false,filter,offset,room.id)
+      const request = () => contacts<Snapshot>(sessionId,'members',bot,false,filter,offset,room.id);
+      const response = filter || offset ? request() :
+        viewRead(sessionId, ['room-preview',bot.key,room.id,'members'],request,4000).load();
+      response
         .then(value => { if(active) show(value); })
         .catch(e => { if(active) report(String(e)); })
         .finally(() => { if(active) load(false); });
@@ -137,7 +149,7 @@ export function RoomPanel({room, bot, updateCount, manageProfile, hasDraft, onLe
     if (group && count && count > 0) updateCount(count);
   },[group,count,updateCount]);
   const name=editedName || result?.name || room.name || room.id;
-  const back = () => { go('home'); search(''); page(0); show(undefined); };
+  const back = () => { go('home'); if (filter || offset) show(undefined); search(''); page(0); };
   const profile = <div className="room-profile">
     <Avatar name={name} groupId={group ? room.id : undefined} />
     <div><b>{name}</b><p>{bot.Platform} · {room.id}{count ? '（'+count+'人）':''}</p></div>
@@ -174,7 +186,7 @@ export function RoomPanel({room, bot, updateCount, manageProfile, hasDraft, onLe
               <Avatar name={person.name || person.id} groupId={person.id} /><small>{person.name || person.id}</small>
             </button>)}
           </div>
-          {!items.length && <small>{reading ? '读取中…':'当前没有成员记录'}</small>}
+          {!items.length && (reading ? <Loading>正在读取群成员…</Loading> : <small>当前没有成员记录</small>)}
         </div>}
         {group && <button className="room-next" onClick={() => go('profile')}>群资料设置<ChevronRight size={16}/></button>}
         {actions}
@@ -184,8 +196,8 @@ export function RoomPanel({room, bot, updateCount, manageProfile, hasDraft, onLe
       <label className="chat-search"><Search size={14}/><Input type="search" aria-label="搜索群成员" placeholder="搜索名字或 ID" value={filter}
         onInput={e=>{search(e.currentTarget.value);page(0);show(undefined)}} /></label>
       <p className="room-caption">{canList ? '通讯录成员 · '+snapshot.total : '已加载消息的发言成员 · '+recent.length}</p>
-      <div className="room-members">
-        {items.map(person => <button key={person.id} onClick={() => onMember(person)}>
+      <div className="room-members" aria-busy={reading}>
+        {reading && !snapshot ? <Loading>正在读取群成员…</Loading> : items.map(person => <button key={person.id} onClick={() => onMember(person)}>
           <Avatar name={person.name || person.id} groupId={person.id}/><span>{person.name || person.id}</span>
           <small className="person-role">{person.id === result?.ownerId ? '群主' : 'role' in person ? roleName(String(person.role || '')) : person.id}</small>
         </button>)}

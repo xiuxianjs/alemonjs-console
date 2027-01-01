@@ -1,3 +1,4 @@
+import { Loading } from '@/components/ui/skeleton';
 import {Pane} from './Client';
 import { DialogSurface } from '@/components/ui/dialog';
 import { GroupDiagnosis } from './GroupDiagnosis';
@@ -85,6 +86,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
   const [saved, snapshot] = useState<Snapshot>(),
     [draft, set] = useState<Rules>(),
     [records, list] = useState<Page>();
+  const [recordKey, setRecordKey] = useState('');
   const [message, notify] = useState(''),
     [loading, load] = useState(true),
     [busy, wait] = useState(false),
@@ -92,6 +94,10 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
   const [search, find] = useState(''),
     [state, filter] = useState(''),
     [verifyId, identify] = useState('');
+  const queryKey = JSON.stringify([target && label(target), tab, state, page]);
+  const matching = recordKey === queryKey;
+  const [capRevision, refreshCapabilities] = useState(0);
+  const [checking, check] = useState(false);
   const [profile, setProfile] = useState<Capabilities>();
   const caps = target && profile && label(profile) === label(target) ? profile : undefined;
   const feature = (key: string) => caps?.items.find((x) => x.key === key);
@@ -118,6 +124,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
   useEffect(() => {
     if (!target) return;
     let live = true;
+    check(true);
     request<Capabilities>('getGroupCapabilities', target)
       .then((data) => {
         if (!live) return;
@@ -129,11 +136,11 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
           setProfile(undefined);
           notify(String(e));
         }
-      });
+      }).finally(() => { if (live) check(false); });
     return () => {
       live = false;
     };
-  }, [target, revision]);
+  }, [target, capRevision]);
   const [legacy, setLegacy] = useState<{ account: string; items: { groupId: string; imported: boolean }[] }>();
   const account = JSON.stringify([target?.platform, target?.botId]);
   const checkLegacy = visible(10) && (tab === 0 || tab === 11 || tab === 10 || !visible(0));
@@ -177,7 +184,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
       })
       .catch((e) => notify(String(e)))
       .finally(() => {
-        if (live) load(false);
+        if (live && !target) load(false);
       });
     return () => {
       live = false;
@@ -187,9 +194,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
     if (!target) return;
     let live = true;
     load(true);
-    list(undefined);
-    set(undefined);
-    snapshot(undefined);
+    // Keep the current form and filter controls mounted during refresh.
     reasonFor('');
     const sourceTab=tab===11?0:tab;
     if (sourceTab >= 4 || !permitted('groups.' + methods[sourceTab])) {
@@ -202,10 +207,18 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
         if (!sourceTab) {
           snapshot(data);
           set(data.rules);
-        } else list(data);
+        } else {
+          setRecordKey(queryKey);
+          list(data);
+        }
       })
       .catch((e) => {
-        if (live) notify(String(e));
+        if (live) {
+          list(undefined);
+          set(undefined);
+          snapshot(undefined);
+          notify(String(e));
+        }
       })
       .finally(() => {
         if (live) load(false);
@@ -214,22 +227,32 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
       live = false;
     };
   }, [target, tab, page, revision, state]);
-  function move(g: Group, t: number) {
+  function move(g: Group, t: number, refresh = false) {
+    const same = target && label(target) === label(g);
+    if (same && tab === t && !refresh) return;
     if (busy || (chatClose && label(g) !== label(initialGroup!))) return;
     void guard(() => {
-      if (target && label(target) === label(g) && t === tab)
+      notify('');
+      if (refresh) {
+        refreshCapabilities(n => n + 1);
         request<Room[]>('knownGroups', {})
-          .then(setGroups)
+          .then(arr => setGroups(inboxAccount ? arr.filter(row => row.platform === inboxAccount.platform && String(row.botId) === inboxAccount.botId) : arr))
           .catch((e) => notify(String(e)));
-      if (!target || label(target) !== label(g)) changeGroup?.(g);
-      choose(g);
+        reload(n => n + 1);
+        return;
+      }
+      if (!same) {
+        changeGroup?.(g);
+        choose(g);
+        find('');
+      }
+      list(undefined);
+      set(undefined);
+      snapshot(undefined);
       select(t);
-      find('');
       filter('');
       identify('');
       go(0);
-      notify('');
-      reload((x) => x + 1);
     })();
   }
   async function restart(userId: string) {
@@ -381,7 +404,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
           </div>
           {back && <Button variant='outline' disabled={busy} onClick={back}>返回群列表</Button>}
           {target && (
-            <Button disabled={busy} onClick={() => move(target, tab)}>
+            <Button disabled={busy || checking || loading} onClick={() => move(target, tab, true)}>
               刷新本群
             </Button>
           )}
@@ -445,7 +468,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
                   : ({ owner: '机器人 · 群主', admin: '机器人 · 管理员', member: '机器人 · 普通成员' } as Record<string, string>)[caps.role] ||
                     '机器人权限待核实'}
               </span>
-              <Button variant='ghost' disabled={dirty || busy} onClick={() => move(target!, tab)}>
+              <Button variant='ghost' disabled={busy || checking} onClick={() => refreshCapabilities(n => n + 1)}>
                 刷新能力
               </Button>
             </div>
@@ -455,7 +478,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
               <Pane inline={!!chatClose}><div role='group' aria-label='群管理功能' className='grid grid-cols-2 gap-1 rounded-xl bg-muted p-1 sm:grid-cols-3 xl:grid-cols-6'>
                 {navigation.map(({ title, ids, icon: Icon }) => (
                   <Button key={title} disabled={busy} className='px-1 text-sm' aria-pressed={ids.includes(tab)}
-                    variant={ids.includes(tab) ? 'default' : 'ghost'} onClick={() => move(target, ids[0])}>
+                    variant={ids.includes(tab) ? 'default' : 'ghost'} onClick={() => { if (!ids.includes(tab)) move(target, ids[0]); }}>
                     <Icon />{ids.length === 1 && ids[0] === 2 ? '验证记录' : title}
                   </Button>
                 ))}
@@ -480,7 +503,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
       </Card>
       {requestsOnly && target && caps && !visible(1) && <p>此群暂不可查看入群申请</p>}
       {message && <p role='status'>{message}</p>}
-      {loading && <p>正在读取群管数据…</p>}
+      {(loading || (checking && !caps)) && !draft && !records && <Loading>正在读取群管数据…</Loading>}
       {target && visible(0) && tab === 0 && draft && !permitted('groups.updateGroupRules') && (
         <Card>
           <h2>分群配置</h2>
@@ -488,7 +511,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
         </Card>
       )}
       {target && visible(0) && tab === 0 && draft && permitted('groups.updateGroupRules') && (
-        <fieldset className='stack min-w-0 border-0 m-0 p-0' disabled={busy}>
+        <fieldset className='stack min-w-0 border-0 m-0 p-0' disabled={busy || loading}>
           {feature('verification') && (
             <>
               <Card>
@@ -748,7 +771,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
         <Card>
           <div className='row'>
             <h2>
-              {tabs[tab]} · {records.total}
+              {tabs[tab]} · {matching ? records.total : '…'}
             </h2>
             <NativeSelect
               aria-label='筛选记录状态'
@@ -812,8 +835,9 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
               </Allowed>
             </div>
           )}
-          {!records.items.length && <Empty>本群暂无记录</Empty>}
-          {records.items.map((r) => (
+          {!matching && <Loading>正在读取记录…</Loading>}
+          {matching && !records.items.length && <Empty>本群暂无记录</Empty>}
+          {matching && records.items.map((r) => (
             <div key={r.id} className='py-4 border-b break-words'>
               <div className='row'>
                 <b>
@@ -848,10 +872,10 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
                 ((tab === 1 && feature('approval')?.status !== 'denied' && caps?.online && r.state === 'pending') ||
                   (tab === 2 && ['scheduled', 'pending', 'review'].includes(r.state))) && (
                   <div className='actions mt-2'>
-                    <Button disabled={busy} onClick={() => resolve(r, true)}>
+                    <Button disabled={busy || loading} onClick={() => resolve(r, true)}>
                       {tab === 1 ? '同意入群' : '人工放行'}
                     </Button>
-                    <Button disabled={busy} onClick={() => resolve(r, false)}>
+                    <Button disabled={busy || loading} onClick={() => resolve(r, false)}>
                       {tab === 1 ? '拒绝申请' : '取消验证'}
                     </Button>
                   </div>

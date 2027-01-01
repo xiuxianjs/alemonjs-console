@@ -58,8 +58,9 @@ type Delivery = {
   wait: (value: boolean) => void;
   message: string;
   notify: (value: string) => void;
+  onSubmitPush?: () => void;
 };
-export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, message, notify }: Delivery) {
+export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, message, notify, onSubmitPush }: Delivery) {
   const recent = kind === 'recent';
 
   const { sessionId, can } = useConsole();
@@ -332,6 +333,7 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
                   }))
                 )
                   return;
+                onSubmitPush?.();
                 const receipt = await admin<DirectoryReceipt>(sessionId, 'push', '', {
                   method: 'createDirectoryPush',
                   input: {
@@ -363,6 +365,7 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
                 );
                 return;
               }
+              onSubmitPush?.();
               const r = await admin<{ state: string }>(sessionId, 'social', '', {
                 op: privateChat ? 'sendUser' : 'sendGroup',
                 bot: bot.key,
