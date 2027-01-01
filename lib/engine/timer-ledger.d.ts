@@ -26,7 +26,7 @@ export declare function claimTimer(job: Workflow, minute: number, queued?: boole
     receipt(code: number | undefined, ok: boolean): void;
     finish(status: "success" | "failed" | "interrupted", reason?: string): void;
 } | undefined;
-export declare function ledger(jobs: Workflow[], page: number, exceptions: boolean): {
+export declare function ledger(jobs: Workflow[], page: number, exceptions: boolean, account?: string): {
     more: boolean;
     rows: {
         items: Detail[];
@@ -38,6 +38,7 @@ export declare function ledger(jobs: Workflow[], page: number, exceptions: boole
         } | undefined;
         eligible: boolean;
         changed: boolean;
+        destination: string;
         id: string;
         job: string;
         minute: number;
@@ -55,6 +56,7 @@ export declare function decide(input: {
     updated: number;
     confirm: boolean;
     decision: string;
+    account?: string;
 }, jobs: Workflow[], actor: string): {
     tracker: {
         id: string;

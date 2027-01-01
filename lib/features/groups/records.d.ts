@@ -27,6 +27,15 @@ export declare function base(g: Group, id: string, userId: string, name: string,
     platform: string;
     botId: string;
 };
+export declare function joinInbox(owner: Pick<Group, 'platform' | 'botId'>, offset: number): Promise<{
+    id: string;
+    groupId: string;
+    userId: string;
+    name: string;
+    note: string;
+    state: string;
+    time: number;
+}[]>;
 export declare function records(kind: Collection, input: Filter): Promise<{
     total: number;
     items: {

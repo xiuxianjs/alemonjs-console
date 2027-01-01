@@ -33,6 +33,7 @@ export declare function timerPanel(input: any, write: boolean, authorize: () => 
         } | undefined;
         eligible: boolean;
         changed: boolean;
+        destination: string;
         id: string;
         job: string;
         minute: number;

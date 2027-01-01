@@ -12,7 +12,7 @@ export type HistoryQuery = ({
 export declare function archiveFlow(r: panel.FinishedFlow): Promise<void>;
 export declare function stopHistory(): void;
 export declare function startHistory(): Promise<void>;
-export declare function workflowHistory({ flowId, all, status, page }: HistoryQuery): Promise<{
+export declare function workflowHistory({ flowId, all, status, page }: HistoryQuery, ids?: string[]): Promise<{
     page: number;
     more: boolean;
     active: boolean;

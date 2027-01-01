@@ -121,11 +121,14 @@ export type PushMail = PushRecord & {
     }[];
 };
 export declare function mailPage(input: PushList & {
+    after?: string;
     tasks?: boolean;
     category?: string;
     search?: string;
     selectedRun?: string;
 }): Promise<{
+    cursor?: string | undefined;
+    reset?: boolean | undefined;
     total: number;
     items: {
         message: ReplyBlock[] | undefined;
@@ -232,28 +235,7 @@ export declare function pushCall(method: Method, input: any, app?: string, verif
     requestedAt?: number;
     alertedAt?: number;
     incidentAt?: number;
-} | {
-    enabled: boolean;
-    channelWaiting: boolean;
-    cooling: boolean;
-    retrying: boolean;
-    nextAt: number | undefined;
-    alert: boolean;
-    lastAttemptAt?: number;
-    lastSuccessAt?: number;
-    lastFailureAt?: number;
-    lastError?: string;
-    failures: number;
-    attempt: number;
-    acknowledgedAt?: number;
-    recoveredAt?: number;
-    requestedAt?: number;
-    alertedAt?: number;
-    incidentAt?: number;
-    platform: string;
-    botId: string;
-    kind: import("./audience.js").ListScope["kind"];
-}[] | import("./sync-log.js").SyncRecord | {
+} | import("./sync-log.js").SyncRecord | {
     total: number;
     items: import("./sync-log.js").SyncRecord[];
 } | {
@@ -612,7 +594,10 @@ export declare function pushCall(method: Method, input: any, app?: string, verif
     intervalSeconds: number;
     suppressDuplicates: boolean;
     notifyRecovery: boolean;
-}>;
+} | {
+    platform: string;
+    botId: string;
+}[]>;
 export declare function tickPushes(): Promise<void> | undefined;
 export declare function tickNotifications(now?: number): Promise<void> | undefined;
 export declare function tickReports(now?: number): Promise<void> | undefined;

@@ -1,1 +1,0 @@
-import{k as e}from"./input.js";import{C as r}from"./index.js";function a({label:a,children:s,...t}){return e("details",{...t,"data-slot":"collapsible"},e("summary",{className:"flex items-center gap-2 rounded-md font-medium hover:bg-muted"},e(r,{size:15,className:"shrink-0 transition-transform","aria-hidden":"true"}),a),s)}export{a as C};

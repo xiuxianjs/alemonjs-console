@@ -11,5 +11,15 @@
 
   <body>
     <div id="root"></div>
+    <section id="boot-help" aria-label="控制台启动">
+      <p role="status">正在打开控制台…</p>
+      <p>如果页面没有响应，请检查网络后<a href="">重新加载</a>。</p>
+    </section>
+    <script>
+      document.querySelector('#boot-help a').addEventListener('click', function (event) {
+        event.preventDefault()
+        location.reload()
+      })
+    </script>
   </body>
 </html>
