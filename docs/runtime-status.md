@@ -8,7 +8,7 @@
 
 ## 插件复用
 
-使用配套框架（见 package.json 的 alemonjs 开发依赖）。基础 Hook 只读本进程。跨插件汇总需要在 alemonjs-console 的 moderators 中授权调用方。
+使用配套框架（见 package.json 的 alemonjs 开发依赖）。基础 Hook 只读本进程。
 
 ```ts
 import { useRuntimeStatus } from 'alemonjs'

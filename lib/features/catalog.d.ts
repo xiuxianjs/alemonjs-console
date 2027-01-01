@@ -24,7 +24,7 @@ export type CatalogItem = {
     steps: number;
 };
 export declare function consoleCatalog({ kind, enabled, search, offset, limit }: CatalogQuery): {
-    kind: "commands" | "events" | "workflows";
+    kind: "events" | "commands" | "workflows";
     offset: number;
     limit: number;
     total: number;

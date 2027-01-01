@@ -550,7 +550,7 @@ export declare const groupActions: {
             type: "object";
             properties: {
                 action: {
-                    enum: ("clearTimeout" | "card" | "kick" | "rename" | "muteAll" | "unmuteAll" | "promote" | "demote" | "adminTitle" | "ban" | "unban" | "timeout" | "voiceMute" | "voiceUnmute" | "createRole" | "renameRole" | "deleteRole" | "assignRole" | "removeRole" | "createChannel" | "renameChannel" | "deleteChannel" | "pin" | "unpin" | "deleteMessage")[];
+                    enum: ("clearTimeout" | "ban" | "card" | "kick" | "rename" | "timeout" | "unban" | "muteAll" | "unmuteAll" | "voiceMute" | "promote" | "demote" | "adminTitle" | "voiceUnmute" | "createRole" | "renameRole" | "deleteRole" | "assignRole" | "removeRole" | "createChannel" | "renameChannel" | "deleteChannel" | "pin" | "unpin" | "deleteMessage")[];
                     type: "string";
                 };
                 userId: {
@@ -3427,7 +3427,7 @@ export declare const groupActions: {
         authorize: (_: unknown, { callerApp }: {
             callerApp?: string;
         }) => boolean;
-        handler: (input: unknown, { callerApp }: {
+        handler: (input: unknown, context: {
             callerApp?: string;
         }) => Promise<unknown>;
     };

@@ -16,7 +16,7 @@
 | 事件响应 | 事件列表、编辑、回复配置、旧版迁移 | desktop-layout、reply-migration |
 | 自动化工作流 | 触发条件、定时时间与日期、执行步骤、模拟运行、运行记录与归档 | operations、desktop-layout |
 | 数据分析 | 消息、用户与指令统计切换，查询异常和重试 | statistics、directory |
-| 插件配置 | 四个分区原位切换，授权列表独立滚动，批量编辑包名与取消 | plugin-settings、desktop-layout |
+| 插件配置 | 四个分区原位切换，检查存储管理和同步账号列表 | plugin-settings、desktop-layout |
 
 ## 复测方法
 

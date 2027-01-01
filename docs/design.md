@@ -20,7 +20,7 @@
 | verification 和 welcome | 分群验证、延迟发题、自定义题面和字符、临时禁言、按钮和文字答题、超时复核或移出、欢迎和离群消息 | 自定义题库 |
 | auto-guard 和 cleanup | 违禁词、防刷屏、豁免、警告、禁言、处置记录及清理预览和二次复核 | 跨周期活跃趋势 |
 
-群管模块入口见 [配置与插件 API](groups.md)。规则以平台、账号、群为作用域。ac_group_index 保存事件发现的群，ac_group_rules 保存规则和版本号，ac_join_requests 保存申请，ac_verifications 保存题目进度，ac_guard_log 保存自动和聊天处置结果，ac_activity_since 保存分群发言统计起点，ac_speakers 保存发言累计值、最近去重标识和昵称历史。控制台与授权插件调用同一批服务。重启时对中断的写操作标记结果未知，避免重放。
+群管模块入口见 [配置与插件 API](groups.md)。规则以平台、账号、群为作用域。ac_group_index 保存事件发现的群，ac_group_rules 保存规则和版本号，ac_join_requests 保存申请，ac_verifications 保存题目进度，ac_guard_log 保存自动和聊天处置结果，ac_activity_since 保存分群发言统计起点，ac_speakers 保存发言累计值、最近去重标识和昵称历史。控制台与已加载的插件调用同一批服务。重启时对中断的写操作标记结果未知，避免重放。
 
 cards.ts 构造卡片和五分钟的快捷操作，render.ts 使用可选 Canvas 组件输出 PNG。客户端可通过 Expose 读取结构化卡片并在调用方渲染，图片无需经 Expose 传输。
 

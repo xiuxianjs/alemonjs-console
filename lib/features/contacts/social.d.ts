@@ -57,7 +57,7 @@ export declare const socialOps: {
 };
 export declare const socialActions: {
     [k: string]: {
-        description: "读取好友申请和群邀请" | "审批好友申请或群邀请" | "查询账号的通讯录和主动推送能力" | "刷新通讯录快照" | "列出服务器可推送的文字频道" | "向明确目标主动推送文字，要求 pushers 授权、确认及唯一请求编号" | "查询本插件的推送回执";
+        description: "读取好友申请和群邀请" | "审批好友申请或群邀请" | "查询账号的通讯录和主动推送能力" | "刷新通讯录快照" | "列出服务器可推送的文字频道" | "向明确目标主动推送文字，要求确认及唯一请求编号" | "查询本插件的推送回执";
         inputSchema: {
             type: "object";
             additionalProperties: false;

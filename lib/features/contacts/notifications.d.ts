@@ -23,7 +23,6 @@ export type SyncNotifications = {
 export type NotificationChange = ListScope & SyncNotifications & {
     confirm: boolean;
 };
-export declare const permittedCaller: (app?: string) => boolean;
 export declare function routes(a: Account, t: AlertTarget): AlertBackup[];
 export declare function listContactSyncSenders(q: ListScope): Promise<{
     platform: string;

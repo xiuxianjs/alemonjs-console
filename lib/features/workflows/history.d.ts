@@ -15,6 +15,7 @@ export declare function startHistory(): Promise<void>;
 export declare function workflowHistory({ flowId, all, status, page }: HistoryQuery, ids?: string[]): Promise<{
     page: number;
     more: boolean;
+    retentionDays: number;
     active: boolean;
     records: panel.FinishedFlow[];
 }>;

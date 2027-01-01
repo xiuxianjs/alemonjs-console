@@ -50,7 +50,7 @@ export declare function normalizeFilter(input: AudienceFilter): {
     groupIds: string[];
     tagIds: string[];
     excludeIds: string[];
-    tagMode: "any" | "all";
+    tagMode: "all" | "any";
 };
 export declare function changeContactList(query: ListChange, authorize: () => void): Promise<ContactLists>;
 export declare function filterAudience<T extends {
@@ -61,7 +61,7 @@ export declare function filterAudience<T extends {
         groupIds: string[];
         tagIds: string[];
         excludeIds: string[];
-        tagMode: "any" | "all";
+        tagMode: "all" | "any";
     };
     labels: string[];
     excluded: number;

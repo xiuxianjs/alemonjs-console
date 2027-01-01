@@ -51,7 +51,7 @@ const card = await getInteractionCard({ ...g, view: 'activity', period: 'week' }
 const png = await renderInteractionCard({ ...g, view: 'profile', userId: '701' })
 ```
 
-卡片 view 新增 menu、activity、profile。getGroupActivityRanking 返回 items、page、size 和 total，公开条目包含 rank、name、activeDays、activeHours、messages，不含用户 ID。getGroupMemberProfile 返回本人的逐日和逐小时计数、longestStreak、peakHour 等，未发言时 peakHour 为 -1。授权插件可以指定 userId，向群成员开放时须绑定事件发送者。查询类型为 GroupActivityQuery 和 GroupMemberProfileQuery。
+卡片 view 新增 menu、activity、profile。getGroupActivityRanking 返回 items、page、size 和 total，公开条目包含 rank、name、activeDays、activeHours、messages，不含用户 ID。getGroupMemberProfile 返回本人的逐日和逐小时计数、longestStreak、peakHour 等，未发言时 peakHour 为 -1。已加载的插件可以指定 userId，向群成员开放时须绑定事件发送者。查询类型为 GroupActivityQuery 和 GroupMemberProfileQuery。
 
 ## 年度报告与长期统计
 
@@ -82,7 +82,7 @@ const card = await getGroupAnnualCard(q)
 const png = await renderGroupAnnualCard(q)
 ```
 
-省略 userId 获取全群报告，指定 userId 读取对应成员数据。插件需要群管读取授权，面向普通成员时请绑定当前事件发送者。year 省略时为本群当前年份。monthly 是 1 至 12 月的计数，hourly 是当地 0 至 23 时跨日汇总。没有数据时 peakHour 为 -1，firstDate、lastDate 和 peakDate 为空字符串。修改开关需要管理权限和当前配置版本。
+省略 userId 获取全群报告，指定 userId 读取对应成员数据。面向普通成员时请绑定当前事件发送者。year 省略时为本群当前年份。monthly 是 1 至 12 月的计数，hourly 是当地 0 至 23 时跨日汇总。没有数据时 peakHour 为 -1，firstDate、lastDate 和 peakDate 为空字符串。修改开关需要管理权限和当前配置版本。
 
 ## 数据口径
 
@@ -92,7 +92,7 @@ const png = await renderGroupAnnualCard(q)
 
 ## 插件调用
 
-将可信插件加入 groupReaders 或授予群管理权限。按群修改配置仍要求管理权限和最新 revision。查询个人信息时，调用方应从当前事件获取 userId，避免允许成员代查他人。
+按群修改配置仍要求管理权限和最新 revision。查询个人信息时，调用方应从当前事件获取 userId，避免允许成员代查他人。
 
 ```ts
 import {
@@ -135,7 +135,7 @@ period 可用 today、yesterday、week、month、7d、30d。from 含起点，unt
 
 ### 插件复用
 
-通过 getGroupRules、updateGroupRules 读取并替换单个周期的完整配置，保留其他周期。getGroupReport 和 renderGroupReport 需要群管读取权限，sendGroupReport 和修改配置需要群管写入权限。类型从 alemonjs-console/client 导出，包括 GroupReportQuery、GroupReportKind 和 GroupReportPlan。
+通过 getGroupRules、updateGroupRules 读取并替换单个周期的完整配置，保留其他周期。调用插件可用 getGroupReport 查询报告，用 renderGroupReport 生成图片。执行 sendGroupReport 或修改配置前，先确认操作人有该群的管理权限。类型从 alemonjs-console/client 导出，包括 GroupReportQuery、GroupReportKind 和 GroupReportPlan。
 
 ```ts
 import {
@@ -182,7 +182,7 @@ day 在日报固定为 1，周报从 1（周一）到 7（周日），月报为 
 - 手动补发可选择某天、某周内任一天或某月内任一天。整个周期必须已结束且仍在 90 天数据保留期内。会按当前群配置和现有统计重新生成，可能重复发送。需要补发已有记录时，点击「填入补发日期」，核对后再确认。旧记录缺少周期时可自行选日期。
 - 发送结果记录不存聊天正文、原始平台错误对象或图片。每条记录有独立 id，parent 关联上一条尝试。记录保留 90 天。
 
-插件读取需要群管读取权限，实际发送均需要写入权限。面板可分别授予记录查询、测试、重试和补发权限。类型 GroupReportRun、GroupReportHistoryQuery 及以下方法均从 alemonjs-console/client 导出。
+调用插件可直接读取运行记录，发送前须检查操作人的群管理权限。面板可分别授予记录查询、测试、重试和补发权限。类型 GroupReportRun、GroupReportHistoryQuery 及以下方法均从 alemonjs-console/client 导出。
 
 ```ts
 import {

@@ -9,6 +9,7 @@ export type PushPlan = {
     times: number;
 };
 export type PushInput = Account & {
+    replyKey?: string;
     plan?: PushPlan;
     requestId: string;
     targets: SocialDestination[];
@@ -49,6 +50,9 @@ type Delivery = {
     }[];
 };
 type Job = Account & {
+    replyKey?: string;
+    replyId?: string;
+    source?: 'chat';
     paused?: boolean;
     controlVersion?: number;
     recoveredAt?: number;
@@ -82,6 +86,11 @@ export type PushRecord = Omit<Job, 'blocks' | 'savedMessage'> & {
 type Method = 'listContactTemplates' | 'changeContactTemplate' | 'listContactImports' | 'pauseContactImportJob' | 'resumeContactImportJob' | 'previewContactJobRetry' | 'retryContactImportJob' | 'previewContactCorrections' | 'importContactCorrections' | 'createContactImportJob' | 'listContactImportJobs' | 'getContactImportJob' | 'cancelContactImportJob' | 'getContactFailures' | 'reportContactFailures' | 'undoContactImport' | 'exportContactBundle' | 'inspectContactImport' | 'previewContactImport' | 'importContactBundle' | 'previewContactIds' | 'importContactIds' | 'exportContactSyncNotificationReport' | 'getContactSyncReportRetention' | 'setContactSyncReportRetention' | 'exportContactSyncReportArchive' | 'cleanContactSyncReports' | 'getContactSyncReportSchedule' | 'setContactSyncReportSchedule' | 'listContactSyncReports' | 'getContactSyncReport' | 'retryContactSyncReport' | 'getContactSyncNotificationStats' | 'exportContactSyncNotifications' | 'retryContactSyncNotifications' | 'getContactSyncNotificationRetention' | 'setContactSyncNotificationRetention' | 'listContactSyncNotifications' | 'getContactSyncNotification' | 'testContactSyncNotification' | 'retryContactSyncNotification' | 'listContactSyncSenders' | 'getContactSyncNotifications' | 'setContactSyncNotifications' | 'getContactSyncPolicy' | 'setContactSyncPolicy' | 'getContactSyncStatus' | 'retryContactSync' | 'acknowledgeContactSyncAlert' | 'listContactSyncAlerts' | 'resolveContactConflicts' | 'listContactSyncRecords' | 'getContactSyncDetails' | 'undoContactSync' | 'listContactConflicts' | 'getContactProfile' | 'updateContactProfile' | 'listManualContacts' | 'removeManualContacts' | 'listContactLists' | 'changeContactList' | 'getPushRate' | 'setPushRate' | 'previewDirectoryPush' | 'createDirectoryPush' | 'getPushCapabilities' | 'createPush' | 'getPush' | 'listPushes' | 'retryPush' | 'cancelPush';
 export declare const delivery: {
     online(j: Job, refresh?: boolean, strict?: boolean): Promise<boolean>;
+    interpret(j: Account & {
+        replyId?: string;
+    }, target: SocialDestination, receipt: {
+        code: number;
+    }, started: number): boolean;
     prepare(j: Job, target: SocialDestination): Promise<(() => Promise<boolean>)[]>;
 };
 type Options = Omit<PushInput, 'targets'>;
@@ -149,13 +158,13 @@ export declare function mailPage(input: PushList & {
             due: number;
         }[] | undefined;
         batches: PushRecord[];
+        source?: "chat" | undefined;
         platform: string;
         botId: string;
         revision: number;
         createdAt: number;
-        items: Delivery[];
-        app?: string | undefined;
-        requestId: string;
+        replyKey?: string | undefined;
+        replyId?: string | undefined;
         paused?: boolean | undefined;
         controlVersion?: number | undefined;
         recoveredAt?: number | undefined;
@@ -164,6 +173,8 @@ export declare function mailPage(input: PushList & {
             occurrence: number;
         }) | undefined;
         notice?: NoticeRef | undefined;
+        requestId: string;
+        app?: string | undefined;
         scheduleAt: number;
         maxRetries: number;
         types: string[];
@@ -175,6 +186,7 @@ export declare function mailPage(input: PushList & {
             batch: number;
             batches: number;
         } | undefined;
+        items: Delivery[];
         state: string;
     }[];
 }>;
@@ -183,7 +195,8 @@ export declare function pushPage(input: PushList, app?: string): Promise<{
     items: PushRecord[];
 }>;
 export declare function getPush(input: PushQuery, app?: string): Promise<PushRecord>;
-export declare function pushCall(method: Method, input: any, app?: string, verifySession?: () => void): Promise<import("./import-log.js").ContactImportRecord | import("./sheets.js").ContactIssue[] | import("./manual.js").ManualBook | import("./transfer.js").ContactBundle | import("./audience.js").ContactLists | {
+export declare function controlChat(input: PushChange, destination: SocialDestination, retry: boolean, authorize: () => void): Promise<PushRecord>;
+export declare function pushCall(method: Method, input: any, app?: string, authorize?: () => void, source?: 'chat'): Promise<PushRecord | import("./import-log.js").ContactImportRecord | import("./sheets.js").ContactIssue[] | import("./manual.js").ManualBook | import("./transfer.js").ContactBundle | import("./audience.js").ContactLists | {
     digest: string;
     skippedIndexes: number[];
     failed: number;
@@ -216,7 +229,7 @@ export declare function pushCall(method: Method, input: any, app?: string, verif
     revision: number;
     defaults: import("./policy.js").SyncPolicy;
     overrides: {
-        layer: "platform" | "bot" | "kind" | "global" | "platformKind" | "botKind";
+        layer: "platform" | "kind" | "bot" | "global" | "platformKind" | "botKind";
         values: Partial<import("./policy.js").SyncPolicy>;
     }[];
     effective: {
@@ -254,10 +267,21 @@ export declare function pushCall(method: Method, input: any, app?: string, verif
 } | {
     record: import("./sync-log.js").SyncRecord;
     items: import("./sync-log.js").SyncDetail[];
-} | import("./notifications.js").NotificationRecord | {
-    revision: number;
-    days: number;
+} | import("./migrations.js").ContactTemplates | {
+    total: number;
+    items: import("./import-log.js").ContactImportRecord[];
+} | import("./import-jobs.js").ContactJob | {
+    total: number;
+    items: import("./import-jobs.js").ContactJob[];
 } | {
+    days: number;
+    revision: number;
+} | import("./report-schedule.js").ReportArchive | {
+    deleted: number;
+} | import("./report-schedule.js").ReportSchedule | import("./report-schedule.js").ReportRun | {
+    total: number;
+    items: import("./report-schedule.js").ReportRun[];
+} | import("./notifications.js").NotificationRecord | {
     period: import("./notification-statistics.js").NotificationPeriod;
     timeZone: string;
     sparse: boolean;
@@ -494,6 +518,9 @@ export declare function pushCall(method: Method, input: any, app?: string, verif
         attempts: number;
     };
 } | {
+    tables: import("./sheets.js").ReportTable[];
+    total: number;
+} | {
     content: string;
     count: number;
     next: {
@@ -505,8 +532,32 @@ export declare function pushCall(method: Method, input: any, app?: string, verif
     retryId?: string;
     reason?: string;
 }[] | {
-    tables: import("./sheets.js").ReportTable[];
-    total: number;
+    platform: string;
+    capabilities: {
+        user: boolean;
+        direct: boolean;
+        group: boolean;
+        channel: boolean;
+    };
+    bots: {
+        botId: string;
+        state: string;
+    }[];
+}[] | {
+    settings: import("./notifications.js").SyncNotifications;
+    capabilities: {
+        user: boolean;
+        direct: boolean;
+        group: boolean;
+        channel: boolean;
+    };
+} | {
+    revision: number;
+    enabled: boolean;
+    targets: import("./notifications.js").AlertTarget[];
+    intervalSeconds: number;
+    suppressDuplicates: boolean;
+    notifyRecovery: boolean;
 } | {
     items: {
         id: string;
@@ -545,13 +596,7 @@ export declare function pushCall(method: Method, input: any, app?: string, verif
     digest: string;
     platform: string;
     botId: string;
-} | import("./migrations.js").ContactTemplates | {
-    total: number;
-    items: import("./import-log.js").ContactImportRecord[];
-} | import("./import-jobs.js").ContactJob | {
-    total: number;
-    items: import("./import-jobs.js").ContactJob[];
-} | PushRecord | import("./report-schedule.js").ReportRun | import("./report-schedule.js").ReportSchedule | DirectoryPreview | DirectoryReceipt | {
+} | DirectoryPreview | DirectoryReceipt | {
     readonly platform: string;
     readonly botId: string;
     readonly scope: "channel" | "direct" | "group" | "user";
@@ -573,44 +618,12 @@ export declare function pushCall(method: Method, input: any, app?: string, verif
     readonly inlineButtons: boolean;
     readonly mixed: "adapter" | "separate";
 } | {
-    total: number;
-    items: PushRecord[];
-} | import("./report-schedule.js").ReportArchive | {
-    deleted: number;
-} | {
-    total: number;
-    items: import("./report-schedule.js").ReportRun[];
-} | {
-    platform: string;
-    capabilities: {
-        user: boolean;
-        direct: boolean;
-        group: boolean;
-        channel: boolean;
-    };
-    bots: {
-        botId: string;
-        state: string;
-    }[];
-}[] | {
-    settings: import("./notifications.js").SyncNotifications;
-    capabilities: {
-        user: boolean;
-        direct: boolean;
-        group: boolean;
-        channel: boolean;
-    };
-} | {
-    revision: number;
-    enabled: boolean;
-    targets: import("./notifications.js").AlertTarget[];
-    intervalSeconds: number;
-    suppressDuplicates: boolean;
-    notifyRecovery: boolean;
-} | {
     platform: string;
     botId: string;
-}[]>;
+}[] | {
+    total: number;
+    items: PushRecord[];
+}>;
 export declare function tickPushes(): Promise<void> | undefined;
 export declare function tickNotifications(now?: number): Promise<void> | undefined;
 export declare function tickReports(now?: number): Promise<void> | undefined;

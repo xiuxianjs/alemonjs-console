@@ -66,6 +66,11 @@ declare function recordSnapshot(a: Account, k: Kind, items: Contact[], at: numbe
     seedOnly?: boolean;
 }): void;
 declare function restore(a: Account, k: Kind, old: Entry): void;
+export declare function importReach(rows: {
+    account: Account;
+    kind: Kind;
+    payload: string;
+}[], repair: boolean): void;
 declare function history(a: Account, t: Target, name: string, at: number, count?: number): void;
 declare function summarize(items: Contact[]): {
     total: number;

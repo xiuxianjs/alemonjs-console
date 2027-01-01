@@ -1,6 +1,6 @@
 {
   "name": "alemonjs-console",
-  "version": "1.0.15",
+  "version": "1.0.16",
   "description": "运营控制台",
   "license": "MIT",
   "type": "module",
@@ -33,7 +33,7 @@
     "test:paired": "sh test/paired-core.sh",
     "test:consumer": "sh test/package-consumer.sh",
     "test:web-ux": "node test/web-ux.mjs",
-    "test:browser": "node test/bubble-layout-browser.mjs && node test/desktop-layout-browser.mjs && node test/browser.mjs && node test/permissions-browser.mjs && node test/delivery-browser.mjs && node test/push-task-browser.mjs && node test/message-reuse-browser.mjs && node test/inline-image-browser.mjs",
+    "test:browser": "node test/chat-actions-browser.mjs && node test/chat-by-id-browser.mjs && node test/bubble-layout-browser.mjs && node test/desktop-layout-browser.mjs && node test/browser.mjs && node test/permissions-browser.mjs && node test/delivery-browser.mjs && node test/push-task-browser.mjs && node test/message-reuse-browser.mjs && node test/inline-image-browser.mjs",
     "test:operations": "node test/single-reply-browser.mjs && node test/operations-browser.mjs",
     "test:postgres": "sh test/postgres.sh",
     "test:local": "node --import ./test/no-addon.mjs --test test/worker.test.mjs"
@@ -64,5 +64,5 @@
   "peerDependencies": {
     "alemonjs": "^2.2.2"
   },
-  "gitHead": "3a9e5c0725aab5373c29dc7b0c5e42914b6893e4"
+  "gitHead": "b98004acce1b07411df023e123a4c2999a5dc777"
 }

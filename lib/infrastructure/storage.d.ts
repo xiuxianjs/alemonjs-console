@@ -31,6 +31,7 @@ export type Snapshot = Account & {
     updatedAt: number;
     items: Contact[];
 };
+export declare function isPluginCaller(value: unknown): value is string;
 export declare function validId(v: unknown): v is string;
 export declare function account(value: unknown): Account;
 export declare function hash(...values: unknown[]): string;

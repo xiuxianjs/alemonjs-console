@@ -43,7 +43,7 @@
 
 ## 查询和校验
 
-通过控制台调用时需要 pushers 授权。按实际机器人和目标范围查询，避免跨账号缓存 QQ 的动态结果。
+按实际机器人和目标范围查询，避免跨账号缓存 QQ 的动态结果。
 
 ```ts
 import { getPushCapabilities } from 'alemonjs-console/client'

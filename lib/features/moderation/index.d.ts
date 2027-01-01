@@ -11,7 +11,6 @@ export type Receipt = {
     requestId: string;
     state: string;
 };
-export declare function mayManage(caller?: string): boolean;
 export declare const actions: {
     role(c: Command): Promise<string>;
     execute(c: Command): Promise<boolean>;

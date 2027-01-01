@@ -1,5 +1,6 @@
 import { type Account } from '../../infrastructure/storage.js';
 import { platform } from '../../infrastructure/platform.js';
+export declare function verifyDirectory(a: Account, scope: string): void;
 export declare function available(a: Account): boolean;
 export declare function routingBlocked(a: Account): boolean;
 export declare function observe(a: Account, event: string, groupId?: string, guild?: boolean): void;

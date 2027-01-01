@@ -69,7 +69,7 @@ ALEMONJS_CORE=../../alemon-workspace/alemonjs/packages/alemonjs CONSOLE_TEST_WOR
 
 ## 查询运营目录
 
-已获得 moderators 授权的插件可通过 listConsoleCatalog 找到自定义命令、事件响应、工作流 ID。查询只读取运营插件本地规则，不触发指令或试运行，也不返回回复内容、权限名单、工作流目标、动作参数和 Webhook 密钥。不要将目录或统计结果直接作为普通用户帮助列表，目录包含未启用和受权限限制的条目。
+已加载的插件可通过 listConsoleCatalog 找到自定义命令、事件响应、工作流 ID。查询只读取运营插件本地规则，不触发指令或试运行，也不返回回复内容、权限名单、工作流目标、动作参数和 Webhook 密钥。不要将目录或统计结果直接作为普通用户帮助列表，目录包含未启用和受权限限制的条目。
 
 ```ts
 import { listConsoleCatalog, getWorkflowHistory } from 'alemonjs-console/client'
