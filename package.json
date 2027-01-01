@@ -50,7 +50,7 @@
     "@alemonjs/db": "0.0.28",
     "csv-parse": "6.1.0",
     "image-size": "2.4.0",
-    "jsxp": "1.5.1",
+    "jsxp": "1.6.0",
     "koa-router": "^14.0.0",
     "mysql2": "^3.27.0",
     "pg": "^8.23.1",
@@ -64,5 +64,5 @@
   "peerDependencies": {
     "alemonjs": "^2.2.2"
   },
-  "gitHead": "b98004acce1b07411df023e123a4c2999a5dc777"
+  "gitHead": "2e440917ff203fc329d5b81d41d7f82c2e60c7b8"
 }
