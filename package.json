@@ -1,6 +1,6 @@
 {
   "name": "alemonjs-console",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "description": "ALemonJS 机器人运营控制台",
   "license": "MIT",
   "type": "module",
@@ -33,7 +33,7 @@
     "test:paired": "sh test/paired-core.sh",
     "test:consumer": "sh test/package-consumer.sh",
     "test:web-ux": "node test/web-ux.mjs",
-    "test:browser": "node test/browser.mjs && node test/permissions-browser.mjs && node test/delivery-browser.mjs",
+    "test:browser": "node test/browser.mjs && node test/permissions-browser.mjs && node test/delivery-browser.mjs && node test/message-reuse-browser.mjs && node test/inline-image-browser.mjs",
     "test:operations": "node test/single-reply-browser.mjs && node test/operations-browser.mjs",
     "test:postgres": "sh test/postgres.sh",
     "test:local": "node --import ./test/no-addon.mjs --test test/worker.test.mjs"
@@ -64,5 +64,5 @@
   "peerDependencies": {
     "alemonjs": "^2.2.2"
   },
-  "gitHead": "85d066dfa33af3f3f4d7d6453816a286d065f001"
+  "gitHead": "6c614efdb1d71b0d5996c2daca7df3b7a0b48305"
 }
