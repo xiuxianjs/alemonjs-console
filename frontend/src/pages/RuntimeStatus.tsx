@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { useAccount } from './Client';
+import { Avatar } from '@/components/ui/avatar';
 import { Activity, RefreshCw } from 'lucide-preact';
 import { admin } from '@/api/console';
 import { Card } from '@/components/ui/card';
@@ -31,6 +33,8 @@ export function RuntimeStatus({ sessionId }: { sessionId: string }) {
     void refresh();
   }, []);
   useVisiblePoll(true, 15000, refresh);
+  const { account } = useAccount();
+  const selected = s?.accounts?.find(a => JSON.stringify([a.platform, String(a.botId)]) === account);
   const states: Record<string, string> = {
     ready: '就绪',
     online: '在线',
@@ -65,7 +69,18 @@ export function RuntimeStatus({ sessionId }: { sessionId: string }) {
         <p>正在读取运行状态…</p>
       ) : (
         <>
-          <dl>
+          {selected && (
+            <div className='runtime-account'>
+              <Avatar name={selected.platform} groupId={account} />
+              <div>
+                <b>{selected.botId}</b>
+                <small>
+                  {selected.platform} · {states[selected.state] || selected.state}
+                </small>
+              </div>
+            </div>
+          )}
+          <dl className='runtime-metrics'>
             {[
               [
                 '运行时长',
@@ -73,11 +88,7 @@ export function RuntimeStatus({ sessionId }: { sessionId: string }) {
               ],
               ['进程 CPU · 单核基准', s.cpu + '%'],
               ['常驻内存', Math.round(s.rss / 1048576) + ' MiB'],
-              ['事件循环延迟 P99', s.loopP99 === null ? '采样中' : s.loopP99 + ' ms'],
-              ['在线账号', s.accounts?.length ? s.online + ' / ' + s.accounts.length : s.accounts ? '暂无账号' : '读取失败'],
-              ['就绪应用', s.loaded + ' / ' + s.apps.length],
-              ['本分钟处理异常', s.minuteErrors],
-              ['应用加载失败', s.apps.filter(a => a.status === 'failed').length]
+              ['事件循环延迟 P99', s.loopP99 === null ? '采样中' : s.loopP99 + ' ms']
             ].map(([label, value]) => (
               <div key={label}>
                 <dt>{label}</dt>
@@ -99,11 +110,24 @@ export function RuntimeStatus({ sessionId }: { sessionId: string }) {
                 '　回复失败 ' +
                 s.today.failed
               : s.enabled
-              ? '统计读取失败'
-              : '未开启消息统计'}
+                ? '统计读取失败'
+                : '未开启消息统计'}
           </p>
           <details>
             <summary>账号与应用明细</summary>
+            <dl>
+              {[
+                ['在线账号', s.accounts?.length ? s.online + ' / ' + s.accounts.length : s.accounts ? '暂无账号' : '读取失败'],
+                ['就绪应用', s.loaded + ' / ' + s.apps.length],
+                ['本分钟处理异常', s.minuteErrors],
+                ['应用加载失败', s.apps.filter(a => a.status === 'failed').length]
+              ].map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
             {s.accounts?.map(a => (
               <div className='monitor-line'>
                 <span>

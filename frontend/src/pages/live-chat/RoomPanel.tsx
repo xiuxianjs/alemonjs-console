@@ -187,7 +187,7 @@ export function RoomPanel({room, bot, updateCount, manageProfile, hasDraft, onLe
       <div className="room-members">
         {items.map(person => <button key={person.id} onClick={() => onMember(person)}>
           <Avatar name={person.name || person.id} groupId={person.id}/><span>{person.name || person.id}</span>
-          <small>{person.id === result?.ownerId ? '群主' : 'role' in person ? roleName(String(person.role || '')) : person.id}</small>
+          <small className="person-role">{person.id === result?.ownerId ? '群主' : 'role' in person ? roleName(String(person.role || '')) : person.id}</small>
         </button>)}
         {!reading && !items.length && <p>暂无匹配成员</p>}
       </div>

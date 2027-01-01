@@ -42,8 +42,10 @@ async function verify(page, secret, entryUrl) {
     if(name!=='申请管理'){
       await page.locator('.contact-book').waitFor();
       const tools = page.getByRole('button',{name:'名单工具',exact:true});
-      if(await tools.count()) await tools.first().click();
-      await page.locator('.contact-layout.with-tools').waitFor();
+      if(await tools.count()) {
+        await tools.first().click();
+        await page.locator('.contact-layout.with-tools').waitFor();
+      }
     }
   };
   const alert = page.getByRole('alertdialog');
@@ -338,14 +340,23 @@ async function verify(page, secret, entryUrl) {
   await answer('放弃修改');
   check(!(await guard()), 'stale guard after leaving');
   await navigate('事件响应');
-  await page.getByRole('searchbox').fill('member.add');
+  await page.getByRole('searchbox', {name:'搜索事件'}).fill('member.add');
   await text('编辑').click();
   const editor = page.getByRole('dialog', { name: '群成员加入' });
   await editor.getByRole('switch').click();
   await text('继续传递', editor).press('ArrowRight');
   await text('新增气泡', editor).click();
+  await canvas.getByLabel('搜索消息组件').fill('图片');
+  check(await canvas.getByLabel('添加图片',{exact:true}).isVisible(),'component search lost image');
+  await canvas.getByLabel('搜索消息组件').fill('');
+  await canvas.getByLabel('回复文字').fill('编辑模式切换');
+  await text('画布模式',canvas).click();
+  check((await canvas.locator('.canvas-piece').first().innerText())==='编辑模式切换','canvas lost form contents');
+  await text('表单模式',canvas).click();
+  await text('撤销',canvas).click();
+  await text('画布模式',canvas).click();
   const initialPieces = canvas.locator('.canvas-piece');
-  check((await initialPieces.count()) === 1 && (await initialPieces.first().innerText()) === 'hello word', 'new bubble default text');
+  check((await initialPieces.count()) === 1 && (await canvas.getByLabel('回复文字').inputValue()) === '' && await text('应用气泡',canvas).isDisabled(), 'new bubble default text');
   const blocks = canvas.locator('.message-block');
   await canvas.locator('.canvas-piece').first().dblclick();
   const inline = canvas.getByLabel('画布文字');
@@ -561,7 +572,7 @@ async function verify(page, secret, entryUrl) {
     await text('确认导入 · 1',importing).click();
     await answer('确认覆盖');
     await importing.waitFor({state:'hidden'});
-    await page.getByRole('searchbox').fill('member.add');
+    await page.getByRole('searchbox', {name:'搜索事件'}).fill('member.add');
   }
   await page
     .getByText(/欢迎加入.*按钮组/)
@@ -590,7 +601,7 @@ async function verify(page, secret, entryUrl) {
   await editor.waitFor({ state: 'hidden' });
   await page.getByRole('switch', { name: '仅已启用' }).click();
   await text('重置筛选').click();
-  check(!(await page.getByRole('searchbox').inputValue()), 'event filter did not reset');
+  check(!(await page.getByRole('searchbox', {name:'搜索事件'}).inputValue()), 'event filter did not reset');
   await navigate('运营概览');
   await text('已启用指令').click();
   check((await page.getByLabel('自定义指令状态').inputValue()) === 'enabled', 'overview filter lost');
@@ -607,7 +618,7 @@ async function verify(page, secret, entryUrl) {
   check(!(await search.inputValue()), 'Escape did not clear search');
   await search.fill('测试');
   const sendDemo = async (title, op) => {
-    await text(title).first().click();
+    await text('单独推送',page.locator('.contact-detail')).click();
     const modal = page.getByRole('dialog', { name: title, exact: true });
     await text('新增气泡', modal).click();
     const body = canvas.getByRole('textbox', { name: '回复文字' });
@@ -703,13 +714,15 @@ async function verify(page, secret, entryUrl) {
   check((await search.inputValue()) === '测试', 'lost group filter');
   for (const name of ['群聊管理', '好友管理', '申请管理']) {
     if (name !== '群聊管理') await navigate(name);
-    await search.fill('对象12');
-    await text('对象12').last().waitFor();
+    const filterBox=name==='申请管理'?page.locator('.inbox-body').getByRole('searchbox'):search;
+    await filterBox.fill('对象12');
+    await text('对象12').filter({visible:true}).last().waitFor();
     const response = page.waitForResponse(r => name === '申请管理' ? r.url().endsWith('/api/social') : r.url().includes('/api/contacts?') && r.request().method() === 'POST');
+    if(name!=='申请管理')await page.locator('.contact-menu-trigger').click();
     await text('刷新列表').click();
     await response;
     await text('正在与适配器通信…').waitFor({ state: 'hidden' });
-    check((await search.inputValue()) === '对象12', 'refresh cleared ' + name);
+    check((await filterBox.inputValue()) === '对象12', 'refresh cleared ' + name);
   }
   await page.getByRole('button', { name: /同意 · 对象12/ }).click();
   await page.getByRole('dialog', { name: '同意 · 对象12' }).waitFor();
@@ -733,15 +746,15 @@ async function verify(page, secret, entryUrl) {
   await text('已处理示例').waitFor();
   check(await page.getByRole('button',{name:/同意 · 已处理示例|拒绝 · 已处理示例/}).count()===0,'已处理的申请不能重审');
   await navigate('好友管理');
-  await text('对象12').last().waitFor();
+  await text('对象12').filter({visible:true}).last().waitFor();
   check((await search.inputValue()) === '对象12', 'lost query after navigation');
   await sendDemo('发送私信', 'sendUser');
   await search.fill(' 对象12 ');
-  await text('对象12').last().waitFor();
+  await text('对象12').filter({visible:true}).last().waitFor();
   await search.fill('');
   await text('下一页').click();
   await navigate('群聊管理');
-  await text('对象12').last().waitFor();
+  await text('对象12').filter({visible:true}).last().waitFor();
   await navigate('好友管理');
   await page.getByRole('navigation',{name:'分页'}).getByRole('status').filter({hasText:/第.*2.*共.*2/}).waitFor();
   let galleryState;
@@ -855,6 +868,7 @@ async function verify(page, secret, entryUrl) {
   await page.setViewportSize({ width: 1366, height: 840 });
   await text('＋ 新增指令').click();
   await text('新增气泡', newCommand).click();
+  await canvas.getByLabel('回复文字').fill('触屏甲');
   {
     await page.setViewportSize({ width: 375, height: 812 });
     const session = await page.context().newCDPSession(page);
@@ -880,7 +894,7 @@ async function verify(page, secret, entryUrl) {
     check((await pieces.count()) === 2 && (await pieces.last().getAttribute('data-kind')) === 'text', 'touch tap add');
     await canvas.getByLabel('回复文字').fill('触屏乙');
     await gesture(pieces.last(), await point(pieces.first(), 0.1), true);
-    check((await pieces.first().innerText()) === 'hello word', 'touch cancel reordered');
+    check((await pieces.first().innerText()) === '触屏甲', 'touch cancel reordered');
     await gesture(pieces.last(), await point(pieces.first(), 0.1));
     check((await pieces.first().innerText()) === '触屏乙', 'touch reorder');
     await gesture(pieces.last(), await point(removal));
@@ -893,6 +907,8 @@ async function verify(page, secret, entryUrl) {
     await text('新增气泡', newCommand).click();
   }
   {
+    await text('画布模式', canvas).click();
+    await canvas.getByLabel('回复文字').fill('保留的正文');
     const problems = [];
     const expectState = (ok, label) => {
       if (!ok) problems.push(label);
@@ -1213,7 +1229,11 @@ async function verify(page, secret, entryUrl) {
   let count = 0;
   for (const width of [1366, 961, 960, 768, 375, 320]) {
     await page.setViewportSize({ width, height: 812 });
-    if (width === 375) await page.locator('main .theme').click();
+    if (width === 375) {
+      await page.locator('nav .menu').click();
+      await page.locator('.mobile-navigation .theme').click();
+      await page.keyboard.press('Escape');
+    }
     for (let i = 0; i < menuCount; i++) {
       await page.locator('nav .menu:visible, nav .links:visible').first().waitFor();
       const mobile = await page.locator('nav .menu').isVisible();

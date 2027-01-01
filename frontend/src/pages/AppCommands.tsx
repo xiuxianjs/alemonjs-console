@@ -41,21 +41,24 @@ export default function AppCommands({ view }: { view: { query: string; page: num
         <span className='sr-only' role='status'>{terms.length ? '匹配 ' + commands.length + ' 条应用指令' : ''}</span>
         <p>仅展示可枚举路由。插件内部的文本判断无法自动识别。</p>
         {!commands.length && <Empty>{query ? '没有匹配的应用指令' : '暂无可展示的应用指令'}</Empty>}
-        {commands.slice(current * 15, current * 15 + 15).map((c) => (
-          <Item key={c.id}>
+        {commands.slice(current * 15, current * 15 + 15).map((c,i,rows) => (
+          <div key={c.id} className="app-command">
+          {rows[i-1]?.app !== c.app && <h3>{c.app}</h3>}
+          <Item>
             <ItemContent>
               <b>{c.trigger}</b>
               {c.description && <p>{c.description}</p>}
             </ItemContent>
             <ItemActions>
               <small>
-                {c.app} · {c.kind}
+                {c.kind}
               </small>
               <Allowed action='permission'>
                 <PermissionButton id={c.id} title={c.app + ' · ' + c.trigger} policy={state.permissions[c.id]} />
               </Allowed>
             </ItemActions>
           </Item>
+          </div>
         ))}
         <Pagination pages={pages} page={current} onChange={index => { view.page = index; go(index); }} start={applicationHeading} />
       </Card>

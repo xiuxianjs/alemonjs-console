@@ -28,7 +28,10 @@ try {
         await page.waitForFunction(expected => document.querySelectorAll('[aria-labelledby="stats-trend-title"] time').length === expected, days);
         const dates = await trend.locator('time').allTextContents();
         assert.equal(dates.length, days);
-        assert.equal(dates.at(-1), new Date(now - (days - 1) * day).toISOString().slice(0, 10));
+        const expected = Array.from({ length: days }, (_, index) =>
+          new Date(now - (days <= 7 ? days - 1 - index : index) * day).toISOString().slice(0, 10));
+        assert.deepEqual(await trend.locator('time').evaluateAll(nodes => nodes.map(node => node.dateTime)), expected);
+        assert.deepEqual(dates, expected.map(date => days <= 7 ? date.slice(5) : date));
         assert.equal((await trend.locator('strong').allTextContents()).reduce((n, t) => n + Number(t), 0), total);
       }
       await trend.focus();

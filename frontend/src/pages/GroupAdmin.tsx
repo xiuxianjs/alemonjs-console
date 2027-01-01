@@ -1,3 +1,4 @@
+import {Pane} from './Client';
 import { DialogSurface } from '@/components/ui/dialog';
 import { GroupDiagnosis } from './GroupDiagnosis';
 import { groupReplies, replyConflicts } from '../../../src/reply-conflicts';
@@ -8,7 +9,7 @@ import { GroupReports, ReportPreview, kinds, titles } from './GroupReports';
 import {InteractionStats} from './InteractionStats';
 import { Allowed } from './shared';
 import { DeliveryChannel } from './Community';
-import { useState, useEffect } from 'preact/hooks';
+import { useState, useEffect, useRef } from 'preact/hooks';
 import { GroupExtras, type Capabilities } from './GroupExtras';
 import { LayoutDashboard, ChartColumn, UserCheck, SlidersHorizontal, ScrollText, Users } from 'lucide-preact';
 import { Card } from '@/components/ui/card';
@@ -349,7 +350,7 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
     key: 'interaction'|'annualGroup'|'annualPersonal'|'interactionMenu'|'activityRanking'|'memberProfile'|'publicRanking'|'personalStats'|'groupOverview'|'welcomeMention' | 'muteDuring' | 'ownerApproval' | 'autoApprove' | 'chat' | 'guard' | 'notify' | 'verify',
     title: string
   ) => (
-    <label className='flex items-center gap-2'>
+    <label className="rule-toggle">
       <Checkbox checked={draft![key]} onInput={(e) => set({ ...draft!, [key]: e.currentTarget.checked })} />
       {title}
     </label>
@@ -367,7 +368,8 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
     </label>
   );
   const content = (
-    <div className='stack'>
+    <div className="stack group-workspace">
+      {target && !requestsOnly && !chatClose && <h2 className="section-heading">{currentSection?.title || tabs[tab]}</h2>}
       <Card>
         <div className='row'>
           <div className='min-w-0'>
@@ -450,14 +452,14 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
           )}
           {!requestsOnly && target && (
             <>
-              <div role='group' aria-label='群管理功能' className='grid grid-cols-2 gap-1 rounded-xl bg-muted p-1 sm:grid-cols-3 xl:grid-cols-6'>
+              <Pane inline={!!chatClose}><div role='group' aria-label='群管理功能' className='grid grid-cols-2 gap-1 rounded-xl bg-muted p-1 sm:grid-cols-3 xl:grid-cols-6'>
                 {navigation.map(({ title, ids, icon: Icon }) => (
-                  <Button key={title} className='px-1 text-sm' aria-pressed={ids.includes(tab)}
+                  <Button key={title} disabled={busy} className='px-1 text-sm' aria-pressed={ids.includes(tab)}
                     variant={ids.includes(tab) ? 'default' : 'ghost'} onClick={() => move(target, ids[0])}>
                     <Icon />{ids.length === 1 && ids[0] === 2 ? '验证记录' : title}
                   </Button>
                 ))}
-              </div>
+              </div></Pane>
               {currentSection && currentSection.ids.length > 1 && (
                 <div className='flex flex-wrap items-center gap-2'>
                   {currentSection.ids.filter(i => i !== 10).map(i => (
@@ -768,6 +770,10 @@ export default function GroupAdmin({ inboxAccount, requestsOnly, initialGroup, b
               ))}
             </NativeSelect>
           </div>
+          {(tab===1||tab===3) && <div className="record-tabs">
+            {(tab===1?['','pending','approved','rejected']:['','confirmed','unconfirmed','skipped']).map(key=>
+              <button key={key} disabled={busy} aria-pressed={state===key} onClick={()=>{go(0);filter(key)}}>{key?states[key]:'全部'}</button>)}
+          </div>}
           {tab === 1 && can('syncRequests') && (
             <Allowed action='groups.syncJoinRequests'>
               <Button
@@ -1097,7 +1103,17 @@ function GroupInsights({
       wait(false);
     }
   }
+  const rankingRequested = useRef(false);
+  useEffect(() => {
+    if(tab!==6)return;
+    let active=true;
+    request<Speakers>('listSpeakers',{ ...group,days,inactive:false,offset:0,limit:20 })
+      .then(rows=>{if(active&&!rankingRequested.current)list(rows)})
+      .catch(e=>{if(active&&!rankingRequested.current)report(String(e))});
+    return ()=>{active=false};
+  },[tab]);
   async function rank(isInactive: boolean, index = 0) {
+    rankingRequested.current=true;
     list(undefined);
     mode(isInactive);
     go(index);
@@ -1214,7 +1230,8 @@ function GroupInsights({
                 </h3>
                 {!data.enabled && <small>统计已暂停</small>}
                 {data.items.map((x, i) => (
-                  <div className='row border-b py-2 break-all' key={x.userId}>
+                  <div className='row border-b py-2 break-all speaker-row' key={x.userId}>
+                    <meter min={0} max={Math.max(1,...data.items.map(item=>item.messages))} value={x.messages} aria-label={x.name+' 发言次数'}/>
                     <div>
                       <b>
                         {page * 20 + i + 1}. {x.name} · {x.messages} 次

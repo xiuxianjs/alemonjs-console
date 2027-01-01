@@ -1,3 +1,4 @@
+import { Avatar } from '@/components/ui/avatar';
 import { admin } from '@/api/console';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/native-select';
@@ -126,10 +127,14 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
   return (
     <ConsoleContext.Provider value={{ ...context, state: { ...context.state, variables } }}>
       <Dialog title={title} close={guard(() => !locked && close())}>
-        <p>
-          {bot.Platform} · {bot.BotId} → {saved?.scope === 'direct' ? '频道私信 · ' : saved?.scope === 'channel' ? '文字频道 · ' : ''}{' '}
-          {batch ? '共 ' + batch.length + ' 个目标' : target.name + ' · ' + target.id}
-        </p>
+        <h3>发送对象</h3>
+        <div className="delivery-target">
+          {(batch || [target]).slice(0,5).map(row=><div key={row.id} className="target-row">
+            <Avatar name={row.name||row.id} groupId={row.id}/>
+            <b>{row.name||row.id}</b>{row.name && row.name !== row.id && <small>ID {row.id}</small>}
+          </div>)}
+          {batch && batch.length>5 && <small>另有 {batch.length-5} 个目标，请展开名单核对</small>}
+        </div>
         <fieldset className='saving-fields contents' disabled={locked}>
           {server && (
             <label>
@@ -177,6 +182,7 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
               </div>
             </details>
           )}
+          <h3>消息内容</h3>
           <div className='message-settings'>
             <div className='stack'>
               {!formats ? (
@@ -186,7 +192,7 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
                 </p>
               ) : (
                 <>
-                  <small className='block mb-2' role='note'>
+                  <small className='block mb-2 push-limits' role='note'>
                     {[
                       formats.image === 'https' ? '仅支持 HTTPS 图片' : formats.image === 'native' ? '支持图片和设计图' : '图片请改用链接',
                       formats.markdown === 'rich' ? '支持原生图文' : '图文按平台格式转换',
@@ -217,9 +223,11 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
               )}
             </div>
           </div>
-          <div className='actions flex-wrap my-3'>
+          <h3>发送设置</h3>
+          <div className="delivery-options">
+            <div>发送账号<b>{bot.Platform} · {bot.BotId}</b></div>
             <label>
-              发送时间（本地）
+              <span>发送时间（本地）<small>{when?'定时发送':'立即发送'}</small></span>
               <Input type='datetime-local' value={when} onInput={e => setWhen(e.currentTarget.value)} />
             </label>
             {when && (

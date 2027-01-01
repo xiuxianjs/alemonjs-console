@@ -26,18 +26,24 @@ export function DropdownMenu({ label, items, disabled }: { label: string; items:
     // Keep the menu in the current dialog's focus scope. A popover also escapes
     // clipping by scroll containers. Older browsers use the same fixed panel.
     panel.showPopover?.();
+    const viewport = window.visualViewport;
     function position() {
       const box = anchor.getBoundingClientRect();
       const scope = anchor.closest('dialog')?.getBoundingClientRect();
-      if (box.bottom < (scope?.top ?? 0) || box.top > (scope?.bottom ?? innerHeight)) {
+      const top = viewport?.offsetTop ?? 0;
+      const bottom = top + (viewport?.height ?? innerHeight);
+      const left = viewport?.offsetLeft ?? 0;
+      const width = viewport?.width ?? innerWidth;
+      if (box.bottom < Math.max(top, scope?.top ?? top) || box.top > Math.min(bottom, scope?.bottom ?? bottom)) {
         close();
         return;
       }
-      const above = box.top - 12;
-      const below = innerHeight - box.bottom - 12;
+      const above = box.top - top - 12;
+      const below = bottom - box.bottom - 12;
       const flip = below < panel.scrollHeight && above > below;
       panel.style.maxHeight = Math.max(0, flip ? above : below) + 'px';
-      panel.style.left = Math.max(8, Math.min(box.right, innerWidth - 8) - panel.offsetWidth) + 'px';
+      panel.style.maxWidth = Math.max(0, width - 16) + 'px';
+      panel.style.left = Math.max(left + 8, Math.min(box.right, left + width - 8) - panel.offsetWidth) + 'px';
       panel.style.top = (flip ? box.top - panel.offsetHeight - 4 : box.bottom + 4) + 'px';
     }
     function outside(event: Event) {
@@ -51,11 +57,15 @@ export function DropdownMenu({ label, items, disabled }: { label: string; items:
     document.addEventListener('focusin', outside);
     window.addEventListener('scroll', position, true);
     window.addEventListener('resize', position);
+    viewport?.addEventListener('resize', position);
+    viewport?.addEventListener('scroll', position);
     return () => {
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('focusin', outside);
       window.removeEventListener('scroll', position, true);
       window.removeEventListener('resize', position);
+      viewport?.removeEventListener('resize', position);
+      viewport?.removeEventListener('scroll', position);
     };
   }, [visible]);
   return (
@@ -86,7 +96,7 @@ export function DropdownMenu({ label, items, disabled }: { label: string; items:
           role='menu'
           aria-label={label}
           tabIndex={-1}
-          className='fixed inset-auto z-50 m-0 min-w-[9rem] max-w-[calc(100vw-16px)] overflow-y-auto rounded-lg border border-solid border-border bg-card p-1 text-card-foreground shadow-lg'
+          className='fixed inset-auto z-50 m-0 min-w-[9rem] max-w-[calc(100vw-16px)] overflow-y-auto rounded-lg border border-solid border-border bg-card p-1 text-card-foreground shadow-[var(--menu-shadow)]'
           onKeyDown={e => {
             if (e.key === 'Escape' || e.key === 'Tab') {
               e.preventDefault();
@@ -140,7 +150,7 @@ export function DropdownMenu({ label, items, disabled }: { label: string; items:
               aria-checked={item.checked}
               disabled={item.disabled}
               className={
-                'flex w-full items-center justify-start gap-2 rounded-md border-0 bg-transparent px-3 py-2 text-left text-sm outline-none hover:bg-accent focus:bg-accent disabled:opacity-50 ' +
+                'flex w-full items-center justify-start gap-2 rounded-md border-0 bg-transparent px-3 py-2 text-left text-sm outline-none enabled:hover:bg-muted focus:bg-muted disabled:opacity-50 ' +
                 (item.danger ? 'text-destructive-foreground' : 'text-card-foreground')
               }
               onClick={() => {

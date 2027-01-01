@@ -281,6 +281,12 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
         <DirectMessage
           bot={bot}
           target={target}
+          members={kind === 'groups' && !audience && !batch && can('view.groups') && bot.features.includes('members') &&
+            (!target.destination || target.destination.scope === 'group')
+              ? () => admin<Awaited<ReturnType<import('./Markdown').MemberSource>>>(sessionId, 'social', '', {
+                  op: 'members', bot: bot.key, group: target.id
+                })
+              : undefined}
           batch={batch}
           audience={
             audience ? { adjust: () => modal('lists'), scopeLabel, label: allLabel, partial: audience.partial, updatedAt: audience.updatedAt } : undefined

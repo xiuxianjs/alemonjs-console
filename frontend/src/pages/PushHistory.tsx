@@ -1,3 +1,4 @@
+import {List} from './Client';
 import Social from './Social';
 import { Dialog } from './shared';
 import { MessageClipboard } from './MessageClipboard';
@@ -99,6 +100,7 @@ export default function PushHistory({ back, destination }: { back: () => void; d
           }
           setReadError('');
           show(result);
+          expand(previous => previous && !result.items.some(r=>JSON.stringify([r.app,r.platform,r.botId,r.requestId])===previous)?'':previous);
           if (result.items.some(t => ['pending', 'scheduled', 'sending'].includes(t.state))) timer = setTimeout(load, 3000);
         }
       } catch (e) {
@@ -216,7 +218,15 @@ export default function PushHistory({ back, destination }: { back: () => void; d
   </>;
   if (!can('push.history')) return <Card>{createControls}</Card>;
   return (
-    <Card>
+    <Card className="client-push">
+      <List title="推送记录" entries={[...(can('push.createPush')||can('push.manageRate')?[{
+          title:'新建推送',icon:'Send' as const,hint:'选择收件人与发送内容',active:creating,run:()=>create(true)
+        }]:[]),...(data?.items??[]).map(r=>{
+        const id=JSON.stringify([r.app,r.platform,r.botId,r.requestId]);
+        return {title:r.message?.map(summary).join(' · ')||r.types.join(' · ')||r.botId,icon:'History' as const,
+          hint:labels[r.state]+' · '+time(r.scheduleAt||r.createdAt),active:opened===id,disabled:busy,
+          run:()=>{select('');search('');expand(id);requestAnimationFrame(()=>document.querySelector('.client-push details[open]')?.scrollIntoView({block:'start'}))}};
+      })]}/>
       <div className='row toolbar'>
         <h2 ref={heading} tabIndex={-1}>推送记录</h2>
         {createControls}
@@ -270,6 +280,15 @@ export default function PushHistory({ back, destination }: { back: () => void; d
               共 {r.items.length} 个目标 · 平台已确认 {completed} · 失败 {failed} · 回执不明 {uncertain} · 待完成 {pending} · 已取消 {cancelled}
             </summary>
             {opened === key && <>
+            <div className="receipt-metrics">
+              {([
+                ['发送对象', r.items.length, 'total'],
+                ['平台已确认', completed, 'confirmed'],
+                ['失败', failed, 'failed'],
+                ['回执不明', uncertain, 'unknown']
+              ] as const).map(([label,total,state])=>
+                <div key={state} data-state={total ? state : undefined}><small>{label}</small><b>{total}</b></div>)}
+            </div>
             <p>
               {r.notice && (
                 <span className='block'>
@@ -330,8 +349,8 @@ export default function PushHistory({ back, destination }: { back: () => void; d
             )}
             {!matching.length && <p>没有匹配的发送对象</p>}
             {r.items.map((i, index) => visible(i) && (
-              <div className='mt-3 border-t pt-2' key={index}>
-                <b>{targetLabel(i.target)}</b>　{labels[i.state]}　尝试 {i.attempts} 次　已确认气泡 {i.confirmed}/{i.total || '—'}
+              <div className='mt-3 border-t pt-2 receipt-line' key={index} data-status={i.state}>
+                <b>{targetLabel(i.target)}</b>　<span>{labels[i.state]}</span>　尝试 {i.attempts} 次　已确认气泡 {i.confirmed}/{i.total || '—'}
                 {i.error && <p className='warn'>{i.error}</p>}
                 {i.state === 'waiting' && <small>下次执行 {time(i.nextAt)}</small>}
                 <div className='actions flex-wrap'>

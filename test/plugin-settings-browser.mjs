@@ -13,6 +13,7 @@ try {
     await page.locator('nav .links').getByText('插件配置', { exact: true }).click();
     const button = name => page.getByRole('button', { name, exact: true });
     const interval = page.getByLabel('同步间隔（秒）');
+    await page.locator('.client-slot').getByRole('button',{name:/会话与统计/}).click();
     const recent = page.getByRole('switch', { name: '最近会话' });
     await recent.click();
     assert.equal(await recent.getAttribute('aria-checked'), 'false');
@@ -22,10 +23,17 @@ try {
     await recent.click();
     await button('撤销修改').click();
     assert.equal(await recent.getAttribute('aria-checked'), 'true');
+    const sections = page.locator('.client-slot');
+    await sections.getByRole('button',{name:/通讯录同步/}).click();
+    await interval.fill('59');
+    await sections.getByRole('button',{name:/基础配置/}).click();
+    await button('保存配置 · 1').click();
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-invalid')==='true');
     await page.setViewportSize({width:320,height:650});
     for (const value of ['59','86401','60.5','']) {
       await interval.fill(value);
       await button('保存配置 · 1').click();
+      await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-invalid')==='true');
       assert.ok(await interval.evaluate(el => document.activeElement === el && el.getBoundingClientRect().top >= 0));
       assert.equal(await interval.getAttribute('aria-invalid'),'true');
       assert.equal(await page.getByRole('alertdialog').count(),0);
@@ -45,6 +53,7 @@ try {
     await other.goto(app.url);
     await other.locator('nav .links').getByText('插件配置', {exact:true}).click();
     const otherInterval = other.getByLabel('同步间隔（秒）');
+    await other.locator('.client-slot').getByRole('button',{name:/通讯录同步/}).click();
     await otherInterval.fill('300');
     await interval.fill('240');
     await page.getByLabel('数据库实例名').fill('isolated-preview');
@@ -68,6 +77,33 @@ try {
       await page.setViewportSize({width, height: 800});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
+    const grants = sections.getByRole('button',{name:/插件授权/});
+    await grants.click();
+    const access = page.locator('.plugin-access');
+    await access.getByLabel('可信插件包名').fill('fixture-reader');
+    await button('选择插件').click();
+    const read = access.getByRole('switch',{name:'群数据读取'});
+    const manage = access.getByRole('switch',{name:'群管理（含读取）'});
+    await manage.click();
+    assert.equal(await read.getAttribute('aria-checked'),'true');
+    assert.ok(await read.isDisabled());
+    await manage.click();
+    assert.equal(await read.getAttribute('aria-checked'),'false');
+    await read.click();
+    await access.locator('summary').click();
+    assert.equal(await access.locator('textarea').first().inputValue(),'fixture-reader');
+    await button('保存配置 · 1').click();
+    await button('确认保存').click();
+    await page.getByText('配置已保存。',{exact:true}).waitFor();
+    await page.reload();
+    await grants.click();
+    await access.locator('option[value=fixture-reader]').waitFor({state:'attached'});
+    assert.equal(await read.getAttribute('aria-checked'),'true');
+    assert.equal(await manage.getAttribute('aria-checked'),'false');
+    await read.click();
+    await button('保存配置 · 1').click();
+    await button('确认保存').click();
+    await page.getByText('配置已保存。',{exact:true}).waitFor();
     assert.deepEqual(errors, []);
     console.log('PASS settings');
   });

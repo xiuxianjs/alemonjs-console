@@ -61,7 +61,7 @@ function Edit({ initial, close }: { initial: EventReply; close: () => void }) {
           }} />
         </Allowed>
         <fieldset className='saving-fields contents' disabled={pasting} key={generation}>
-          <div className='message-settings'>
+          <div className='message-settings event-fields'>
             <div className='stack'>
               <div className='row'>
                 <label className='actions'>

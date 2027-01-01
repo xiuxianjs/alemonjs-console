@@ -120,6 +120,11 @@ async function verify(page, password, screenshot, entryUrl) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const text = (name, root = page) => root.getByText(name, { exact: true });
+  async function contactAction(name) {
+    const menu=page.locator('.contact-menu');
+    if(!await menu.isVisible()) await page.locator('.contact-menu-trigger').click();
+    await text(name,menu).click();
+  }
   const nav = async name => {
     const tab = { '群聊管理': '群聊', '好友管理': '好友' }[name];
     const links = page.locator('nav .links');
@@ -148,6 +153,13 @@ async function verify(page, password, screenshot, entryUrl) {
   await monitor.getByRole('button',{name:'刷新运行状态'}).click();
   await monitor.locator('summary').click();
   await monitor.locator('details[open]').waitFor();
+  await monitor.getByText('本分钟处理异常',{exact:true}).waitFor();
+  const avatar = page.locator('.bot-avatar:visible');
+  await avatar.waitFor();
+  await avatar.click();
+  await page.locator('.client-head .client-popup:visible').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.client-head .client-popup').waitFor({state:'hidden'});
   await monitor.locator('summary').click();
   const warning=page.getByText(/自动同步异常 · /).first();
   await warning.click();
@@ -334,12 +346,13 @@ async function verify(page, password, screenshot, entryUrl) {
   const pickBot=page.getByLabel('选择机器人',{exact:true});
   await pickBot.selectOption(JSON.stringify(['telegram','stored']));
   await text('离线示例').first().waitFor();
-  await page.locator('details.contact-status:not([open]) > summary').click();
+  await contactAction('账号状态与同步详情');
   await text('无远程列表').waitFor();
+  await page.locator('.contact-menu-trigger').click();
   if(await text('刷新列表').count())throw Error('无远程好友列表时不应展示刷新');
   await pickBot.selectOption(JSON.stringify(['onebot','42']));
   await text('柠檬').first().waitFor();
-  await text('同步策略').click();
+  await contactAction('同步策略');
   const policyDialog=page.getByRole('dialog',{name:'自动同步策略',exact:true});
   await policyDialog.getByLabel('同步间隔（秒）',{exact:true}).fill('450');
   await policyDialog.getByLabel('名称冲突',{exact:true}).selectOption('keep');
@@ -455,7 +468,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('保存周报计划',policyDialog).waitFor()
   if(await policyDialog.getByLabel('报表发送时间').inputValue()!=='10:25'||await policyDialog.getByLabel('报表发送星期').inputValue()!=='3'||await policyDialog.getByLabel('报表发送平台 备用 1-1').inputValue()!=='telegram')throw Error('周报计划未保存')
   await policyDialog.getByRole('button',{name:'关闭'}).click();
-  await text('同步策略').click();
+  await contactAction('同步策略');
   await policyDialog.getByText(/每 450 秒/).waitFor();
   await policyDialog.getByText(/主动消息提醒/).click();
   if(await policyDialog.getByLabel('发送账号 1').inputValue()!=='456'||await policyDialog.getByLabel('提醒对象 ID 备用 1-1').inputValue()!=='-123456'||await policyDialog.getByLabel('发送平台 备用 1-1').inputValue()!=='telegram')throw Error('跨平台备用账号未持久化');
@@ -466,7 +479,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await profile.getByLabel('本地备注',{exact:true}).fill('独立本地备注');
   await text('保存本地资料',profile).click();
   await page.getByText(/独立本地备注/).first().waitFor();
-  await text('同步差异').click();
+  await contactAction('同步差异');
   const differences=page.getByRole('dialog',{name:'同步差异',exact:true});
   await differences.getByLabel('全部备注',{exact:true}).selectOption('platform');
   await text('批量处理（1 项）',differences).click();
@@ -488,24 +501,33 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('本地资料').first().click();
   await profile.getByLabel('本地备注',{exact:true}).fill('12345');
   await text('保存本地资料',profile).click();
-  await page.getByText(/19 · 12345$/).first().waitFor();
+  const facts=page.locator('.contact-detail .contact-facts');
+  await text('19',facts).first().waitFor();
+  await text('12345',facts).first().waitFor();
   await text('成员').first().click();
-  await text('已同步成员').waitFor();
-  await page.getByRole('dialog', { name: '测试群 · 群成员' }).getByRole('button', { name: '关闭' }).click();
+  const membersDialog = page.getByRole('dialog', { name: '测试群 · 群成员' });
+  await text('已同步成员', membersDialog).waitFor();
+  await membersDialog.getByRole('button', { name: '关闭' }).click();
   await nav('好友管理');
+  const closePicker = async () => {
+    const picker=page.getByRole('dialog',{name:/^(好友|群聊)推送$/});
+    if(await picker.isVisible())await picker.getByRole('button',{name:'关闭',exact:true}).first().click();
+  };
+  await text('好友推送').click();
   await text('推送频率').click();
   const rate = page.getByRole('dialog', { name: '推送频率' });
   await rate.getByLabel('最小发送间隔（秒）').fill('0.1');
   await rate.getByLabel('每分钟最多发送（次）').fill('50');
   await text('保存频率', rate).click();
   await rate.waitFor({ state: 'hidden' });
+  await closePicker();
   for (const [i, title] of ['发送私信', '发送群消息'].entries()) {
     if (i) {
       await nav('群聊管理');
-      await text('刷新列表').click();
+      await contactAction('刷新列表');
       await text('测试群',page.locator('main')).last().waitFor();
     }
-    await text(title).first().click();
+    await text('单独推送').first().click();
     const modal = page.getByRole('dialog', { name: title, exact: true });
     await text('新增气泡', modal).click();
     const canvas = page.getByRole('dialog', { name: '气泡设计器' });
@@ -513,9 +535,31 @@ async function verify(page, password, screenshot, entryUrl) {
     if (await canvas.getByLabel('添加按钮组', { exact: true }).count()) throw Error('OneBot 不应展示交互按钮');
     if (Boolean(await canvas.getByLabel('添加@指定用户', { exact: true }).count()) !== Boolean(i)) throw Error('私信与群提及能力错误');
     await canvas.getByRole('textbox', { name: '回复文字' }).fill('你好');
+    if (i === 0) {
+      const original = page.viewportSize();
+      await page.setViewportSize({width: 341, height: 203});
+      const field = canvas.getByRole('textbox', {name: '回复文字'});
+      if (!await field.isVisible()) await text('属性', canvas).click();
+      await field.scrollIntoViewIfNeeded();
+      await field.fill('你好');
+      assert.ok(await field.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        const y = Math.min(innerHeight - 1, rect.bottom - 1);
+        return y > rect.top && document.elementFromPoint(rect.left + rect.width / 2, y) === el;
+      }), '缩放后编辑器输入区被遮挡');
+      await page.setViewportSize(original);
+    }
     await text('应用气泡', canvas).click();
+    const body = modal.getByLabel('推送正文');
+    if (await body.inputValue() !== '你好') throw Error('气泡未同步至正文');
+    await body.fill('你好！');
+    await text('气泡设计器',modal).click();
+    if (await canvas.getByLabel('回复文字').inputValue() !== '你好！') throw Error('正文未同步至编辑器');
+    await text('取消',canvas).click();
+    await body.fill('你好');
     await text('确认' + title, modal).click();
     await page.getByText(/平台已确认发送/).waitFor();
+    await text(i?'群聊推送':'好友推送').click();
     await page.getByRole('button', { name: i ? /推送给全部群聊/ : /推送给全部好友/ }).click();
     await text('新增气泡', modal).click();
     await canvas.getByRole('textbox', { name: '回复文字' }).fill('全量测试');
@@ -542,7 +586,8 @@ async function verify(page, password, screenshot, entryUrl) {
       await text('核对定向推送', modal).click();
     } else await text('核对全量推送', modal).click();
     await text('确认推送', page.getByRole('alertdialog')).click();
-    await page.getByText(/已创建定时推送.*1 批/).waitFor();
+    await page.getByText(/已创建定时推送.*1 批/).first().waitFor();
+    await closePicker();
   }
   await page.setViewportSize({ width: 320, height: 800 });
   if (!(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))) throw Error('mobile overflow');
@@ -550,11 +595,13 @@ async function verify(page, password, screenshot, entryUrl) {
   for (const platform of ['discord', 'telegram']) {
     await page.getByLabel('选择机器人', { exact: true }).selectOption(JSON.stringify([platform, '42']));
     if (platform === 'discord') {
-      await text('刷新列表').click();
+      await contactAction('刷新列表');
       await text('测试群',page.locator('main')).last().waitFor();
       await text('发送群消息').first().click();
       await page.getByLabel('文字频道', { exact: true }).selectOption('501');
     } else {
+      await text('群聊推送').click();
+      await text('指定 ID 发送').click();
       await page.getByLabel('群聊或会话 ID').fill('-822');
       await text('按 ID 发送').click();
     }
@@ -600,6 +647,7 @@ async function verify(page, password, screenshot, entryUrl) {
     record.items[1].state = 'unconfirmed';
     await route.fulfill({response, json});
   });
+  await closePicker();
   await nav('推送记录');
   const retry = text('重试失败目标（1）').first();
   const mail = page.locator('details').filter({hasText:'定时发送示例'}).first();
@@ -675,15 +723,19 @@ async function verify(page, password, screenshot, entryUrl) {
   await page.getByRole('main').getByRole('button',{name:/^返回/}).first().click();
   await nav('好友管理');
   await pickBot.selectOption(JSON.stringify(['telegram','42']));
+  await text('好友管理器').click();
   await text('批量识别 ID').click();
   await page.getByLabel('批量 ID', { exact: true }).fill('99888，-99889 99888');
   await text('识别 ID').click();
   await text('导入所选（2）').click();
   await text('确认导入', page.getByRole('alertdialog')).click();
   await text('99888').first().waitFor();
+  const friendManager=page.getByRole('dialog',{name:'好友管理器',exact:true});
+  if(await friendManager.isVisible())await friendManager.getByRole('button',{name:'关闭管理器',exact:true}).first().click();
   await nav('群聊管理');
   await pickBot.selectOption(JSON.stringify(['telegram','42']));
   await text('-99889').first().waitFor();
+  if(!await text('名单导入导出').isVisible())await text('群聊管理器').click();
   await text('名单导入导出').click();
   const transfer = page.getByRole('dialog', { name: '群聊名单导入导出' });
   for (const format of ['xlsx', 'csv']) {
@@ -712,6 +764,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('导入群聊名单', transfer).click();
   await text('确认导入', page.getByRole('alertdialog')).click();
   await page.getByText(/已导入群聊名单/).waitFor();
+  if(!await text('名单导入导出').isVisible())await text('群聊管理器').click();
   await text('名单导入导出').click();
   await transfer.getByLabel('映射模板').selectOption({ label: '测试模板' });
   await transfer.getByLabel('映射模板').selectOption('');
@@ -751,6 +804,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('校验并重新导入（1）', transfer).click();
   await text('确认重新导入', page.getByRole('alertdialog')).click();
   await text('已重新导入 1 条修正记录').waitFor();
+  if(!await text('名单导入导出').isVisible())await text('群聊管理器').click();
   await text('名单导入导出').click();
   await text('导入记录', transfer).click();
   await transfer
@@ -761,6 +815,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('撤销导入', transfer).first().click();
   await text('确认撤销', page.getByRole('alertdialog')).click();
   await text('已撤销导入').waitFor();
+  if(!await text('名单导入导出').isVisible())await text('群聊管理器').click();
   await text('名单导入导出').click();
   await transfer.locator('input[type=file]:enabled').waitFor()
   await transfer.getByLabel('选择名单文件').evaluate((input) => {
@@ -783,6 +838,8 @@ async function verify(page, password, screenshot, entryUrl) {
   await text('确认取消', page.getByRole('alertdialog')).click();
   await transfer.getByText(/已取消 · 千行/).waitFor();
   await transfer.getByRole('button', { name: '关闭', exact: true }).click();
+  const groupManager=page.getByRole('dialog',{name:'群聊管理器',exact:true});
+  if(await groupManager.isVisible())await groupManager.getByRole('button',{name:'关闭管理器',exact:true}).first().click();
 
   await nav('聊天室');
   await page.waitForURL('**/#/chat');
@@ -800,6 +857,38 @@ async function verify(page, password, screenshot, entryUrl) {
   const filterChats = side.getByRole('searchbox');
   await composer.fill('保留草稿 🙂');
   await page.setViewportSize({width:390,height:790});
+  // Simulate a keyboard that pans the visual viewport without resizing the page.
+  const checkComposer = async () => {
+    await page.waitForFunction(() => {
+      const viewport = window.visualViewport;
+      const bounds = ['.chat-editor textarea', '.chat-editor [aria-label="发送消息"]'].map(selector =>
+        document.querySelector(selector)?.getBoundingClientRect()
+      );
+      return bounds.every(rect => rect && rect.height > 0 && rect.top >= viewport.offsetTop &&
+        rect.bottom <= viewport.offsetTop + viewport.height && rect.left >= 0 && rect.right <= innerWidth);
+    });
+    assert.equal(await composer.inputValue(), '保留草稿 🙂');
+  };
+  try {
+    await page.evaluate(() => {
+      Object.defineProperties(visualViewport, {
+        height: { configurable: true, value: 360 },
+        offsetTop: { configurable: true, value: 64 }
+      });
+      visualViewport.dispatchEvent(new Event('resize'));
+    });
+    await checkComposer();
+  } finally {
+    await page.evaluate(() => {
+      delete visualViewport.height;
+      delete visualViewport.offsetTop;
+      visualViewport.dispatchEvent(new Event('resize'));
+    });
+  }
+  for (const [width, height] of [[844, 212], [568, 180], [320, 480], [390, 790]]) {
+    await page.setViewportSize({width, height});
+    await checkComposer();
+  }
   await page.getByRole('button',{name:'返回会话列表',exact:true}).click();
   await side.waitFor();
   assert.equal(await page.getByRole('log').count(),0);

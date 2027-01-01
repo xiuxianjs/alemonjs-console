@@ -1,3 +1,4 @@
+import {Pane,useAccount} from './Client';
 import { useEffect, useState } from 'preact/hooks';
 import { admin } from '@/api/console';
 import { Input } from '@/components/ui/input';
@@ -12,6 +13,7 @@ type MessageStatistics = Awaited<ReturnType<typeof messageStats>>;
 type Accounts = { enabled: boolean; accounts: { platform: string; botId: string }[] };
 const day = 86400000;
 export default function Statistics() {
+  const {account:preferred}=useAccount();
   const { sessionId } = useConsole();
   const [info, setInfo] = useState<Accounts>(),
     [key, select] = useState(''),
@@ -33,7 +35,8 @@ export default function Statistics() {
       .then(i => {
         if (!live) return;
         setInfo(i);
-        select(old => (i.accounts.some(a => JSON.stringify(a) === old) ? old : JSON.stringify(i.accounts[0] ?? null)));
+        const match = i.accounts.find(a => JSON.stringify([a.platform, a.botId]) === preferred);
+        select(old => JSON.stringify(match ?? i.accounts.find(a => JSON.stringify(a) === old) ?? i.accounts[0] ?? null));
       })
       .catch(e => {
         if (live) fail(String(e));
@@ -41,7 +44,7 @@ export default function Statistics() {
     return () => {
       live = false;
     };
-  }, [sessionId, version]);
+  }, [sessionId, version,preferred]);
   useEffect(() => {
     let live = true;
     result(undefined);
@@ -108,13 +111,13 @@ export default function Statistics() {
               </NativeSelect>
             </div>
             <p id='stats-period-note' className='text-sm text-muted-foreground'>按 UTC 零点划分日期，包含今天截至查询时的数据。</p>
-            <div className='flex flex-wrap gap-2'>
+            <Pane><div className="client-section"><h3>数据分析</h3>
               {['消息统计', '用户统计', '指令统计'].map((label, i) => (
                 <Button aria-pressed={tab === i} variant={tab === i ? 'default' : 'outline'} onClick={() => choose(i)}>
                   {label}
                 </Button>
               ))}
-            </div>
+            </div></Pane>
             {!data && !error && <p role='status'>正在查询统计…</p>}
             {data && tab === 2 && (
               <>
@@ -194,21 +197,26 @@ export default function Statistics() {
                   role='region'
                   aria-labelledby='stats-trend-title'
                   tabIndex={0}
-                  className='stack max-h-96 overflow-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'
+                  className={period<=7?'client-chart':'stack max-h-96 overflow-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'}
                 >
-                  {data.trend
-                    .slice()
-                    .reverse()
-                    .map(t => (
-                      <div className='flex items-center gap-3 text-sm tabular-nums'>
-                        <time>{new Date(t.date).toISOString().slice(0, 10)}</time>
+                  {(period<=7?data.trend:data.trend.slice().reverse())
+                    .map(t => {
+                      const date = new Date(t.date).toISOString().slice(0, 10);
+                      return <div key={date} className='flex items-center gap-3 text-sm tabular-nums'>
+                        <time dateTime={date} title={date + " UTC"}>{period <= 7 ? date.slice(5) : date}</time>
                         <div aria-hidden='true' className='flex-1 rounded bg-muted'>
-                          <div className='h-2 rounded bg-primary' style={{ width: (100 * t[metric]) / max + '%' }} />
+                          <div className='h-2 rounded bg-primary' style={period<=7?{height:(100*t[metric])/max+'%'}:{ width: (100 * t[metric]) / max + '%' }} />
                         </div>
                         <strong>{t[metric]}</strong>
-                      </div>
-                    ))}
+                      </div>;
+                    })}
                 </div>
+                {!users && <section className="message-breakdown">
+                  <h3>消息来源</h3>
+                  {Object.entries({'群聊':data.group,'私聊':data.private}).map(([name,count])=>
+                    <div key={name}><span>{name}</span><meter aria-label={name+'消息占比'} min={0} max={Math.max(1,data.messages)} value={count}/><b>{count}</b></div>
+                  )}
+                </section>}
               </>
             )}
           </>

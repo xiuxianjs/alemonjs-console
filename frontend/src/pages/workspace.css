@@ -1,0 +1,1392 @@
+:root:not([data-theme='dark']) .client {
+  --blue: #1861cc;
+  --accent: #2767ef;
+  --active: #e6efff;
+  --link: #205be0;
+  --client-list: #f5f7fc;
+  --card: #fff;
+  --rail: #e6eaf2;
+  --field: #f4f6fa;
+  --dim: #697891;
+  --ink: #132441;
+  --text: #142540;
+  --primary: #2667f3;
+  --radius: 12px;
+  font-family: 'PingFang SC', system-ui, sans-serif;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+body .client :is(button, input, textarea, select) {
+  font-family: inherit;
+}
+.client h2,
+.client h3,
+.client strong {
+  letter-spacing: 0.01em;
+}
+body .client h2 {
+  font-weight: 650;
+  font-size: 18px;
+}
+body .client > nav {
+  background: linear-gradient(#14274a, #10203e) !important;
+  border: 0 !important;
+  color: #cbd9f4;
+}
+body .client > nav :is(button, summary):not(.client-more *) {
+  color: #c2d3ef !important;
+  border: 0;
+  border-radius: 13px;
+  box-shadow: none;
+}
+body .client > nav .links button[aria-current],
+body .client > nav button[aria-current] {
+  background: #367aff !important;
+  color: white !important;
+  box-shadow: none;
+}
+.client > nav .client-more > summary {
+  color: #cbd9f4;
+}
+.client .client-popup,
+.client dialog.qq-float,
+.client .client-more > div {
+  border: 1px solid var(--rail) !important;
+  box-shadow: var(--menu-shadow) !important;
+  border-radius: 10px !important;
+}
+.client .account-option {
+  border-radius: 8px;
+}
+:root:not([data-theme='dark']) {
+  .client .client-pane,
+  .client .qq-live-sidebar,
+  .client .contact-book,
+  .client .tools {
+    background: #f5f7fc !important;
+    border-right: 1px solid #e6ebf4 !important;
+  }
+}
+:root:not([data-theme='dark']) {
+  .client :is(.client-find, .contact-finder .search-field, .component-search, .chat-search) {
+    background: white !important;
+    border: 1px solid #e0e6f1 !important;
+    box-shadow: none;
+    border-radius: 8px !important;
+  }
+}
+.client .client-entry b,
+.client .chat-room b {
+  font-weight: 600;
+}
+.client .client-label {
+  font-size: 12px;
+  letter-spacing: 0.045em;
+  color: #556987;
+}
+.client button:not([role='switch']):not(.chat-room):not(.client-entry):not(.contact-entry)[data-slot='button'] {
+  border-radius: 6px;
+}
+.client button.bg-primary,
+.client .chat-editor button.bg-primary {
+  background: #185fce;
+  color: white;
+}
+:root:not([data-theme='dark']) {
+  body
+    .client
+    :is(input:not([type='checkbox']):not([type='radio']):not([type='range']), textarea, select):not(.qq9-text-input):not(
+      .chat-search input
+    ):not(.client-find input):not(.search-field input) {
+    border-radius: 6px;
+    border: 1px solid #d5d9df;
+    background: #fff;
+    color: #162849;
+  }
+}
+body .client [role='switch'][aria-checked='true'] {
+  background: #2a71f2;
+}
+.client :is(.dialog h3, .inspector > b, .inline-result > b, .client-settings fieldset h3, .group-workspace h3, .contact-detail h3) {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px !important;
+  font-weight: 600;
+  color: #20365a;
+}
+@media (min-width: 961px) {
+  .runtime-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin: 13px 0;
+  }
+}
+:root:not([data-theme='dark']) {
+  @media (min-width: 961px) {
+    .runtime-metrics dt {
+      color: #516786;
+      font-size: 12px;
+    }
+    .runtime-metrics dd {
+      font-size: 19px;
+      font-weight: 650;
+      margin: 6px 0 0;
+      letter-spacing: -0.35px;
+    }
+  }
+}
+:root:not([data-theme='dark']) {
+  .client .chat-thread,
+  .client .chat-thread > .overflow-auto {
+    background: #f3f6fb !important;
+  }
+}
+:root:not([data-theme='dark']) {
+  .client .chat-heading {
+    background: #fff !important;
+    padding: 10px 20px !important;
+    gap: 10px;
+  }
+}
+:root:not([data-theme='dark']) {
+  .client .chat-editor {
+    background: white !important;
+    margin: 0 16px 15px;
+    border: 1px solid #e1e8f4 !important;
+    box-shadow: none;
+    border-radius: 10px;
+    padding: 10px 16px !important;
+  }
+}
+.client .chat-editor .qq9-text-input {
+  background: transparent !important;
+}
+:root:not([data-theme='dark']) {
+  .client .chat-bubble {
+    border: 1px solid #18264409;
+    box-shadow: none;
+    border-radius: 4px 15px 15px 15px !important;
+    padding: 12px 16px !important;
+  }
+}
+:root:not([data-theme='dark']) {
+  .client .chat-separator {
+    background: #e8edf6;
+    color: #66768c;
+    border-radius: 12px;
+    padding: 3px 11px;
+  }
+}
+:root:not([data-theme='dark']) {
+  .client .qq-room-drawer {
+    background: #f7f9fd !important;
+  }
+}
+.client .qq-float::backdrop {
+  background: #142b510c !important;
+  backdrop-filter: none;
+}
+:root:not([data-theme='dark']) {
+  .client .profile-banner {
+    background: var(--field);
+    border-radius: 10px;
+    padding: 22px;
+    width: 100%;
+  }
+}
+:root:not([data-theme='dark']) {
+  .client .contact-facts {
+    background: white;
+    border-radius: 10px;
+    border: 1px solid #e5ebf4;
+    padding: 18px 22px;
+  }
+}
+:root:not([data-theme='dark']) {
+  .client .group-workspace > section:first-of-type {
+    padding: 16px 20px !important;
+    background: var(--field) !important;
+    border-radius: 10px !important;
+  }
+}
+.client .rule-toggle,
+.client .grant-row {
+  padding: 15px 14px !important;
+}
+:root:not([data-theme='dark']) {
+  .client .client-settings fieldset > .card .settings-box,
+  .client .plugin-access,
+  .client .delivery-target,
+  .client .delivery-options,
+  .client .bubble-list {
+    border-radius: 10px !important;
+    border: 1px solid #e0e8f4 !important;
+    box-shadow: none;
+  }
+}
+:root:not([data-theme='dark']) {
+  .client .client-settings fieldset > .card .settings-product {
+    background: var(--field);
+    padding: 16px;
+    border-radius: 10px;
+  }
+}
+.client .client-settings fieldset > .card .settings-box {
+  overflow: hidden;
+}
+:root:not([data-theme='dark']) {
+  .client .grant-row {
+    background: #fff;
+  }
+}
+:root:not([data-theme='dark']) {
+  .client .delivery-target {
+    background: #f3f8ff !important;
+  }
+}
+.client .push-shortcuts {
+  border-bottom: 1px solid #eef1f7;
+  padding-bottom: 8px;
+}
+:root:not([data-theme='dark']) {
+  .client .dialog .bubble-list textarea[aria-label='推送正文'] {
+    background: white !important;
+    border: none !important;
+  }
+}
+:root:not([data-theme='dark']) {
+  .client .bubble-designer .inline-result .bubble {
+    background: #266bf1;
+    color: white;
+    box-shadow: none;
+    border-radius: 15px 5px 15px 15px;
+  }
+}
+:root:not([data-theme='dark']) {
+  .client .gallery > *,
+  .client .wfNode,
+  .client .receipt-metrics > * {
+    border: 1px solid #e3e9f2 !important;
+    border-radius: 10px !important;
+    background: white;
+    box-shadow: none;
+  }
+}
+:root:not([data-theme='dark']) {
+  .client .wfBoard {
+    background:
+      radial-gradient(#dce5f5 0.85px, transparent 1px) 0 0/15px 15px,
+      #f4f7fd !important;
+  }
+}
+:root:not([data-theme='dark']) {
+  .client .client-chart {
+    padding: 22px;
+    border: 1px solid #e2e9f2;
+    border-radius: 10px;
+    background: var(--card);
+  }
+}
+@media (max-width: 600px) {
+  .client .chat-editor {
+    margin: 0 7px 7px;
+    padding: 6px 9px !important;
+  }
+  .client .robot-monitor {
+    padding: 14px !important;
+  }
+  .client .profile-banner {
+    padding: 16px;
+  }
+}
+:root:not([data-theme='dark']) {
+  .client .chat-thread time.chat-separator {
+    width: max-content;
+    margin: 15px auto 24px;
+    display: block;
+    font-size: 12px;
+  }
+}
+body .client .live-chat-card.card > .toolbar select[aria-label] {
+  background: #ffffff1c !important;
+  color: white !important;
+  border: 1px solid #ffffff25 !important;
+  width: 195px;
+}
+:root:not([data-theme='dark']) {
+  .client .client-more > div,
+  .client .client-more > div > * {
+    color: #1d3657 !important;
+  }
+}
+:root:not([data-theme='dark']) {
+  .client .client-more > div > button {
+    background: #ebf2ff !important;
+    color: #215cd9 !important;
+  }
+}
+:root:not([data-theme='dark']) {
+  .client .client-more > div > small {
+    color: #147962 !important;
+  }
+}
+:root:not([data-theme='dark']) {
+  .client .stats > * {
+    background: var(--field) !important;
+    border-radius: 10px !important;
+  }
+}
+.client .client-trend {
+  margin-bottom: 8px;
+}
+body .client .plugin-access {
+  padding: 0 0 15px;
+  border: 0 !important;
+  box-shadow: none;
+}
+.client .plugin-access .settings-box {
+  padding: 0;
+  margin-top: 8px;
+}
+body .client [role='switch'] {
+  padding: 2px !important;
+  box-sizing: border-box !important;
+  width: 40px !important;
+  height: 24px !important;
+  border-radius: 16px !important;
+  border: 0 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+body .client [role='switch'] > span {
+  display: block !important;
+  min-width: 18px !important;
+  width: 18px !important;
+  height: 18px !important;
+  background: white !important;
+  box-shadow: 0 1px 4px #243d692b;
+  border-radius: 50%;
+  translate: 0;
+  transform: none;
+  margin-left: 1px !important;
+}
+body .client [role='switch'][aria-checked='true'] > span {
+  transform: translateX(16px) !important;
+}
+.client .grant-row {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  justify-content: flex-start;
+}
+.client .grant-row > span:first-of-type {
+  flex: 1;
+}
+.client .grant-row small {
+  display: block;
+  font-size: 12px;
+  color: #6b7d96;
+  margin-top: 4px;
+  font-weight: 400;
+}
+.client .grant-row button {
+  margin-left: auto;
+}
+.scope-icon,
+.run-empty i {
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--dim);
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+}
+.scope-icon svg {
+  width: 20px;
+  height: 20px;
+}
+:root:not([data-theme='dark']) {
+  .client .run-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 44px 20px;
+    color: #6b7b96;
+    font-size: 14px;
+    background: transparent;
+  }
+}
+.run-empty i svg {
+  width: 30px;
+  height: 30px;
+}
+@media (min-width: 961px) {
+  .client .dialog:has(.delivery-target) .delivery-options {
+    display: grid;
+    grid-template-columns: 1.1fr 1fr;
+    gap: 0 24px;
+  }
+}
+@media (min-width: 961px) {
+  .client .dialog:has(.delivery-target) .delivery-options > div {
+    grid-column: 1/-1;
+    min-height: 39px;
+    padding: 7px 0;
+  }
+}
+@media (min-width: 961px) {
+  .client .dialog:has(.delivery-target) .delivery-options > label {
+    display: flex;
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 5px;
+  }
+}
+@media (min-width: 961px) {
+  .client .dialog:has(.delivery-target) .delivery-options > label :is(input, select) {
+    width: 100%;
+    height: 34px;
+    margin: 0;
+  }
+}
+.client .dialog:has(.delivery-target) .push-limits {
+  margin: 0;
+}
+.client .dialog:has(.delivery-target) .stack {
+  gap: 6px;
+}
+.client .dialog:has(.delivery-target) .bubble-list {
+  padding: 10px 14px;
+  gap: 6px;
+}
+:root:not([data-theme='dark']) {
+  .client .bubble-designer .inline-result .delivery-preview {
+    background:
+      radial-gradient(#dfe6f2 0.7px, transparent 0.75px) 0 0/15px 15px,
+      #f4f7fc;
+  }
+}
+.client .bubble-designer .preview-sender {
+  color: #677896;
+  font-size: 12px;
+}
+.client .profile-banner {
+  position: relative;
+  overflow: hidden;
+  min-height: 110px !important;
+}
+.client .group-workspace > section:first-of-type fieldset {
+  border-top: 1px solid #d6e4fc;
+  padding-top: 12px;
+}
+.client .group-workspace > section:first-of-type h3 {
+  font-size: 17px !important;
+}
+.client .group-workspace .rule-toggle {
+  padding-inline: 6px !important;
+}
+.client .grant-row button[role='switch'] > span {
+  flex: 0 0 18px !important;
+  max-width: 18px;
+}
+.client .client-more[open] > summary {
+  background: #28477a !important;
+  color: white !important;
+}
+.client .dialog:has(.delivery-target) .bubble-list {
+  padding-block: 7px !important;
+}
+@media (min-width: 961px) {
+  .client .dialog:has(.delivery-target) .push-write textarea[aria-label] {
+    height: 55px !important;
+    min-height: 55px !important;
+  }
+}
+.client .dialog:has(.delivery-target) .push-shortcuts {
+  padding-bottom: 2px;
+}
+.client .dialog:has(.delivery-target) .target-row {
+  min-height: 42px;
+  padding: 5px 0;
+}
+.client .dialog:has(.delivery-target) .delivery-options {
+  margin-bottom: 0;
+}
+@media (min-width: 961px) {
+  .client .dialog:has(.delivery-target) .delivery-options > label {
+    padding: 6px 0;
+  }
+}
+@media (min-width: 961px) {
+  .client
+    .dialog:has(.delivery-target)
+    :is(.dialog h3, .inspector > b, .inline-result > b, .client-settings fieldset h3, .group-workspace h3, .contact-detail h3) {
+    margin: 10px 0 5px;
+  }
+}
+@media (min-width: 961px) {
+  .client .dialog:has(.delivery-target) .saveBar {
+    margin-top: 6px;
+  }
+}
+.client .chat-thread .chat-title {
+  margin-right: auto;
+}
+.client .client-head summary > b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.client .thread-avatar > span {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+.client .robot-monitor details dl {
+  margin-block: 16px;
+}
+.client .dialog:has(.delivery-target) .delivery-options label {
+  min-width: 0;
+}
+.client .grant-row > span {
+  min-width: 0;
+}
+.client .client-chart strong {
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 961px) {
+  .client:has(> main > :is(.live-chat-card, .contact-layout)) > .client-head {
+    display: none;
+  }
+  .client > main > :is(.live-chat-card, .contact-layout)::before {
+    content: '';
+    display: block;
+    height: var(--bar);
+    flex: 0 0 var(--bar);
+  }
+  .client > main > .live-chat-card.card > .toolbar,
+  .client > main > .contact-layout.card > .contact-account {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 10;
+    width: 100%;
+    height: var(--bar);
+    margin: 0;
+    justify-content: flex-start;
+    gap: 12px;
+  }
+
+  .client .contact-account > .contact-identity {
+    margin-right: auto;
+  }
+  .client .room-account-switch .client-popup {
+    left: 9px;
+    top: var(--bar);
+  }
+  .client .contact-layout .contact-detail .profile-banner {
+    padding: 22px;
+  }
+}
+@media (max-width: 960px) {
+  .client .thread-avatar {
+    display: none;
+  }
+  .client > nav [data-slot='sidebar-header'] {
+    width: 40px;
+  }
+  .client > .client-head {
+    display: flex;
+    position: absolute;
+    left: 0;
+    top: 0;
+    background: none;
+    padding: 0 10px;
+    width: 58px;
+    height: 44px;
+    z-index: 16;
+  }
+
+  .client .client-head .client-popup {
+    position: absolute;
+    top: 44px;
+  }
+}
+/* All three account controls share the profile image and fallback. */
+.client .bot-avatar {
+  display: block;
+  position: relative;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  font-size: 13px;
+}
+.client .bot-avatar > span,
+.client .bot-avatar > img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+.client .bot-avatar > img {
+  position: absolute;
+  inset: 0;
+  object-fit: cover;
+}
+.client .bot-avatar > img[hidden] {
+  display: none;
+}
+.client .room-account-switch summary,
+.client .room-account-switch .qq-account-avatar {
+  align-items: center;
+  display: flex;
+}
+.client .client-head,
+.client > main > .live-chat-card.card > .toolbar,
+.client > main > .contact-layout.card > .contact-account {
+  padding-left: 16px;
+}
+@media (max-width: 960px) {
+  .client > .client-head {
+    position: fixed;
+    padding-left: 12px;
+  }
+  .client:has(> main > .live-chat-card .room-account-switch, > main > .contact-layout .contact-identity) > .client-head {
+    display: none;
+  }
+  .client > main > .live-chat-card.card > .toolbar > .room-account-switch,
+  .client > main > .contact-layout.card > .contact-account > .contact-identity {
+    position: fixed;
+    left: 12px;
+    top: 8px;
+    z-index: 17;
+    display: flex;
+    align-items: center;
+    width: 36px;
+    min-height: 28px;
+    color: white;
+  }
+
+  .client .room-account-switch .client-popup {
+    left: 9px;
+    top: 44px;
+  }
+}
+/* Keep the avatar centred across native selectors and disclosure buttons. */
+.client .client-head > details > summary,
+.client .room-account-switch > summary {
+  padding: 0;
+  min-height: 28px;
+  list-style: none;
+}
+.client .contact-identity > .bot-avatar {
+  width: 28px;
+  height: 28px;
+}
+.client .client-head > details > summary:focus-visible,
+.client .room-account-switch > summary:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 3px;
+  border-radius: 10px;
+}
+.client > nav .links button:not([aria-current]):hover {
+  background: #253e69;
+}
+.client > nav[data-state='expanded'] :is(.account, small, [data-slot='sidebar-group'] > small) {
+  color: #c2d3ef;
+}
+:root[data-theme='dark']
+  .client
+  :is(.dialog h3, .inspector > b, .inline-result > b, .client-settings fieldset h3, .group-workspace h3, .contact-detail h3) {
+  color: var(--ink);
+}
+:root[data-theme='dark'] .client :is(.client-label, .grant-row small, .preview-sender) {
+  color: var(--dim);
+}
+
+/* Global account and service bar */
+.client > .client-health {
+  position: fixed;
+  top: 0;
+  right: 60px;
+  height: var(--bar);
+  z-index: 17;
+  gap: 7px;
+  font-weight: 600;
+  color: #fff;
+}
+.client:not(:has(.client-alarm)) > .client-health {
+  right: 22px;
+}
+.client-health::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffac90;
+}
+.client-health[data-online='true']::before {
+  background: #71ffe3;
+}
+.client .client-alarm .alarm-sheet {
+  color: var(--ink);
+  font-size: 14px;
+}
+.client .client-alarm .alarm-sheet p {
+  margin: 12px 0 0;
+  color: var(--dim);
+}
+.client .client-alarm summary:hover,
+.client .client-alarm details[open] summary {
+  background: #ffffff1a;
+  border-radius: 10px;
+}
+.client .account-sync {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--rail);
+  padding-bottom: 6px;
+}
+.client .live-chat-card.card > .toolbar .account-sync button {
+  color: var(--link);
+}
+@media (min-width: 961px) {
+  .client .client-head,
+  .client > main > .live-chat-card.card > .toolbar,
+  .client > main > .contact-layout.card > .contact-account {
+    padding-left: 18px;
+    padding-right: 148px;
+  }
+  .client .client-head summary,
+  .client .room-account-switch summary,
+  .client .contact-layout .contact-identity {
+    display: flex;
+    gap: 9px;
+    align-items: center;
+    font-size: 14px;
+    color: white;
+    cursor: pointer;
+  }
+  .client .room-account-switch summary b,
+  .client .client-head summary b,
+  .client .contact-identity strong {
+    font-weight: 600;
+    font-size: 14px;
+    max-width: 27vw;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .client .client-head summary > .bot-avatar,
+  .client .contact-identity > .bot-avatar,
+  .client .room-account-switch summary > .bot-avatar {
+    width: 30px;
+    height: 30px;
+    flex-basis: 30px;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    background: #ffffff24;
+  }
+  .client .room-account-switch .client-popup,
+  .client .client-head .client-popup {
+    left: 12px;
+    top: calc(var(--bar) + 4px);
+  }
+  .client .live-chat-card.card > .toolbar > button {
+    right: 152px;
+  }
+  .client .live-chat-card.card > .toolbar:has(.room-account-switch) > select:not(:focus) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .client .live-chat-card.card > .toolbar > select:focus {
+    outline: 2px solid white;
+  }
+}
+@media (max-width: 960px) {
+  body .client > nav {
+    background: var(--blue) !important;
+    gap: 10px;
+    padding-right: 66px;
+    overflow: visible;
+  }
+  .client > nav .menu,
+  .client > nav a.account {
+    color: white !important;
+    flex: none;
+    padding: 0 4px;
+  }
+  .client > nav a.account span {
+    display: none;
+  }
+  .client > nav [data-slot='sidebar-header'] {
+    width: 0;
+  }
+  .client > .client-health {
+    right: 48px;
+    display: flex;
+    font-size: 0;
+    gap: 0;
+  }
+  .client:not(:has(.client-alarm)) > .client-health {
+    right: 18px;
+  }
+  .client > .client-head,
+  .client > main > .live-chat-card.card > .toolbar > .room-account-switch,
+  .client > main > .contact-layout.card > .contact-account > .contact-identity {
+    width: max-content;
+    max-width: calc(100vw - 195px);
+  }
+  .client .client-head summary,
+  .client .room-account-switch summary,
+  .client .contact-identity {
+    gap: 8px;
+    color: white;
+    align-items: center;
+  }
+  .client .client-head summary > b,
+  .client .room-account-switch summary > b,
+  .client .contact-identity > strong {
+    display: block;
+    max-width: min(34vw, calc(100vw - 268px));
+    font-size: 13px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .client .bot-avatar {
+    border: 1px solid #fff;
+    border-radius: 50%;
+  }
+  .client .live-chat-card.card > .toolbar:has(.room-account-switch) {
+    min-height: 0;
+    height: 0;
+    padding: 0;
+    margin: 0;
+    border: 0;
+  }
+  .client .live-chat-card.card > .toolbar:has(.room-account-switch) > select {
+    position: fixed;
+    left: 10px;
+    top: 46px;
+    z-index: 18;
+    background: var(--card) !important;
+    color: var(--ink) !important;
+  }
+  .client .live-chat-card.card > .toolbar:has(.room-account-switch) > select:not(:focus) {
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+}
+
+/* Global account bar, local contact and conversation controls */
+.client .contact-account {
+  display: flex;
+  align-items: center;
+  color: white;
+  background: var(--blue);
+}
+.client .contact-account option {
+  background: var(--card);
+  color: var(--ink);
+}
+.client .contact-layout.card > .contact-controls {
+  position: relative;
+  flex: 0 0 auto;
+  min-height: 54px;
+  background: var(--card);
+  color: var(--ink);
+  border-bottom: 1px solid var(--rail);
+  padding: 8px 16px;
+  gap: 8px;
+}
+.client .contact-layout.card > .contact-controls > h2 {
+  display: block;
+  color: var(--ink);
+  opacity: 1;
+  font-size: 15px;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.client .contact-layout.card > .contact-controls > button {
+  background: var(--field);
+  color: var(--ink);
+  border: 1px solid var(--rail);
+  padding: 6px 12px;
+  min-height: 32px;
+}
+.client .contact-layout.card > .contact-controls > button:hover {
+  color: var(--accent);
+  background: var(--active);
+}
+.client .room-sync {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--dim);
+  padding: 0 12px 4px;
+  min-height: 36px;
+}
+.client .room-sync button {
+  margin-left: auto;
+  padding: 6px;
+  width: 32px;
+  height: 32px;
+}
+.client .room-sync small {
+  font-size: 12px;
+}
+@media (max-width: 960px) {
+  .client .contact-layout.card > .contact-account {
+    height: 0;
+    min-height: 0;
+  }
+  .client .contact-layout.card > .contact-controls {
+    padding: 6px 10px;
+    min-height: 44px;
+  }
+  .client .contact-layout.card > .contact-controls > button {
+    padding: 4px 8px;
+  }
+}
+:root:not([data-theme='dark']) .shell.client {
+  --client-list: #f6f6f7;
+  --client-nav: #fafafa;
+  --page: #f6f7f9;
+  --rail: #e5e7eb;
+  --field: #f1f2f4;
+  --active: #e9f1ff;
+  --accent: #155cd2;
+  --ink: #1b1d21;
+  --dim: #626872;
+  --link: #175ed9;
+}
+@media (min-width: 961px) {
+  :root:not([data-theme='dark']) .shell.client {
+    --list: clamp(238px, 21vw, 263px);
+  }
+  :root:not([data-theme='dark']) .shell.client > nav {
+    background: #f8faff !important;
+    border-right: 1px solid var(--rail) !important;
+  }
+  :root:not([data-theme='dark'])
+    .shell.client
+    > nav
+    :is(button, summary, .account, small):not([aria-current], .client-more[open] > summary, .client-more > div *) {
+    color: #5b7091 !important;
+  }
+  :root:not([data-theme='dark']) .shell.client > nav .links button:not([aria-current]):hover {
+    background: var(--row-hover);
+    color: var(--ink) !important;
+  }
+  :root:not([data-theme='dark']) .shell.client > nav .links button[aria-current] {
+    background: transparent !important;
+    color: var(--accent) !important;
+    box-shadow: none;
+  }
+  :root:not([data-theme='dark']) .client > nav .links {
+    gap: 11px;
+  }
+  :root:not([data-theme='dark']) .client :is(.client-pane, .qq-live-sidebar, .contact-book, .tools) {
+    background: var(--client-list) !important;
+  }
+  :root:not([data-theme='dark']) .client :is(.client-find, .contact-finder .search-field, .component-search, .chat-search) {
+    background: #ebebed !important;
+    border-color: transparent !important;
+  }
+  .client .client-entry {
+    padding: 12px 11px;
+    min-height: 60px;
+  }
+  .client > main {
+    background: var(--page);
+  }
+  .client > main:not(:has(> .live-chat-card, > .contact-layout)) {
+    padding-top: 22px;
+  }
+  .client > main > .card:not(.live-chat-card, .contact-layout),
+  .client > main > .stack > .card,
+  .client > main > .client-settings fieldset > .card,
+  .client > main > .contact-layout .contact-detail,
+  .client > main > .wf .wfBody {
+    padding: 20px 22px;
+    border-radius: 10px;
+    border: 1px solid var(--rail);
+    background: var(--card);
+    box-shadow: none;
+  }
+  .client .contact-layout .contact-content {
+    background: var(--page);
+    padding: 18px;
+  }
+  .client .contact-detail .profile-title {
+    padding-top: 0;
+  }
+  .client .contact-layout.card .contact-workspace {
+    flex: 1;
+    min-height: 0;
+  }
+  .client .client-settings > .card:first-child {
+    padding: 14px 20px;
+  }
+  .client .section-heading {
+    margin-top: 0;
+    padding-top: 0;
+  }
+}
+.client .overview-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.client .overview-body > .card,
+.client .overview-panels > .card,
+.client .overview-analysis {
+  border-radius: 10px;
+  border: 1px solid var(--rail);
+  background: var(--card);
+  padding: 20px 22px;
+  margin: 0;
+  min-width: 0;
+  box-shadow: none;
+}
+.client .overview-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.client .overview-analysis:not(:has(.client-trend, .stats button)) {
+  display: none;
+}
+@media (min-width: 1120px) {
+  .client .overview-panels:has(.client-shortcuts):has(.client-trend, .stats button) {
+    grid-template-columns: minmax(0, 1fr) clamp(220px, 21vw, 282px);
+  }
+}
+.client .overview-body .client-trend {
+  margin: 0 0 18px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+.client .overview-body .client-trend svg {
+  height: 134px;
+}
+.client .overview-body .stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(94px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.client .overview-body .stats > button {
+  padding: 12px 10px;
+  min-width: 0;
+}
+.client .overview-body .stats small {
+  font-size: 12px;
+}
+.client .overview-body .stats strong {
+  font-size: 21px;
+}
+.client .overview-body h2,
+.client .overview-analysis h3 {
+  font-size: 16px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 12px;
+}
+.client .overview-body .quick-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  gap: 4px;
+  border: 0;
+  padding: 0;
+}
+.client .quick-actions button {
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  color: var(--ink);
+  justify-content: flex-start;
+  height: auto;
+  min-height: 48px;
+  padding: 8px 12px;
+  gap: 10px;
+}
+.client .quick-actions button svg {
+  color: var(--dim);
+  width: 18px;
+  height: 18px;
+}
+.client .quick-actions button:hover:not(:disabled),
+.client .overview-body .stats button:hover:not(:disabled) {
+  background: var(--row-hover) !important;
+}
+.client .quick-actions button:hover:not(:disabled) svg {
+  color: var(--accent);
+}
+.client .overview-body .robot-monitor :is(dt, small, p) {
+  color: var(--dim);
+}
+.client .overview-body .robot-monitor summary {
+  color: var(--accent);
+}
+.client .overview-body .robot-monitor .runtime-metrics > div {
+  border: 0;
+  background: transparent;
+  padding: 0 8px 0 0;
+}
+.client .overview-body .runtime-metrics dd {
+  font-size: clamp(18px, 1.6vw, 24px);
+  line-height: 1.25;
+}
+.client .overview-body .runtime-metrics dt {
+  font-weight: 500;
+  font-size: 12px;
+}
+.client .overview-body .robot-monitor details {
+  border: 0;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.client .overview-body .robot-monitor details[open] {
+  background: var(--card);
+  color: var(--ink);
+  padding: 14px;
+  border-radius: 12px;
+}
+.client .overview-body .robot-monitor details[open] :is(dt, dd, small, p, summary) {
+  color: var(--ink);
+}
+@media (max-width: 960px) {
+  .client .overview-body {
+    padding: 12px;
+    gap: 12px;
+  }
+  .client .overview-body .robot-monitor .runtime-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .client .overview-body > .card,
+  .client .overview-panels > .card,
+  .client .overview-analysis {
+    padding: 14px !important;
+  }
+  .client .overview-body .quick-actions {
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  }
+}
+.client .overview-body .client-trend > .row:last-child {
+  flex-wrap: nowrap;
+  gap: 0;
+}
+.client .overview-body .client-trend > .row:last-child small {
+  white-space: nowrap;
+  font-size: 12px;
+}
+.client .overview-body .robot-monitor details[open] .monitor-line {
+  background: var(--field);
+}
+@media (max-width: 520px) {
+  .client .overview-body .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .client .overview-body .client-trend > .row:last-child small:nth-child(even) {
+    display: none;
+  }
+  .client .overview-body .quick-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .client .overview-body .robot-monitor header {
+    margin-bottom: 8px;
+  }
+}
+
+/* Keep unbroken identifiers within their own grid or flex track. */
+.client main :is(h1, h2, h3, strong, small, dt, dd),
+.client dialog :is(h2, strong, small, label) {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.client .row small,
+.client .flex time,
+.client .flex small {
+  font-size: max(12px, 0.75rem);
+  line-height: 1.5;
+}
+.client :is(button, summary, a[href], input, textarea, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.client :is(.client-head, .room-account-switch, .client-alarm) > summary:focus-visible {
+  outline-color: white;
+}
+.client .grant-row [role='switch'],
+.client .client-head summary,
+.client .room-account-switch summary {
+  position: relative;
+}
+.client .grant-row [role='switch']::before,
+.client .client-head summary::before,
+.client .room-account-switch summary::before {
+  content: '';
+  position: absolute;
+  inset: 50% 0 auto;
+  height: 32px;
+  transform: translateY(-50%);
+}
+@media (max-width: 960px) {
+  .client .grant-row [role='switch']::before,
+  .client .client-head summary::before,
+  .client .room-account-switch summary::before {
+    height: 44px;
+  }
+  .client .grant-row [role='switch']::before {
+    inset-inline: -2px;
+  }
+  .client .client-popup > button,
+  .client dialog .actions > button {
+    min-height: 44px;
+  }
+}
+
+/* One background per logical row, including the contact checkbox. */
+.shell.client {
+  --row-hover: color-mix(in srgb, var(--ink) 7%, var(--client-list));
+  --row-selected: color-mix(in srgb, var(--ink) 12%, var(--client-list));
+}
+.shell.client :is(.client-entry, .chat-room, .book-line-entry, .contact-entry) {
+  border-radius: 8px;
+  box-shadow: none;
+  color: var(--ink);
+}
+@media (hover: hover) {
+  .shell.client :is(.client-entry, .chat-room, .book-line-entry, .contact-entry):where(:not(:disabled)):hover {
+    background: var(--row-hover);
+  }
+}
+.shell.client :is(.client-entry, .chat-room, .contact-entry)[aria-pressed='true'],
+.shell.client .book-line-entry:has(.contact-entry[aria-pressed='true']) {
+  background: var(--row-selected);
+  color: var(--ink);
+}
+.shell.client .book-line-entry .contact-entry:is(:hover, [aria-pressed='true']) {
+  background: transparent;
+}
+.shell.client .qq-room-entry:hover .chat-room:not(:disabled, [aria-pressed='true']) {
+  background: var(--row-hover);
+}
+.shell.client .client-entry small {
+  color: var(--dim);
+}
+
+/* Controls use one focus indicator. Composite searches own their focus ring. */
+.client :is(input:not([type]), input:is([type='text'], [type='number'], [type='password'], [type='url'], [type='email'], [type='date'], [type='datetime-local']), select, textarea):not(.qq9-text-input, .chat-search input, .client-find input, .search-field input):focus-visible {
+  outline-offset: -1px;
+}
+.client [data-slot='button'].bg-background:not(:disabled):hover,
+.client [data-slot='panel-header'] button.bg-transparent:not(:disabled):hover {
+  background: var(--row-hover);
+  color: var(--ink);
+}
+.client [data-slot='button']:disabled {
+  filter: none;
+}
+.client .receipt-metrics > div {
+  color: var(--ink);
+}
+.client .receipt-metrics > [data-state='failed'] b {
+  color: var(--bad);
+}
+.client .receipt-metrics > [data-state='confirmed'] b {
+  color: var(--good);
+}
+.client .receipt-metrics > [data-state='unknown'] b {
+  color: var(--dim);
+}
+.client [data-slot='data-table'] table {
+  font-variant-numeric: tabular-nums;
+}
+.client [data-slot='data-table'] th {
+  background: var(--page);
+  color: var(--dim);
+  font-weight: 500;
+}
+.client [data-slot='data-table'] tbody tr:not([data-state='selected']):hover {
+  background: var(--field);
+}
+.client [data-slot='data-table'] tbody tr[data-state='selected'] {
+  background: var(--row-selected);
+}
+
+/* Keep fixed workspaces and top-layer dialogs inside the keyboard viewport. */
+:root[data-reduced-view] .shell.client:has(> main > :is(.live-chat-card, .contact-layout)) {
+  /* Anchor fixed account and notification controls to the panned shell. */
+  contain: layout;
+  position: fixed;
+  inset: var(--view-top) 0 auto;
+  height: var(--view-height);
+  min-height: 0;
+}
+:root[data-reduced-view] .client dialog[open] {
+  max-height: var(--view-height);
+  top: var(--view-top);
+  bottom: auto;
+  margin-block: 0;
+}
+:root[data-reduced-view] .client :is(input, select, textarea) {
+  scroll-margin-block: 56px;
+}
+@media (pointer: coarse), (max-width: 640px) {
+  .shell.client :is(input:not([type='checkbox'], [type='radio']), select, textarea) {
+    font-size: max(16px, 1rem) !important;
+  }
+}
+:root[data-short-view] .client dialog[open] > [data-slot='panel-header'],
+:root[data-short-view] .client dialog[open] .saveBar {
+  position: static;
+}
+:root[data-short-view] .client .studio[open] > header {
+  flex: none;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding: 4px 8px;
+  gap: 12px;
+  scrollbar-width: thin;
+}
+:root[data-short-view] .client .studio[open] > header > * {
+  flex: none;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+:root[data-short-view] .client .studio[open] > header > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+:root[data-short-view] .client .studio[open] .studio-panels {
+  padding-block: 2px;
+}
+:root[data-short-view] .client .studio .workspace :is(.stage, .bubble-stage) {
+  position: static;
+}

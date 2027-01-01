@@ -453,7 +453,7 @@
   border:1px solid var(--rail);
   border-radius:11px;
   background:var(--card);
-  box-shadow:0 14px 46px #0002,0 2px 9px #0001;
+  box-shadow:var(--menu-shadow);
   overscroll-behavior:contain;
   text-align:left;
 }
@@ -512,7 +512,7 @@
 .room-grid {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px 5px;}
 .room-grid button {display:flex;flex-direction:column;min-width:0;gap:5px;padding:0;background:transparent;box-shadow:none;border:0;color:inherit;}
 .room-grid button > span {width:34px;height:34px;}
-.room-grid small {display:block;max-width:100%;font-size:11px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;}
+.room-grid small {display:block;max-width:100%;font-size:12px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;}
 .room-caption {color:var(--sub);font-size:12px;margin:10px 0;}
 .qq-room-drawer .room-members {max-height:none;}
 .qq-room-drawer .room-members button {min-height:55px;}
@@ -532,7 +532,7 @@
   inset:0;
   margin:auto;
   padding:8px 20px 0;
-  box-shadow:0 17px 52px #0004;
+  box-shadow:0 12px 36px #0002;
   background:color-mix(in srgb,var(--card) 72%,var(--rail));
 }
 .qq-history::backdrop {background:#00000008;}
@@ -569,7 +569,7 @@
   padding:5px;
   border-radius:8px;
   background:var(--card);
-  box-shadow:0 5px 20px #0002;
+  box-shadow:var(--menu-shadow);
   border:1px solid var(--rail);
 }
 .qq-live-shell .chat-heading .qq-room-tools button { display:flex;gap:9px;align-items:center;background:transparent;border:0;padding:6px 9px;border-radius:5px;box-shadow:none;height:auto;font-weight:400; }
@@ -593,7 +593,7 @@
   background:var(--card);
   border-radius:9px;
   border:1px solid var(--rail);
-  box-shadow:0 7px 23px #0002;
+  box-shadow:var(--menu-shadow);
 }
 .qq-live-shell .qq-lookup header {display:flex; align-items:center; justify-content:space-between;color:var(--sub);font-size:12px;margin:0 4px 6px;}
 .qq-live-shell .qq-lookup header button {padding:3px 6px;font-size:12px;}
@@ -618,7 +618,7 @@
   flex-direction:column;
   overflow:hidden;
   border-radius:8px;
-  box-shadow:0 6px 19px #0002;
+  box-shadow:var(--menu-shadow);
   background:var(--card);
 }
 .qq-emotes-body {flex:1;min-height:0;overflow:auto;padding:14px;overscroll-behavior:contain;}
@@ -776,9 +776,8 @@ dialog.qq-group-console {
 .qq-room-entry .chat-room > span:last-child > span {min-width:0}
 .qq-room-entry .chat-room > span:last-child > span:last-child {padding-right:26px}
 .qq-room-entry .chat-room small {display:block;min-width:0;line-height:18px;margin:0;color:var(--sub)}
-.qq-room-entry .chat-room time {font-size:11px;color:var(--sub);margin-left:auto;white-space:nowrap}
+.qq-room-entry .chat-room time {font-size:12px;color:var(--dim);margin-left:auto;white-space:nowrap}
 .qq-room-entry .qq-scope {display:inline-flex;flex:none;color:var(--sub);align-items:center}
-.qq-room-entry .chat-room[aria-pressed=true] .qq-scope {color:var(--chat-blue)}
 .qq-row-shortcuts {display:flex;position:absolute;bottom:9px;right:7px;gap:1px}
 .qq-live-shell .qq-row-shortcuts button {display:inline-flex;align-items:center;justify-content:center;min-width:24px;width:24px;height:24px;background:transparent;border:0;color:var(--sub);padding:0;box-shadow:none;border-radius:5px}
 .qq-live-shell .qq-row-shortcuts button:hover:hover {color:var(--chat-blue);background:var(--card)}
@@ -838,17 +837,16 @@ dialog.qq-group-console {
 .live-chat-card.card .qq-connection small {color:var(--sub);white-space:nowrap;font-size:12px}
 .live-chat-card.card .qq-connection .qq-account-state {margin:0;display:inline}
 .live-chat-card .chat-rooms {position:relative;overscroll-behavior:contain}
-.live-chat-card .qq-room-entry .chat-room {padding:9px 11px;min-height:63px}
-.live-chat-card .qq-room-entry[data-current=true] .chat-room {background:var(--chat-tint);box-shadow:inset 3px 0 var(--chat-blue)}
+.live-chat-card .qq-room-entry .chat-room {padding:8px 12px;min-height:64px;gap:12px}
 .live-chat-card .qq-room-entry[data-current=true] .chat-room b {font-weight:600}
 .live-chat-card .qq-room-entry .chat-room b {line-height:20px}
-.live-chat-card .qq-room-entry .chat-room > span:last-child {gap:2px}
-.live-chat-card .qq-room-entry .chat-room small {line-height:18px}
+.live-chat-card .qq-room-entry .chat-room > span:last-child {gap:4px}
+.live-chat-card .qq-room-entry .chat-room small {color:var(--dim);line-height:18px}
 .live-chat-card .qq-row-shortcuts {right:8px;bottom:6px}
 @media (hover:hover) and (pointer:fine) {
   .qq-room-entry:not(:hover):not(:focus-within) .qq-row-shortcuts {opacity:0}
 }
-.live-chat-card .chat-editor > div:last-child small {font-size:11px;color:var(--sub)}
+.live-chat-card .chat-editor > div:last-child small {font-size:12px;color:var(--sub)}
 .live-chat-card .chat-editor textarea::placeholder {color:var(--sub);opacity:.85}
 .live-chat-card .chat-editor button[aria-label="发送消息"]:disabled {opacity:.48}
 .live-chat-card .chat-room {touch-action:pan-y;-webkit-touch-callout:none}
@@ -1005,3 +1003,100 @@ dialog.console-panel.qq-history {
 .live-chat-card .chat-line[data-continuation=true] .chat-message header {display:none}
 .live-chat-card .chat-line[data-continuation=true] > button:not(:focus-visible) {opacity:0}
 .live-chat-card .chat-line[data-continuation=true]:hover > button {opacity:1}
+
+.client .live-chat-card :is(.chat-tools, .chat-heading) button {
+  min-width: 32px;
+  min-height: 32px;
+}
+.client .qq-live-shell .chat-actions button,
+.client .qq-live-shell .qq-emote-images .qq-asset-tile button:last-child {
+  min-width: 24px;
+  min-height: 24px;
+}
+.client .qq-live-shell .chat-line .chat-actions {
+  height: auto;
+  min-height: 24px;
+  gap: 4px;
+}
+.client .qq-live-shell .chat-line:focus-within .chat-actions {
+  opacity: 1;
+}
+@media (max-width: 960px) {
+  .client .live-chat-card .chat-editor .chat-tools {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    min-height: 44px;
+  }
+  .client .live-chat-card .chat-tools button {
+    flex-shrink: 0;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* Landscape phones and zoomed windows can have less than 300px for chat. */
+:root[data-short-view] .client .live-chat-card .chat-heading {
+  height: 40px;
+  min-height: 40px;
+  padding: 2px 6px !important;
+}
+:root[data-short-view] .client .live-chat-card .chat-thread [role='log'] {
+  padding-block: 0;
+}
+:root[data-short-view] .client .live-chat-card .chat-thread .chat-editor {
+  display: grid;
+  grid-template-columns: minmax(44px, 32%) minmax(0, 1fr) auto;
+  align-items: center;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 2px 6px !important;
+  border-radius: 0;
+  gap: 0 6px;
+}
+:root[data-short-view] .client .chat-editor :is(.composer-resize, div:last-child small) {
+  display: none;
+}
+:root[data-short-view] .client .chat-editor > :is(.chat-tools, .chat-attached, small) {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow-x: auto;
+}
+:root[data-short-view] .client .live-chat-card .chat-editor textarea {
+  height: 40px;
+  min-height: 0;
+  max-height: 40px;
+  width: 100%;
+  min-width: 0;
+  font-size: 16px;
+}
+
+:root[data-short-view] .client .chat-editor > .chat-tools {
+  grid-column: 1;
+  flex-wrap: nowrap;
+  scrollbar-width: thin;
+}
+:root[data-short-view] .client .chat-editor > .chat-tools button {
+  flex-shrink: 0;
+}
+:root[data-short-view] .client .chat-editor > :is(.chat-attached, small) {
+  grid-row: 1;
+  max-height: 36px;
+  overflow: auto;
+}
+:root[data-short-view] .client .chat-editor .chat-attached img {
+  max-height: 32px;
+}
+:root:is([data-short-view], [data-reduced-view]) .client .chat-editor .chat-emoji.qq-emotes {
+  max-height: calc(var(--view-height, 100dvh) - 110px);
+}
+:root[data-short-view] .client .chat-editor .chat-emoji.qq-emotes {
+  height: calc(var(--view-height, 100dvh) - var(--bar) - 50px);
+  max-height: none;
+}
+:root[data-short-view] .client .qq-emotes-body {
+  padding: 6px;
+}
+:root[data-short-view] .client .chat-editor:has(.chat-attached) .chat-emoji.qq-emotes {
+  bottom: calc(100% - 40px);
+}

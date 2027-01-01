@@ -1,3 +1,4 @@
+import {List} from './Client';
 import { imagesIn } from '@/contracts/bubbles';
 import { useMemo, useState, useRef } from 'preact/hooks';
 import { Card } from '@/components/ui/card';
@@ -56,7 +57,11 @@ export default function Assets() {
   const pages = Math.ceil(ids.length / 24),
     current = Math.max(0, Math.min(page, pages - 1));
   return (
-    <Card>
+    <Card className="client-assets">
+      <List title="素材分类" entries={['全部素材','已引用','未发现静态引用'].map((title,i)=>{
+        const value=['','used','unused'][i];
+        return {title,icon:i?'Folder':'Images',active:filter===value,hint:state.assets.filter(id=>!i||refs.has(id)===(i===1)).length+' 张图片',run:()=>{select(value);go(0)}};
+      })}/>
       <div className='row'>
         <h2 ref={heading} tabIndex={-1}>
           图片素材 · {ids.length}

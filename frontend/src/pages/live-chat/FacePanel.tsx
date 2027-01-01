@@ -59,7 +59,7 @@ export function FacePanel({insert, select, upload, close}:{
     </div>
     <div className="qq-emote-tabs">
       {options.map(([label,Icon])=><button key={label} title={label} aria-label={label} aria-pressed={current===label}
-        onClick={()=>tab(label)}><Icon size={19}/></button>)}
+        onClick={()=>tab(label)}><Icon size={17}/><span>{label}</span></button>)}
       <button aria-label="关闭表情面板" onClick={close}>×</button>
     </div>
   </div>;

@@ -63,7 +63,6 @@ dialog.book-window[open]{display:flex;flex-direction:column}
 .contact-layout .contact-controls>.actions{min-width:0;max-width:100%}
 .contact-layout .contact-controls>.actions select,.contact-layout .contact-controls>.actions button{height:31px;max-width:100%;border-color:#ffffff50;background:#ffffff19;color:inherit;padding:4px 9px}
 .contact-layout .contact-controls option{background:var(--card);color:var(--ink)}
-.contact-layout:not(.with-tools):not(.request-inbox) .contact-status{display:none}
 .contact-layout.with-tools :is(.contact-status,.contact-batch,.contact-refresh){padding-inline:12px}
 .contact-layout .contact-workspace{display:grid;grid-template-columns:var(--qq-list) minmax(0,1fr);gap:0;min-height:clamp(460px,calc(100dvh - 182px),1080px)}
 .contact-layout .contact-book{border-radius:0;border-right:1px solid var(--rail);padding:12px;background:color-mix(in srgb,var(--rail) 40%,var(--card))}
@@ -240,7 +239,7 @@ main:has(> .contact-layout)>:not(.contact-layout){flex-shrink:0}
 .contact-layout .book-line-entry:has([aria-pressed=true]){background:color-mix(in srgb,var(--ink) 12%,var(--qq-paper))}
 .contact-layout .book-line-entry .contact-entry[aria-pressed=true]{background:transparent}
 .contact-layout .book-line-entry label{min-width:36px;min-height:36px;flex:none}
-.contact-layout .contact-entry span:last-child small:last-child{font-size:11px;color:var(--dim)}
+.contact-layout .contact-entry span:last-child small:last-child{font-size:12px;color:var(--dim)}
 .contact-layout .book-send-actions{display:contents}
 .contact-layout.card .contact-controls button{flex:none;background:transparent;color:white;border:1px solid #ffffff55;box-shadow:none}
 .contact-layout.card .contact-controls button:hover{background:#ffffff24}

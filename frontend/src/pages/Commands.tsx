@@ -97,7 +97,7 @@ function Editor({ index, close }: { index: number; close: () => void }) {
 
   const editor = (
     <>
-      <div className='message-settings'>
+      <div className='message-settings command-fields'>
         <FieldGroup className='stack'>
           <Field label='触发词' required error={!rule.trigger.trim() ? '请输入触发词' : undefined}>
             {(control) => (

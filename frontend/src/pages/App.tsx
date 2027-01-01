@@ -1,3 +1,5 @@
+import { observeViewport } from './viewport';
+import {ClientHeader, OverviewList, Trend, Slot, List, AccountChoice} from './Client';
 import type { Group } from '../../../src/features/groups/rules';
 import { RuntimeStatus } from './RuntimeStatus';
 import { SyncAlerts } from './ContactSyncPolicy';
@@ -115,6 +117,7 @@ const destinations = Object.entries(groups).flatMap(([group, ids]) =>
   ids.map((id) => ({ id, group, label: pages[id], icon: <Icon i={id} /> }))
 );
 export default function App() {
+  useLayoutEffect(observeViewport, []);
   return (
     <AlertDialogProvider>
       <ConsoleApp />
@@ -145,6 +148,9 @@ function ConsoleApp() {
   const socialViews = useRef(new Map<string, { bot: string; query: string; page: number; tools?: boolean; focusId?: string }>()).current;
   const [filter, setFilter] = useState('');
   const [roomKey, resetRoom] = useState(0);
+  const [host,slot]=useState<HTMLDivElement|null>(null);
+  const [account,setAccount]=useState('');
+  const [clientBots,loadBots]=useState<import('@/api/contacts').Bot[]>([]);
   const [room, setRoom] = useState(readGroup);
   const [joinInbox, setJoinInbox] = useState(() => location.hash === '#/requests?type=join');
   const [requested, go] = useState(routeIndex);
@@ -182,6 +188,7 @@ function ConsoleApp() {
     active.current = undefined;
     commandView.current = { query: '', page: 0 };
     socialViews.clear();
+    setAccount('');
     pending(false);
     publish([]);
     update(undefined);
@@ -263,6 +270,7 @@ function ConsoleApp() {
   useLayoutEffect(() => {
     if (!session) return;
     document.querySelector('nav [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    main.current?.scrollTo(0,0);
     window.scrollTo(0, 0);
   }, [page, session]);
   const [chatStart, setChatStart] = useState<{key:string;room:import('@/api/contacts').Row}>();
@@ -275,7 +283,10 @@ function ConsoleApp() {
     navigationSelected.current = menu === '导航';
     showMenu('');
     if (i !== page || status) setFilter(status);
-    if (page === i) window.scrollTo(0, 0);
+    if (page === i) {
+      main.current?.scrollTo(0, 0);
+      window.scrollTo(0, 0);
+    }
     const hash = i === 11 ? groupRoute(group) : '#/' + routes[i] + (i === 10 && status === 'join' ? '?type=join' : '');
     if (location.hash !== hash) {
       const origin = i === 1 && page !== 1 ? { pushOrigin: page } : null;
@@ -356,25 +367,23 @@ function ConsoleApp() {
   return (
     <ConsoleContext.Provider value={{ can, administrator:session.administrator, cardViews: session.cardViews, state, sessionId, busy, save, feedback }}>
       <DraftContext.Provider value={drafts}>
-        <div className='shell'>
+        <AccountChoice.Provider value={{account,setAccount,bots:clientBots,load:loadBots}}>
+        <div className='shell client' data-page={page}>
+          <ClientHeader page={page} online={online} allowed={allowed} go={navigate} account={account} setAccount={setAccount}/>
+
           <Sidebar
             items={availablePages}
             current={[9,10,11].includes(page) ? (allowed(8) ? 8 : allowed(9) ? 9 : allowed(10) ? 10 : 11) : page}
             select={navigate}
             mobileOpen={menu === '导航'}
             onMobileChange={toggleNavigation}
-            header={
-              <div className='brand'>
-                <img src='./assets/lemon.svg' width={32} height={32} alt='' />
-                <span>运营控制台</span>
-              </div>
-            }
+            header={null}
             bottomAction={<Theme />}
             footer={
               <>
                 {!embedded && (
                   <>
-                    <a className='account' href='../../' target='_blank' rel='noopener noreferrer'>
+                    <a className='account' aria-label='框架控制台' title='框架控制台' href='../../' target='_blank' rel='noopener noreferrer'>
                       <ArrowUpRight />
                       <span>框架控制台</span>
                     </a>
@@ -390,6 +399,8 @@ function ConsoleApp() {
             }
           />
 
+          <div className="client-slot" ref={slot}/>
+          <Slot.Provider value={host}>
           <main
             ref={main}
             tabIndex={-1}
@@ -422,9 +433,19 @@ function ConsoleApp() {
             {can('view.friends') && can('view.groups') && can('contacts.sync') && can('contacts.import') && can('push.manageLists') && (
               <SyncAlerts />
             )}
+            {[2,3,7].includes(page)&&<List title="消息与内容" entries={([2,3,7,4,6] as const).filter(allowed).map(i=>({
+              title:pages[i],icon:({2:'Terminal',3:'Box',7:'Zap',4:'Images',6:'Workflow'} as const)[i],
+              hint:({2:'触发条件与回复内容',3:'应用注册的指令',7:'事件触发与自动回复',4:'查看图片引用',6:'任务与执行记录'})[i],
+              active:i===page,run:()=>navigate(i)
+            }))}/>}
             {page === 0 && (
               <>
+                <OverviewList go={navigate} allowed={allowed} account={account} open={room=>navigate(5,'',undefined,{key:account,room})}/>
+                <div className="overview-body"><h2 className="sr-only">运营概览</h2>
                 {can('view.runtime') && <RuntimeStatus key={sessionId} sessionId={sessionId} />}
+                <div className="overview-panels">
+                <div className="overview-analysis">
+                {allowed(12)&&<Trend account={account} go={navigate}/>}
                 <div className='stats'>
                   {['已启用指令', '已启用响应', '自动化任务', '图片素材'].map(
                     (title, i) =>
@@ -448,8 +469,9 @@ function ConsoleApp() {
                       )
                   )}
                 </div>
+                </div>
                 {shortcuts.length > 0 && (
-                  <Card>
+                  <Card className='client-shortcuts'>
                     <h2>快捷操作</h2>
                     <div className='quick-actions footer'>
                       {shortcuts.map((i) => (
@@ -461,9 +483,11 @@ function ConsoleApp() {
                     </div>
                   </Card>
                 )}
+                </div>
                 {allowed(6) && (
                   <Card>
                     <h2>自动化任务</h2>
+                    {state.workflows.slice(0,3).map(task=><button className="client-job" onClick={()=>navigate(6,task.id)} key={task.id}><Workflow size={17}/>{task.name}<small>{task.trigger.kind==='timer'?task.trigger.at:task.trigger.kind} · {task.enabled?'已启用':'已停用'}</small></button>)}
                     {state.workflowError && <Alert variant='warning'>{state.workflowError}</Alert>}
                     <div className='row footer'>
                       <b>
@@ -475,6 +499,7 @@ function ConsoleApp() {
                     </div>
                   </Card>
                 )}
+                </div>
                 {availablePages.length === 1 && <p>暂无可访问的业务页面，请联系管理员分配权限。</p>}
               </>
             )}
@@ -508,13 +533,15 @@ function ConsoleApp() {
                 {page === 7 && <EventReplies />}
                 {page === 6 && (
                   <SavingFields>
-                    <Workflows />
+                    <Workflows initialId={filter} />
                   </SavingFields>
                 )}
               </Suspense>
             </PageBoundary>
           </main>
+          </Slot.Provider>
         </div>
+        </AccountChoice.Provider>
       </DraftContext.Provider>
     </ConsoleContext.Provider>
   );

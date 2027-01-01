@@ -1,4 +1,5 @@
-import { RefreshCw } from 'lucide-preact';
+import {BotAvatar, useAccount} from './Client';
+import { ChevronDown, RefreshCw } from 'lucide-preact';
 import { admin } from '@/api/console';
 import { Avatar } from '@/components/ui/avatar';
 import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
@@ -15,6 +16,7 @@ import { identity, lastRoom, roomStorage, pinnedRooms, aliases } from './live-ch
 import type { Row } from '@/api/contacts';
 
 export default function Recent({ allow, initial }: { initial?: {key:string;room:Row}; allow: (title: string) => boolean | Promise<boolean> }) {
+  const {account,setAccount}=useAccount();
   const [room, choose] = useState<Row | undefined>(initial?.room);
   const [deliveryStatus, reportDelivery] = useState('');
   const [roomFilter, setRoomFilter] = useState('all');
@@ -50,6 +52,7 @@ export default function Recent({ allow, initial }: { initial?: {key:string;room:
       lastRoom.set(JSON.stringify([sessionId,key]),identity(room));
     }
   },[sessionId,key,room]);
+  useEffect(()=>{if(key)setAccount(key)},[key]);
   const bot = bots.find(b => b.key === key);
   useEffect(() => {
     let alive = true;
@@ -72,7 +75,7 @@ export default function Recent({ allow, initial }: { initial?: {key:string;room:
       // Retain the selected account and its draft if the adapter disappears mid-session.
       setBots(previous=>all.concat(previous.filter(b=>!all.some(x=>x.key===b.key))
         .map(b=>({...b,state:'offline',features:[]}))));
-      select(current => current || all[0]?.key || '');
+      select(current => current || all.find(b=>b.key===account)?.key || all[0]?.key || '');
       load(false);
       if (live.status === 'rejected' || saved.status === 'rejected') warnAccount('部分账号加载失败，请检查服务连接和存储配置');
     });
@@ -214,16 +217,34 @@ export default function Recent({ allow, initial }: { initial?: {key:string;room:
     bot, rows:showTarget && room ? [room,...recentRows] : recentRows,previews:data?.previews || [], total:data?.total || 0,
     page,changePage:go,offline,enabled:data?.recentEnabled ?? true
   };
+  async function switchAccount(next:string){
+    if(next===key||busy||!(await allow('切换机器人')))return;
+    reset();
+    select(next);
+  }
   return (
     <Card className="live-chat-card">
       <div className='row toolbar'>
         {bot ? <>
-          <span className="qq-account-avatar">
-            <Avatar name={profile?.name || bot.Platform} />
-            {profile?.avatar && <img key={profile.avatar} src={profile.avatar} alt="" referrerPolicy="no-referrer" onError={e=>e.currentTarget.hidden=true}/>}
-            <i data-offline={offline} />
-          </span>
-
+          <details className="room-account-switch" key={key}
+            onFocusOut={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))e.currentTarget.open=false}}
+            onKeyDown={e=>{if(e.key==='Escape')e.currentTarget.open=false}}>
+          <summary aria-label="切换机器人" title="切换机器人">
+            <BotAvatar account={key} id={bot.BotId} profile={profile} />
+            <b>{profile?.name || bot.BotId}</b><ChevronDown size={15}/>
+          </summary>
+          <div className="client-popup">
+            <small>切换机器人</small>
+            {bots.map(row=><button type="button" key={row.key} className="account-option"
+              disabled={busy} aria-pressed={row.key===key} onClick={e=>{
+                e.currentTarget.closest('details')?.removeAttribute('open');
+                void switchAccount(row.key);
+              }}>
+              <Avatar name={row.Platform} groupId={row.key}/><span>{row.BotId}<small>{row.Platform}</small></span>
+              <small>{row.key===key?'当前':row.state==='offline'?'离线':''}</small>
+            </button>)}
+          </div>
+          </details>
         </> : <h2>聊天室</h2>}
         <NativeSelect
           aria-label='选择机器人'
@@ -233,9 +254,7 @@ export default function Recent({ allow, initial }: { initial?: {key:string;room:
             const next = e.currentTarget.value;
             if (key === next) return;
             e.currentTarget.value = key;
-            if (!(await allow('切换机器人'))) return;
-            reset();
-            select(next);
+            await switchAccount(next);
           }}
         >
           {bots.map(b => (
@@ -245,14 +264,10 @@ export default function Recent({ allow, initial }: { initial?: {key:string;room:
             </option>
           ))}
         </NativeSelect>
-        {bot && <div className="qq-connection">
-          <span className="qq-account-state" data-offline={offline}>{bot.routingBlocked?'仅查看':offline?'离线':bot.state==='observed'?'收到事件':'在线'}</span>
-          <small>{data?.recentEnabled===false?'记录暂停 · ':''}{data?.updatedAt ? '最近同步 ' + new Date(data.updatedAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}) : ''}</small>
-        </div>}
-        <Button variant="ghost" aria-label="刷新账号和会话" title="刷新账号和会话" disabled={busy || loading} onClick={rail.refreshRows}>
-          <RefreshCw size={16}/>
-        </Button>
       </div>
+      {!bot && <Button variant="ghost" disabled={busy || loading} onClick={rail.refreshRows}>
+        <RefreshCw size={16}/> 刷新账号和会话
+      </Button>}
       {accountError && <p className='qq-directory-status' role='alert'>{accountError}</p>}
       {message && <p className="qq-directory-status" role="status">{message}</p>}
       {deliveryStatus && <p className="qq-directory-status" role="status">{deliveryStatus}

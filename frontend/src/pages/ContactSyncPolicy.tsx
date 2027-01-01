@@ -1,3 +1,4 @@
+import {Bell} from 'lucide-preact';
 import { ReportPlans } from './ReportPlans';
 import { NotificationCharts } from './NotificationCharts';
 import { writeReportTables, type ReportTable } from '../../../src/features/contacts/sheets';
@@ -35,15 +36,16 @@ const fields = [
 export function SyncAlerts() {
   const { sessionId } = useConsole();
   const [items, set] = useState<SyncAlert[]>([]);
+  const [state, report] = useState<'loading' | 'ready' | 'error'>('loading');
   const [selected, choose] = useState<ListScope>();
   useEffect(() => {
     let live = true;
     const poll = async () => {
       try {
         const rows = await admin<SyncAlert[]>(sessionId, 'push', '', { method: 'listContactSyncAlerts', input: {} });
-        if (live) set(rows);
+        if (live) { set(rows); report('ready'); }
       } catch {
-        /* Session errors are handled by the shell. */
+        if (live) report('error');
       }
     };
     void poll();
@@ -55,10 +57,11 @@ export function SyncAlerts() {
   }, [sessionId, selected]);
   return (
     <>
-      {items.length > 0 && (
-        <Alert variant='warning' role='alert'>
-          <details>
-            <summary>自动同步异常 · {items.length} 个目录需要关注</summary>
+      <div className="client-alarm" data-unread={items.length>0}>
+          <details onKeyDown={e=>{if(e.key==='Escape')e.currentTarget.open=false}} onFocusOut={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))e.currentTarget.open=false}}>
+            <summary title="同步通知"><Bell size={18}/><span>{items.length ? '自动同步异常 · '+items.length+' 个目录需要关注' : '同步通知'}</span></summary>
+            <div className="alarm-sheet"><b>{items.length ? '自动同步异常' : '同步通知'}</b>
+            {state==='error' ? <p>通知读取失败，稍后自动重试。</p> : !items.length && <p>{state==='loading'?'正在读取…':'暂无同步异常'}</p>}
             {items.map((x) => (
               <div className='actions flex-wrap' key={JSON.stringify([x.platform, x.botId, x.kind])}>
                 <span className='break-all'>
@@ -69,9 +72,9 @@ export function SyncAlerts() {
                 </Button>
               </div>
             ))}
+            </div>
           </details>
-        </Alert>
-      )}
+      </div>
       {selected && <Editor scope={selected} close={() => choose(undefined)} />}
     </>
   );

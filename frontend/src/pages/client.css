@@ -1,0 +1,1787 @@
+/* Shared desktop client surfaces. The chat and contacts views supply their own account controls. */
+:root:has(.client) {
+  --page: #f6f8fb;
+  --card: #fff;
+  --ink: #1d2736;
+  --field: #f1f4f8;
+  --rail: #e6ebf1;
+  --dim: #67778d;
+  --accent: #237ce4;
+  --active: #e0edff;
+  --hover: #dae4f1;
+  --link: #2075d9;
+  --client-list: #f8f9fb;
+  --client-nav: #f0f4f9;
+}
+:root[data-theme='dark']:has(.client) {
+  --page: #131923;
+  --card: #1b2330;
+  --ink: #e7edf6;
+  --dim: #a2afc3;
+  --rail: #303d50;
+  --field: #283242;
+  --hover: #35445b;
+  --accent: #77b5ff;
+  --active: #233e61;
+  --link: #89bfff;
+  --client-list: #171f2b;
+  --client-nav: #141b26;
+}
+.client {
+  --bar: 52px;
+  --list: clamp(250px, 25.35vw, 294px);
+  --blue: linear-gradient(110deg, #398dee, #56a5f5);
+  --radius: 10px;
+  background: var(--card);
+  color: var(--ink);
+}
+.client-head {
+  grid-column: 1/-1;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--blue);
+  padding: 0 16px;
+  color: white;
+  font-size: 13px;
+  height: var(--bar);
+  z-index: 10;
+}
+.client-head summary,
+.client-health,
+.client-entry,
+.client-job,
+.client-find {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.client-head summary {
+  position: relative;
+  cursor: pointer;
+  list-style: none;
+}
+.client-head summary::-webkit-details-marker {
+  display: none;
+}
+.client-head summary > b {
+  max-width: 30vw;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.client-health {
+  font-size: 12px;
+  color: #f2f8ff;
+}
+.client-popup {
+  position: absolute;
+  top: var(--bar);
+  left: 9px;
+  display: grid;
+  padding: 14px;
+  width: min(280px, 94vw);
+  color: var(--ink);
+  background: var(--card);
+  border-radius: 12px;
+  box-shadow: var(--menu-shadow);
+  max-height: 76dvh;
+  overflow: auto;
+}
+.client-popup button,
+.client-entry,
+.client-job,
+.client-trend button {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 9px;
+  padding: 10px;
+}
+.client .client-popup button:hover,
+.client .client-entry:hover,
+.client-job:hover {
+  background: var(--field);
+}
+.client-slot:empty {
+  display: none;
+}
+.client-slot {
+  background: var(--client-list);
+  border-right: 1px solid var(--rail);
+  min-width: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.client-pane {
+  padding: 12px 9px;
+}
+.client-label {
+  font-size: 12px;
+  color: var(--dim);
+  margin: 16px 10px 6px;
+}
+.client-find {
+  background: var(--field);
+  border-radius: 9px;
+  color: var(--dim);
+  margin: 2px 5px 12px;
+  padding: 0 9px;
+}
+.client-find:focus-within {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.client-find input {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  outline: none;
+  min-width: 0;
+  height: 34px;
+  width: 100%;
+  box-shadow: none;
+  color: var(--ink);
+  font-size: 13px;
+}
+.client-entry {
+  width: 100%;
+  min-height: 62px;
+  gap: 12px;
+  justify-content: start;
+  white-space: normal;
+}
+.client-entry i {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  color: var(--dim);
+  flex: none;
+}
+.client-entry > span:last-child,
+.client-entry small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+  min-width: 0;
+}
+.client-entry small {
+  margin-top: 4px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.client .client-entry[aria-pressed='true'],
+.client .links button[aria-current],
+.client-pane button[aria-pressed='true'],
+.client-pane button[aria-current='true'] {
+  color: var(--accent);
+  background: var(--active);
+  border-color: transparent;
+}
+.client-pane .client-section,
+.client-pane [aria-label='群管理功能'],
+.client-tasks .wfList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  background: none;
+}
+.client-pane .client-section button,
+.client-pane [aria-label='群管理功能'] button,
+.client-tasks .wfList button {
+  min-height: 47px;
+  justify-content: flex-start;
+  border: 0;
+  padding: 10px 12px;
+  text-align: left;
+  white-space: normal;
+  box-shadow: none;
+}
+.client-pane .client-tasks {
+  background: none;
+  margin: 0;
+  padding: 8px;
+  border: 0;
+  box-shadow: none;
+}
+.client-title {
+  font-size: 17px;
+  margin: 0;
+  line-height: 60px;
+  border-bottom: 1px solid var(--rail);
+}
+.client main > .card:not(.live-chat-card, .contact-layout),
+.client main > .stack > .card,
+.client main > .client-settings fieldset > .card {
+  box-shadow: none;
+  border: 0;
+  padding: 16px 0;
+  margin: 0;
+  border-radius: 0;
+}
+.client main > .robot-monitor.card {
+  padding: 16px 20px;
+  border-radius: 15px;
+  background: linear-gradient(110deg, color-mix(in srgb, var(--active) 65%, var(--card)), var(--page));
+  margin: 18px 0;
+}
+.client .robot-monitor dl {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.client .robot-monitor dl > div {
+  background: none;
+  padding: 4px;
+  border: none;
+}
+.client .robot-monitor dt {
+  font-size: 12px;
+}
+.client .robot-monitor dd {
+  font-size: 17px;
+}
+.client-trend {
+  padding: 4px 0 14px;
+}
+.client-trend svg {
+  width: 100%;
+  height: 105px;
+  display: block;
+  background: repeating-linear-gradient(transparent 0 33px, var(--rail) 34px);
+}
+.client-trend button {
+  color: var(--accent);
+  font-size: 12px;
+}
+.client-job {
+  display: flex;
+  width: 100%;
+  border-bottom: 1px solid var(--rail);
+  border-radius: 0;
+  min-height: 46px;
+}
+.client-job small {
+  margin-left: auto;
+}
+.client .stats {
+  gap: 8px;
+  margin: 8px 0;
+}
+.client .stats button {
+  border: none;
+  background: var(--page);
+  box-shadow: none;
+  border-radius: 10px;
+}
+.client .stats svg,
+.client-job svg {
+  color: var(--accent);
+}
+.client main .client-settings fieldset {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.client .client-settings fieldset > .card {
+  border-top: 1px solid var(--rail);
+}
+.client .client-push > details {
+  border-radius: 12px;
+  scroll-margin: 16px;
+}
+.client .client-push > details[open] {
+  border-color: var(--accent);
+}
+.client .gallery {
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr));
+}
+.client main > .live-chat-card.card,
+.client main > .contact-layout.card {
+  --qq-list: var(--list);
+  --qq-head: 60px;
+  --qq-bar: var(--bar);
+  --qq-blue: #4196f0;
+  --qq-paper: var(--client-list);
+  border: none;
+  box-shadow: none;
+  margin: 0;
+  border-radius: 0;
+  padding: 0;
+}
+.client .live-chat-card .qq-live-sidebar,
+.client .contact-layout .contact-book {
+  background: var(--client-list);
+}
+.client .live-chat-card .chat-rooms {
+  padding: 0 8px;
+}
+.client .live-chat-card .chat-thread [role='log'] {
+  background: var(--page);
+}
+.client .live-chat-card .chat-line .chat-bubble {
+  background: var(--card);
+  border-radius: 3px 12px 12px;
+}
+.client .live-chat-card .chat-line.mine .chat-bubble {
+  background: var(--active);
+  border-radius: 12px 3px 12px 12px;
+}
+.client .live-chat-card .chat-heading {
+  min-height: 56px;
+}
+.client .live-chat-card.card > .toolbar,
+.client .contact-layout.card > .contact-controls {
+  background: var(--blue);
+  color: white;
+  padding: 0 14px;
+  min-height: 42px;
+  height: auto;
+  border: 0;
+}
+.client .live-chat-card.card > .toolbar :is(button, small, .qq-account-state, select) {
+  color: white;
+}
+.client .live-chat-card.card > .toolbar select {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  font-weight: 500;
+}
+.client .live-chat-card.card > .toolbar option {
+  background: var(--card);
+  color: var(--ink);
+}
+.client .contact-layout .contact-content {
+  background: var(--card);
+}
+.client .contact-layout .contact-entry[aria-pressed='true'] {
+  color: var(--ink);
+}
+@media (min-width: 961px) {
+  .shell.client,
+  .shell.client:has(> nav[data-state='collapsed']) {
+    display: grid;
+    grid-template-columns: var(--rail-width, 62px) var(--pane-width, 0px) minmax(0, 1fr);
+    grid-template-rows: var(--bar) minmax(0, 1fr);
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .shell.client:has(> nav[data-state='expanded']) {
+    --rail-width: 192px;
+  }
+  .shell.client:has(.client-slot:not(:empty)) {
+    --pane-width: var(--list);
+  }
+  .client > .client-slot {
+    grid-area: 2/2;
+  }
+  .client > nav {
+    grid-area: 2/1;
+    position: static;
+    height: 100%;
+    padding: 12px 9px;
+    background: var(--client-nav);
+    gap: 8px;
+  }
+  .client > nav[data-state='collapsed'] [data-slot='sidebar-header'] {
+    order: 5;
+  }
+  .client > nav[data-state='collapsed'] .brand,
+  .client > nav[data-state='collapsed'] > small {
+    display: none;
+  }
+  .client > nav[data-state='collapsed'] .links {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    align-items: center;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  .client > nav[data-state='collapsed'] .links section {
+    display: contents;
+  }
+  .client > nav[data-state='collapsed'] .links button {
+    margin: 0;
+    position: relative;
+    width: 40px;
+    min-height: 40px;
+    border-radius: 11px;
+    flex: none;
+  }
+  .client > nav[data-state='collapsed'] .links button svg {
+    width: 21px;
+    height: 21px;
+    stroke-width: 1.75;
+  }
+  .client > nav[data-state='collapsed'] .links button span {
+    display: block;
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    overflow: hidden;
+  }
+  .client [data-route='0'] {
+    order: 0;
+  }
+  .client [data-route='5'] {
+    order: 1;
+  }
+  .client [data-route='8'] {
+    order: 2;
+  }
+  .client [data-route='1'] {
+    order: 3;
+  }
+  .client [data-route='4'] {
+    order: 4;
+  }
+  .client [data-route='6'] {
+    order: 5;
+  }
+  .client [data-route='12'] {
+    order: 6;
+  }
+  .client [data-route='2'] {
+    order: 7;
+  }
+  .client [data-route='3'] {
+    order: 8;
+  }
+  .client [data-route='7'] {
+    order: 9;
+  }
+  .client [data-route='13'] {
+    order: 10;
+    margin-top: auto !important;
+  }
+  .client > main {
+    grid-area: 2/3;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 0 clamp(16px, 2.5vw, 30px) 45px;
+    height: 100%;
+    overflow: auto;
+    scrollbar-width: thin;
+  }
+  .client:has(> main > :is(.live-chat-card, .contact-layout)) > .client-head {
+    grid-column: 1;
+    justify-content: center;
+    padding: 0;
+  }
+  .client:has(> main > :is(.live-chat-card, .contact-layout)) > .client-head > :is(details, .client-health) {
+    display: none;
+  }
+  .shell.client > main:has(> :is(.live-chat-card, .contact-layout)) {
+    grid-row: 1/3;
+    padding: 0;
+    height: 100%;
+    overflow: hidden;
+  }
+  .client .client-settings[data-section='0'] fieldset > .card:not(:nth-child(1)),
+  .client .client-settings[data-section='1'] fieldset > .card:not(:nth-child(2)),
+  .client .client-settings[data-section='2'] fieldset > .card:not(:nth-child(3)),
+  .client .client-settings[data-section='3'] fieldset > .card:not(:nth-child(4)) {
+    display: none;
+  }
+}
+@media (max-width: 960px) {
+  .shell.client {
+    --bar: 44px;
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+  }
+  .client > .client-head {
+    display: none;
+  }
+  .client > nav {
+    width: 100%;
+    background: var(--blue);
+    height: 44px;
+    padding: 4px 12px;
+    flex: none;
+    color: white;
+  }
+  .client > nav .menu,
+  .client > nav .account {
+    color: white;
+    background: none;
+    border: 0;
+    box-shadow: none;
+  }
+  .client .client-pane {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 8px;
+  }
+  .client-pane .client-entry {
+    min-height: 34px;
+    width: auto;
+    max-width: 100%;
+    padding: 5px 10px;
+    font-size: 13px;
+  }
+  .client-pane .client-entry i,
+  .client-pane .client-label,
+  .client-pane .client-entry small,
+  .client-pane .client-find {
+    display: none;
+  }
+  .client-slot {
+    max-height: 28dvh;
+    flex: none;
+  }
+  .client-pane .client-section,
+  .client-pane [aria-label='群管理功能'] {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .client[data-page='0'] .client-slot {
+    display: none;
+  }
+  .client .client-settings fieldset > .card {
+    display: block;
+  }
+  .client[data-page='13'] .client-slot {
+    display: none;
+  }
+  .client main {
+    min-width: 0;
+    padding: 12px 16px 40px;
+  }
+  .shell.client > main:has(> :is(.live-chat-card, .contact-layout)) {
+    padding: 0;
+    flex: 1;
+    min-height: 0;
+  }
+  .client .robot-monitor dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 1150px) {
+  .client .wf .wfBody {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.client .contact-layout .contact-menu .contact-status {
+  display: block;
+  color: var(--ink);
+  padding: 9px 12px;
+  font-size: 13px;
+}
+.client .contact-menu .contact-status .actions {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  margin-top: 10px;
+}
+.client .client-alarm {
+  position: fixed;
+  top: calc((var(--bar) - 32px) / 2);
+  right: 16px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  margin: 0;
+  z-index: 18;
+  border: 0;
+  background: none;
+  color: white;
+}
+.client-alarm summary {
+  position: relative;
+  list-style: none;
+  display: grid;
+  place-items: center;
+  color: white;
+  cursor: pointer;
+  height: 32px;
+}
+.client-alarm summary::-webkit-details-marker {
+  display: none;
+}
+.client-alarm summary span {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0;
+}
+.client-alarm[data-unread='true'] summary:after {
+  content: '';
+  position: absolute;
+  background: #ff645b;
+  border: 1px solid white;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  top: 3px;
+  right: 4px;
+}
+.client-alarm .alarm-sheet {
+  position: fixed;
+  right: 8px;
+  top: calc(var(--bar) + 3px);
+  background: var(--card);
+  color: var(--ink);
+  padding: 18px;
+  box-shadow: var(--menu-shadow);
+  border: 1px solid var(--rail);
+  border-radius: 13px;
+  width: min(360px, 96vw);
+  max-height: 75dvh;
+  overflow: auto;
+}
+.client-alarm .alarm-sheet .actions {
+  padding-block: 12px;
+  border-top: 1px solid var(--rail);
+  margin-top: 10px;
+}
+.client .live-chat-card.card > .toolbar {
+  padding-right: 50px;
+}
+.client .live-chat-card.card > .toolbar .qq-connection {
+  margin-right: 42px;
+}
+.client .live-chat-card.card > .toolbar > button {
+  position: absolute;
+  right: 9px;
+}
+.client .client-chart {
+  display: flex;
+  justify-content: space-evenly;
+  gap: 6px;
+  min-height: 230px;
+  overflow: auto;
+}
+.client-chart > div {
+  flex-direction: column-reverse;
+  min-width: 42px;
+}
+.client-chart > div > div {
+  display: flex;
+  align-items: flex-end;
+  background: none;
+  width: clamp(22px, 3vw, 46px);
+}
+.client-chart > div > div > div {
+  width: 100%;
+  background: linear-gradient(#4099f6, #bcdcff);
+  border-radius: 6px 6px 0 0;
+}
+.client-chart time {
+  font-size: 12px;
+  color: var(--dim);
+}
+.client-chart strong {
+  font-weight: 500;
+}
+.client .contact-layout.card > .contact-controls {
+  padding-right: 52px;
+}
+.client .client-pane .client-tasks fieldset {
+  min-width: 0;
+}
+.client .client-push summary strong {
+  font-size: 15px;
+  color: var(--ink);
+  font-weight: 500;
+  line-height: 1.65;
+}
+.client .client-push summary {
+  color: var(--dim);
+  font-size: 13px;
+}
+.client .client-settings fieldset .card > div strong {
+  font-size: 15px;
+  font-weight: 500;
+}
+.client-head summary > b,
+.client-head summary > span:last-child {
+  color: white;
+}
+.client .client-settings fieldset .card > div {
+  padding: 11px 0;
+  border-bottom: 1px solid var(--rail);
+}
+.client .client-settings fieldset .card > div p {
+  font-size: 13px;
+  color: var(--dim);
+}
+@media (max-width: 960px) {
+  .shell.client .client-alarm {
+    right: 10px;
+  }
+  .client > nav {
+    padding-right: 44px;
+  }
+  .client .contact-layout.card > .contact-controls {
+    padding-right: 10px;
+  }
+  .client .live-chat-card.card > .toolbar .qq-connection {
+    margin-right: 0;
+  }
+}
+@media (min-width: 961px) {
+  .shell.client > nav[data-state='collapsed'] [data-slot='sidebar-header'] {
+    display: none;
+  }
+  .client-more {
+    position: relative;
+  }
+  .client-more summary {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    cursor: pointer;
+    border-radius: 10px;
+    list-style: none;
+  }
+  .client-more summary::-webkit-details-marker {
+    display: none;
+  }
+  .client-more[open] summary,
+  .client-more summary:hover {
+    color: var(--accent);
+    background: var(--active);
+  }
+  .client-more > div {
+    position: fixed;
+    left: 55px;
+    bottom: 10px;
+    z-index: 60;
+    background: var(--card);
+    width: 232px;
+    padding: 10px;
+    border: 1px solid var(--rail);
+    border-radius: 14px;
+    box-shadow: 0 8px 34px #12284b23;
+    display: grid;
+    gap: 5px;
+    font-size: 14px;
+  }
+  .client-more > div > div,
+  .client-more > div > button,
+  .client-more > div > .account,
+  .client-more > div > small {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 12px;
+    width: 100%;
+    height: auto;
+  }
+  .client-more > div > .account span {
+    display: inline;
+  }
+  .client-more small {
+    color: var(--dim);
+    order: 5;
+  }
+}
+
+/* Console client: workspace details and editing surfaces */
+.client .client-head summary > b {
+  color: #fff;
+}
+.client .client-popup {
+  gap: 4px;
+  border: 1px solid var(--rail);
+}
+.client .account-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.client .account-option > span:nth-child(2) {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.client .account-option small {
+  display: block;
+  color: var(--dim);
+}
+.client .account-option[aria-pressed='true'] {
+  background: var(--active);
+  color: var(--accent);
+}
+.client .client-slot .client-entry > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.client .section-heading,
+.client .profile-title {
+  padding: 16px 0;
+  font-size: 17px;
+  border-bottom: 1px solid var(--rail);
+  margin: 0 0 12px;
+}
+.client .contact-layout .contact-detail {
+  width: 100%;
+  padding: 0 clamp(14px, 3vw, 30px);
+  margin: 0;
+}
+.client .contact-detail [data-slot='item'] {
+  padding: 0;
+}
+.client .contact-layout .contact-detail [data-slot='item-content'] {
+  padding: 14px 0 22px;
+  margin: 0;
+}
+.client .contact-layout .contact-detail [data-slot='item-content'] > span:first-child {
+  width: 64px;
+  height: 64px;
+}
+.client .contact-detail h3 {
+  margin: 18px 0 6px;
+  font-size: 15px;
+}
+.client .contact-layout .contact-detail [data-slot='item-actions'] {
+  justify-content: flex-start;
+  margin: 4px 0 20px;
+}
+.client .contact-facts > div {
+  border-bottom: 1px solid var(--rail);
+  min-height: 48px;
+}
+.client .contact-detail [data-slot='item-actions'] > button {
+  background: var(--field);
+  box-shadow: none;
+  border-color: transparent;
+  color: var(--accent);
+  min-height: 34px;
+}
+.client .contact-detail [data-slot='item-actions'] > button:hover {
+  background: var(--active);
+}
+.client .group-workspace > .card {
+  padding: 14px 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.client .group-workspace .rule-toggle,
+.client .grant-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 9px 0;
+  font-size: 14px;
+  border-bottom: 1px solid var(--rail);
+}
+.client .rule-toggle > span {
+  order: 1;
+}
+.client .rule-toggle > span > svg {
+  display: none;
+}
+.client .rule-toggle input[type='checkbox'],
+.client .qq-room-drawer .room-check input[type='checkbox'] {
+  appearance: none;
+  width: 34px;
+  height: 20px;
+  min-width: 34px;
+  border-radius: 14px;
+  background: radial-gradient(circle at 10px center, #fff 7px, transparent 8px) #a5b0c0;
+  border: 0;
+  cursor: pointer;
+  box-shadow: none;
+}
+.client .rule-toggle input[type='checkbox']:checked,
+.client .qq-room-drawer .room-check input[type='checkbox']:checked {
+  background: radial-gradient(circle at 24px center, #fff 7px, transparent 8px) #408ff4;
+}
+.client .rule-toggle input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.speaker-row meter {
+  order: 1;
+  width: 30%;
+  flex: 1;
+  accent-color: var(--accent);
+}
+.speaker-row meter::-webkit-meter-optimum-value {
+  background: var(--accent);
+}
+.speaker-row button {
+  order: 2;
+}
+.client .client-pane [aria-label='群管理功能'] button svg {
+  width: 26px;
+  height: 26px;
+  padding: 5px;
+  color: var(--accent);
+  background: var(--card);
+  border-radius: 8px;
+}
+.client .client-pane [aria-label='群管理功能'] button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--active);
+}
+.client .client-pane .client-section button {
+  background: none;
+}
+.client .client-pane .client-section button[aria-pressed='true'] {
+  background: var(--active);
+  color: var(--accent);
+}
+.client .client-assets .gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(154px, 100%), 1fr));
+  gap: 14px;
+}
+.client .client-assets .gallery > * {
+  width: 100%;
+  min-width: 0;
+}
+.client .client-assets .gallery img {
+  border-radius: 12px;
+  object-fit: contain;
+}
+.client .client-settings > .card:first-child {
+  border-bottom: 1px solid var(--rail);
+}
+.client .client-settings > .card:first-child h2 {
+  margin-right: auto;
+  font-size: 17px;
+}
+.client .settings-commit {
+  order: 2;
+}
+.client .client-settings > .card:first-child p {
+  font-size: 13px;
+  color: var(--dim);
+}
+.client .client-settings .plugin-access {
+  gap: 9px;
+}
+.client .plugin-access label {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.client .plugin-access select {
+  padding: 9px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--field);
+  color: inherit;
+  max-width: 100%;
+  width: 100%;
+}
+.client .plugin-access > .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.client .plugin-access > .actions input {
+  flex: 1;
+  min-width: 135px;
+}
+.client .plugin-access details {
+  margin-top: 12px;
+}
+.client .plugin-access summary {
+  padding: 10px 0;
+  cursor: pointer;
+  color: var(--accent);
+}
+.client .client-settings fieldset .card .plugin-access {
+  border-bottom: none;
+}
+.client .client-settings fieldset .card .plugin-access h3 {
+  margin: 15px 0 0;
+}
+.client .section-caption {
+  display: none;
+}
+.client .receipt-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+.receipt-metrics > div {
+  padding: 12px;
+  background: var(--page);
+  border-radius: 10px;
+}
+.receipt-metrics b {
+  display: block;
+  font-size: 21px;
+}
+.receipt-line > span {
+  display: inline-block;
+  padding: 3px 7px;
+  font-size: 12px;
+  border-radius: 5px;
+  background: var(--field);
+}
+.receipt-line[data-status='confirmed'] > span,
+.client .person-role {
+  color: #119777;
+  background: #24bc941c;
+  padding: 3px 7px;
+  border-radius: 5px;
+}
+.receipt-line[data-status='failed'] > span {
+  color: #d34748;
+  background: #f0525220;
+}
+.client .client-push > details {
+  border: 0;
+  border-bottom: 1px solid var(--rail);
+  border-radius: 0;
+}
+.client .client-push > details[open] > summary {
+  padding: 15px;
+  background: var(--client-list);
+  border-radius: 12px;
+}
+.client .wf .wfBar {
+  border-bottom: 1px solid var(--rail);
+  padding: 12px 0;
+  background: var(--card);
+}
+.client .wf .wfBoard {
+  border: 0;
+  background: var(--client-list);
+  border-radius: 13px;
+  padding: 18px;
+}
+.client .wf .wfBoard .wfNode {
+  background: var(--card);
+  border: 1px solid var(--rail);
+  border-radius: 12px;
+  box-shadow: 0 4px 10px #143e6c06;
+}
+.client .wf .wfBody > aside {
+  box-shadow: none;
+  border: 0;
+  padding: 16px 0;
+}
+.client .wf .wfBody {
+  grid-template-columns: minmax(0, 1fr);
+}
+.client .wf .wfBody > .card .row h2 {
+  margin-right: auto;
+}
+.client .wf .wfList button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.client .wf .wfNode input {
+  min-width: 0;
+}
+.client .qq-emotes .qq-emote-tabs {
+  display: flex;
+  justify-content: space-around;
+  gap: 2px;
+  padding: 5px;
+}
+.client .qq-emotes .qq-emote-tabs button {
+  display: flex;
+  width: auto;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  padding: 6px;
+  white-space: nowrap;
+}
+.client .qq-emotes .qq-emote-tabs button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--active);
+}
+.client .qq-history .history-tabs button[aria-pressed='true'] {
+  color: var(--accent);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: inset 0 -2px var(--accent);
+}
+.client .room-members > button:hover {
+  background: var(--active);
+}
+.client .qq-room-drawer .room-section,
+.client .qq-room-drawer .room-profile {
+  background: var(--card);
+  border-radius: 12px;
+}
+.client dialog:is(.qq-room-drawer, .qq-history, .qq-room-pop, [aria-label='成员操作'])::backdrop {
+  background: #21355512;
+  backdrop-filter: none;
+}
+.client dialog[aria-label='成员操作'] .room-profile {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-block: 12px;
+}
+.client dialog[aria-label='成员操作'] .room-options {
+  display: grid;
+  gap: 8px;
+}
+.client dialog[aria-label='成员操作'] .room-options button {
+  min-height: 36px;
+}
+.client .delivery-target {
+  padding: 14px 16px;
+  background: var(--page);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.client .push-picker .push-targets {
+  max-height: 42dvh;
+  overflow: auto;
+  min-height: 100px;
+}
+.client .push-picker .book-line {
+  padding: 9px;
+  border-bottom: 1px solid var(--rail);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.client .push-picker .book-line:has(input:checked) {
+  background: var(--active);
+  border-radius: 9px;
+}
+.client .push-picker .book-line small {
+  display: block;
+  color: var(--dim);
+}
+.client .dialog:has(.message-settings) .message-settings {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.client .dialog:has(.message-settings) .bubble-list {
+  background: var(--page);
+  padding: 14px;
+  border-radius: 11px;
+  min-width: 0;
+}
+.client .dialog:has(.message-settings) .saveBar {
+  background: var(--card);
+  border-top: 1px solid var(--rail);
+  padding-block: 12px;
+}
+.client .dialog:has(.message-settings) h3 {
+  margin: 18px 0 8px;
+  font-size: 15px;
+}
+.client .dialog:has(.message-settings) .bubble-list ol {
+  padding: 0;
+}
+.client .studio[open] > header {
+  background: var(--card);
+  padding: 14px 20px;
+}
+.client .studio[open] .tools {
+  background: var(--client-list);
+}
+.client .studio[open] .inspector {
+  background: var(--card);
+}
+.client .piece-index {
+  display: grid;
+  gap: 5px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rail);
+}
+.client .piece-index button {
+  background: transparent;
+  text-align: left;
+  border: 0;
+  display: grid;
+  gap: 5px;
+  color: var(--ink);
+  padding: 12px;
+  border-radius: 9px;
+  cursor: pointer;
+  box-shadow: none;
+  min-width: 0;
+}
+.client .piece-index button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--active);
+}
+.client .piece-index small {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  min-width: 0;
+  color: var(--dim);
+}
+.client .inline-result {
+  display: grid;
+  gap: 12px;
+  padding-top: 15px;
+  border-top: 1px solid var(--rail);
+}
+.client .inline-result .delivery-preview {
+  max-width: 100%;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--page);
+}
+.client .studio .inspector .message-block {
+  background: none;
+}
+@media (min-width: 961px) {
+  .client .section-caption {
+    display: inline;
+  }
+  .client .client-settings .mobile-caption,
+  .client .client-settings fieldset > .card > h3:first-child {
+    display: none;
+  }
+  .client .client-settings > .card:first-child {
+    position: sticky;
+    top: 0;
+    background: var(--card);
+    z-index: 3;
+  }
+  .client .qq-room-drawer.console-panel[open] {
+    position: fixed;
+    inset: 99px 12px 12px auto;
+    height: auto;
+    width: 324px;
+    max-height: none;
+    margin: 0;
+    border: 1px solid var(--rail);
+    background: var(--client-list);
+    border-radius: 13px;
+    box-shadow: 0 8px 25px #263e6520;
+  }
+  .client dialog[aria-label='成员操作'] {
+    width: 338px;
+    padding: 18px;
+  }
+  .client .qq-history.console-panel[open] {
+    width: min(680px, 80vw);
+    height: min(620px, 86vh);
+    border-radius: 14px;
+  }
+  .client .live-chat-card .chat-room {
+    min-height: 62px;
+  }
+  .client .live-chat-card .chat-rooms {
+    scrollbar-width: thin;
+  }
+  .client
+    .dialog:is(
+      [aria-label='新建推送'],
+      [aria-label='好友推送'],
+      [aria-label='群聊推送'],
+      [aria-label='发送群消息'],
+      [aria-label='发送私信'],
+      :has(.command-fields, .event-fields)
+    )[open] {
+    --start: calc(var(--rail-width, 62px) + var(--pane-width, var(--list)));
+    inset: var(--bar) 0 0 auto;
+    margin: 0;
+    position: fixed;
+    width: calc(100vw - var(--start));
+    max-width: none;
+    height: calc(100dvh - var(--bar));
+    max-height: none;
+    border: 0;
+    border-left: 1px solid var(--rail);
+    border-radius: 0;
+    background: var(--card);
+    padding: 0 28px 30px;
+    box-shadow: none;
+    overflow: auto;
+  }
+  .client
+    .dialog:is(
+      [aria-label='新建推送'],
+      [aria-label='好友推送'],
+      [aria-label='群聊推送'],
+      [aria-label='发送群消息'],
+      [aria-label='发送私信'],
+      :has(.command-fields, .event-fields)
+    )::backdrop {
+    background: #20304c09;
+    backdrop-filter: none;
+  }
+  .client
+    .dialog:is(
+      [aria-label='新建推送'],
+      [aria-label='好友推送'],
+      [aria-label='群聊推送'],
+      [aria-label='发送群消息'],
+      [aria-label='发送私信'],
+      :has(.command-fields, .event-fields)
+    )
+    > [data-slot='panel-header'] {
+    position: sticky;
+    top: 0;
+    background: var(--card);
+    z-index: 4;
+    min-height: 59px;
+    border-bottom: 1px solid var(--rail);
+    margin: 0 0 15px;
+  }
+  .client .studio[open] {
+    inset: var(--bar) 0 0 auto;
+    width: calc(100vw - var(--rail-width, 62px));
+    height: calc(100dvh - var(--bar));
+    margin: 0;
+  }
+  .client .studio[open]::backdrop {
+    background: #1231;
+    backdrop-filter: none;
+  }
+  .client .studio .format-editor {
+    grid-template-columns: clamp(195px, 19vw, 265px) minmax(0, 1fr) clamp(295px, 32vw, 455px);
+  }
+  .client .studio .format-editor .block-palette {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 500px) {
+  .client .qq-emotes .qq-emote-tabs button span,
+  .client .piece-index {
+    display: none;
+  }
+  .client .client-settings > .card:first-child h2 {
+    width: 100%;
+  }
+  .client .wf .wfBoard {
+    padding: 8px;
+  }
+  .client .studio[open] > header {
+    padding: 7px;
+  }
+  .client .contact-detail [data-slot='item-content'] {
+    flex-wrap: wrap;
+  }
+}
+html .client dialog.console-panel[open]:is(.qq-room-drawer, .qq-room-pop, .qq-history)::backdrop {
+  background: rgb(25 49 79 / 4%);
+  backdrop-filter: none;
+}
+.client .room-account-switch summary {
+  display: flex;
+  cursor: pointer;
+  list-style: none;
+}
+.client .room-account-switch summary::-webkit-details-marker {
+  display: none;
+}
+.client .room-account-switch .qq-account-avatar {
+  position: relative;
+}
+.client .room-account-switch .client-popup {
+  z-index: 50;
+  position: fixed;
+  max-width: calc(100vw - 20px);
+}
+.client .live-chat-card.card > .toolbar .account-option {
+  color: var(--ink);
+  display: flex;
+  width: 100%;
+  position: static;
+  background: none;
+  justify-content: space-between;
+  height: auto;
+  text-align: left;
+}
+.client .live-chat-card.card > .toolbar .account-option[aria-pressed='true'],
+.client .live-chat-card.card > .toolbar .account-option:hover {
+  background: var(--active);
+}
+.client .live-chat-card.card > .toolbar .client-popup small {
+  color: var(--dim);
+}
+.client .flow-tabs,
+.client .record-tabs {
+  display: flex;
+  gap: 15px;
+  margin: 0 0 12px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--rail);
+}
+.client .flow-tabs button,
+.client .record-tabs button {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 10px 4px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+  cursor: pointer;
+  min-height: 39px;
+}
+.client :is(.flow-tabs, .record-tabs) button[aria-pressed='true'] {
+  box-shadow: inset 0 -2px var(--accent);
+  color: var(--accent);
+}
+.client .wf .wfBody[data-history='true'] > aside {
+  grid-row: 2;
+}
+.client .wf .wfBody[data-history='true'] > div:not(.flow-tabs) {
+  display: none;
+}
+.client .wf .wfBody > .flow-tabs {
+  grid-row: 1;
+}
+.client .runtime-account {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding-block: 10px;
+}
+.client .runtime-account small {
+  display: block;
+}
+.client .app-command h3,
+.client .message-breakdown h3 {
+  margin: 22px 0 8px;
+  font-size: 15px;
+}
+.client .app-command [data-slot='item'] {
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--rail);
+  padding: 12px 2px;
+}
+.client .message-breakdown > div {
+  display: grid;
+  grid-template-columns: 1fr 2fr 70px;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--rail);
+  font-size: 14px;
+}
+.client .message-breakdown meter {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.client .message-breakdown meter::-webkit-meter-optimum-value {
+  background: var(--accent);
+}
+.client .message-breakdown b {
+  text-align: right;
+}
+.client .wf .wfBody > aside {
+  position: static;
+  max-height: none;
+  overflow: visible;
+}
+
+/* The inspector and the canvas share one editor and one undo stack. */
+.client .bubble-designer[data-form='true'] > header {
+  padding-inline: 24px;
+  min-height: 60px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.client .bubble-designer[data-form='true'] > header > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.client .bubble-designer[data-form='true'] .format-editor {
+  grid-template-columns: var(--list) minmax(0, 1fr);
+  position: relative;
+}
+.client .bubble-designer[data-form='true'] .bubble-stage {
+  display: none;
+}
+.client .bubble-designer[data-form='true'] .tools {
+  background: var(--client-list);
+  padding: 14px 12px;
+  border-right: 1px solid var(--rail);
+  gap: 12px;
+}
+.client .bubble-designer[data-form='true'] .component-search {
+  width: 100%;
+  padding: 9px 13px;
+  background: var(--field);
+  border: none;
+  border-radius: 9px;
+  color: inherit;
+}
+.client .bubble-designer[data-form='true'] .tools b {
+  margin: 4px 8px;
+  font-weight: 500;
+  color: var(--dim);
+  font-size: 12px;
+}
+.client .bubble-designer[data-form='true'] .piece-index {
+  grid-template-columns: minmax(0, 1fr);
+  border: none;
+  padding: 0;
+}
+.client .bubble-designer[data-form='true'] .piece-index button {
+  padding: 12px 16px;
+}
+.client .bubble-designer[data-form='true'] .block-palette {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+.client .bubble-designer[data-form='true'] .block-palette button {
+  height: 48px;
+  display: flex;
+  flex-direction: row;
+  touch-action: pan-y;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 14px;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding-inline: 12px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.client .bubble-designer[data-form='true'] .block-palette button:hover,
+.client .piece-index button:hover {
+  background: var(--active);
+}
+.client .bubble-designer[data-form='true'] .block-palette button svg {
+  width: 18px;
+  height: 18px;
+  color: var(--dim);
+}
+.client .bubble-designer[data-form='true'] .inspector {
+  padding: 24px 28px;
+  gap: 18px;
+}
+.client .bubble-designer[data-form='true'] .inspector > b,
+.client .inline-result > b {
+  font-size: 16px;
+}
+.client .bubble-designer[data-form='true'] .message-block {
+  gap: 16px;
+}
+.client .bubble-designer[data-form='true'] .message-block :is(input:not([type='checkbox']), textarea, select) {
+  background: var(--field);
+  border: 1px solid transparent;
+  box-shadow: none;
+  border-radius: 9px;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+.client .bubble-designer[data-form='true'] .message-block :is(input, textarea, select):focus {
+  border-color: var(--accent);
+}
+.client .bubble-designer[data-form='true'] .message-block textarea {
+  min-height: 105px;
+}
+.client .component-children {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.client .component-children button[aria-pressed='true'] {
+  background: var(--active);
+  color: var(--accent);
+}
+.client .bubble-designer[data-form='true'] .inline-result {
+  border: 0;
+  padding: 0;
+}
+.client .bubble-designer[data-form='true'] .inline-result .delivery-preview {
+  width: 100%;
+  min-height: 148px;
+  max-height: none;
+  overflow: visible;
+  display: flex;
+  align-items: flex-end;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 20px;
+}
+.client .inline-result .delivery-preview > .bubble {
+  background: var(--active);
+  border-radius: 13px;
+  padding: 13px 16px;
+  max-width: 95%;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.client .push-write {
+  display: grid;
+  gap: 8px;
+}
+.client .push-write textarea {
+  background: none;
+  box-shadow: none;
+  border: 0;
+  min-height: 100px;
+  color: inherit;
+  resize: vertical;
+}
+.client .push-shortcuts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.client .push-shortcuts button:last-child:not([aria-label]) {
+  margin-left: auto;
+}
+.client .dialog:has(.push-write) .bubble-list {
+  border: 1px solid var(--rail);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.client .dialog:has(.push-write) .bubble-list > .row:first-child b {
+  font-size: 13px;
+  color: var(--dim);
+  font-weight: 400;
+}
+.client .dialog .delivery-target,
+.client .dialog .delivery-options {
+  padding: 0 16px;
+  border: 1px solid var(--rail);
+  background: var(--card);
+  border-radius: 12px;
+  margin-bottom: 12px;
+}
+.client .target-row,
+.client .delivery-options > div,
+.client .delivery-options > label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 10px 0;
+  flex-wrap: wrap;
+  color: var(--ink);
+  font-size: 14px;
+}
+.client .target-row + .target-row,
+.client .delivery-options > label {
+  border-top: 1px solid var(--rail);
+}
+.client .target-row > span:first-child {
+  width: 34px;
+  height: 34px;
+}
+.client .target-row small,
+.client .delivery-options b,
+.client .delivery-options select,
+.client .delivery-options input {
+  margin-left: auto;
+  width: auto;
+  max-width: 100%;
+}
+.client .delivery-options label small {
+  margin-left: 10px;
+}
+.client .dialog .push-limits {
+  font-size: 12px;
+  line-height: 1.5;
+}
+.client .settings-product,
+.client .settings-box button:not([role='switch']) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 46px;
+  width: 100%;
+  background: none;
+  border: 0;
+  text-align: left;
+  border-radius: 0;
+  color: var(--ink);
+  font: inherit;
+  box-shadow: none;
+  padding: 8px 14px;
+  overflow-wrap: anywhere;
+}
+.client .settings-box button:not([role='switch']):hover {
+  background: var(--active);
+}
+.client .settings-box button:not([role='switch']) > span:first-child {
+  width: 32px;
+  height: 32px;
+}
+.client .settings-box button:not([role='switch']) > :last-child,
+.client .settings-product small {
+  margin-left: auto;
+  color: var(--dim);
+}
+.client .settings-product svg {
+  color: var(--accent);
+}
+.client .settings-overview h3 {
+  margin: 18px 0 10px;
+  font-size: 15px;
+}
+.client .settings-box {
+  border-radius: 12px;
+  border: 1px solid var(--rail);
+  overflow: hidden;
+}
+.client .settings-box > * + * {
+  border-top: 1px solid var(--rail) !important;
+}
+.client .settings-box .grant-row {
+  border: 0;
+  padding: 12px 15px;
+  min-height: 48px;
+}
+.client .client-settings .settings-secondary {
+  gap: 10px;
+}
+.client .client-settings .settings-secondary button {
+  border: 0;
+  background: none;
+  padding: 0 8px;
+  box-shadow: none;
+  font-size: 12px;
+  color: var(--dim);
+  height: 25px;
+}
+.client .client-settings .plugin-access {
+  padding-top: 0;
+}
+.client .plugin-access select {
+  height: 44px;
+}
+.client .client-settings .plugin-access > label {
+  margin: 0;
+}
+.client .settings-overview button[aria-pressed='true'] {
+  color: var(--accent);
+}
+@media (max-width: 960px) {
+  .client .settings-overview {
+    display: none;
+  }
+  .client .delivery-options label,
+  .client .delivery-options > div {
+    gap: 6px;
+  }
+}

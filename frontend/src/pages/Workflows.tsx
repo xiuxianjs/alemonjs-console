@@ -1,3 +1,5 @@
+import {Pane} from './Client';
+import { ListChecks } from 'lucide-preact';
 import { TimerLedger } from './TimerLedger';
 import { Allowed } from './shared';
 import { SearchInput } from '@/components/ui/input-group';
@@ -453,7 +455,7 @@ function Result({ report: r }: { report: FlowReport }) {
     </div>
   );
 }
-export default function Workflows() {
+export default function Workflows({initialId}: {initialId?:string}) {
   const ask = useConfirm();
   const { state, sessionId, busy, save, can } = useConsole();
   const list = state.workflows;
@@ -464,7 +466,7 @@ export default function Workflows() {
       .toLowerCase()
       .includes(query.trim().toLowerCase())
   );
-  const [w, edit] = useState(() => list[0] ?? draft());
+  const [w, edit] = useState(() => list.find(item => item.id === initialId) ?? list[0] ?? draft());
   const [input, fill] = useState(() => sample(w));
   const [examples, mock] = useState<Record<string, string>>({});
   const used = state.actions.filter((a) =>
@@ -595,7 +597,7 @@ export default function Workflows() {
   if (state.workflowError) return <><Alert variant='warning'>{state.workflowError}</Alert><TimerLedger /></>;
   return (
     <div className='wf'>
-      <Card>
+      <Pane><fieldset disabled={busy} className="min-w-0 border-0 p-0"><Card className="client-tasks">
         <div className='row'>
           <div>
             <h2>任务列表</h2>
@@ -633,8 +635,15 @@ export default function Workflows() {
             </div>
           </>
         )}
-      </Card>
-      <div className='wfBody'>
+      </Card></fieldset></Pane>
+      <div className="wfBody" data-history={!!runs}>
+        <div className="flow-tabs">
+          <button aria-pressed={!runs} onClick={returnToPreview}>编辑流程</button>
+          <Allowed action="flow-history">
+            <button aria-pressed={!!runs&&!archive} disabled={loading} onClick={()=>run(true)}>运行记录</button>
+            <button aria-pressed={!!archive} disabled={loading} onClick={()=>run(true,1,'',true)}>历史归档</button>
+          </Allowed>
+        </div>
         <div>
           {!can('workflows') && saved && (
             <Card>
@@ -711,7 +720,7 @@ export default function Workflows() {
         {(can('flow-history') || can('flow-preview')) && (
           <Card as='aside'>
             <div className='row'>
-              <h2>运行检查</h2>
+              <h2>{runs?'执行详情':'运行检查'}</h2>
               <Allowed action='flow-history'>
                 <Button disabled={loading} onClick={() => run(true)}>
                   执行记录
@@ -757,7 +766,7 @@ export default function Workflows() {
                     查看历史归档
                   </Button>
                 )}
-                {!runs.length && <p>暂无实际执行记录</p>}
+                {!runs.length && <p className="run-empty"><i aria-hidden="true"><ListChecks /></i>暂无实际执行记录</p>}
                 {runs.map((r, i) => (
                   <Collapsible
                     key={JSON.stringify([r.id, r.time, i])}

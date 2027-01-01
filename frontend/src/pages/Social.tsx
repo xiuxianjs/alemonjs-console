@@ -1,3 +1,5 @@
+import {ChevronDown} from 'lucide-preact';
+import {BotAvatar, useAccount} from './Client';
 import { DialogHost } from '@/components/ui/dialog';
 import { ContactBook } from './ContactBook';
 import { useDelivery, ReachStatus } from './Delivery';
@@ -133,6 +135,7 @@ export default function Social({
   group?: Item;
 }) {
   const { sessionId, can } = useConsole();
+  const choice=useAccount();
   const [snapshot, storeSnapshot] = useState<Snapshot>();
   const [requestError, setRequestError] = useState('');
   const [groupVersion, refreshGroups] = useState(0);
@@ -241,7 +244,7 @@ export default function Social({
       }
       setBots(result);
       select(
-        result.find((x) => x.key === (key || previous.current?.bot))?.key ||
+        result.find((x) => x.key === (key || (!pushPicker && !group && !embedded && choice.account) || previous.current?.bot))?.key ||
           result.find((x) => x.features.includes(mode))?.key ||
           result[0]?.key ||
           ''
@@ -321,7 +324,8 @@ export default function Social({
   function action(x: Item, op: string, title?: string, value?: boolean | number) {
     if ((op === 'sendUser' || op === 'sendGroup') && x.reach?.blockedReason) return null;
     if (!allowedAction(op) || !bot?.features.includes(op)) return null;
-    if (openChat && !x.server && (op==='sendUser' || op==='sendGroup')) {
+    const channelServer = op === 'sendGroup' && !x.manual && !x.reach && ['discord', 'kook', 'qq-bot'].includes(bot.Platform);
+    if (openChat && !channelServer && !x.server && (op==='sendUser' || op==='sendGroup')) {
       const scope = op==='sendUser' ? 'user' : 'group';
       return <Button disabled={disabled} onClick={()=>openChat(bot.key,{
         ...x, scope, destination:x.destination ?? {scope,id:x.id}
@@ -433,6 +437,7 @@ export default function Social({
   const layout = directory && readable && !!bot;
   const inbox = kind === 'requests';
   const shell = directory || inbox;
+  useEffect(()=>{if(key && shell && !account && !pushPicker && !group && !embedded)choice.setAccount(key)},[key]);
   const activeContact = layout ? rows.find(x=>x.id===focusId) ?? rows[0] : undefined;
   const selectContact = (id: string) => {
     if (showRequests) returnDirectory?.();
@@ -450,7 +455,7 @@ export default function Social({
   }, [current, page, q, key, busy, mode, views, focusId]);
   const searchControl = (
                 <SearchInput
-                  placeholder='搜索名称或 ID'
+                  placeholder={embedded && inbox ? '搜索申请人或 ID' : '搜索名称或 ID'}
                   value={q}
                   onValueChange={(value) => {
                     search(value);
@@ -462,6 +467,7 @@ export default function Social({
   const pushTitle = kind === 'friends' ? '好友推送' : '群聊推送';
   const picker = (pushPicker || (directoryPush && pushAllowed)) && (
     <section className="push-picker stack">
+      <h3>发送对象</h3>
       {pushPicker ? <div className="actions">
         <NativeSelect aria-label="发送账号" value={key} disabled={busy} onChange={e=>select(e.currentTarget.value)}>
           {bots.map(b=><option key={b.key} value={b.key}>{b.Platform} · {b.BotId}</option>)}
@@ -502,13 +508,12 @@ export default function Social({
         delivery.clearSelection();
       }}>{picker}</Dialog>}
       {!shell && tabs}
-      {!embedded && <div className='row contact-controls'>
-
+      {!embedded && <>
+        <div className={shell ? 'contact-account' : 'row contact-controls'}>
         <div className="contact-identity" title={botTitle}>
-          <Avatar key={key} name={botTitle} groupId={key}/>
-          {identity?.avatar && <img key={identity.avatar} src={identity.avatar} referrerPolicy="no-referrer" alt="" onError={e=>e.currentTarget.hidden=true}/>}
-          <strong>{botTitle}</strong>
-          {!account && <span aria-hidden="true">⌄</span>}
+          <BotAvatar account={key} id={bot?.BotId} profile={identity} />
+          <strong>{identity?.name || bot?.BotId || '选择机器人'}</strong>
+          {!account && <ChevronDown aria-hidden="true" size={15}/>}
         {!account && (
           <div className='actions max-w-full'>
             <NativeSelect
@@ -533,6 +538,8 @@ export default function Social({
         )}
 
         </div>
+        </div>
+        <div className="row contact-controls">
         <h2 tabIndex={-1} ref={heading}>
           {kind === 'friends' && ['wechat-official', 'line'].includes(bot?.Platform || '')
             ? '关注者'
@@ -554,6 +561,16 @@ export default function Social({
             }
           }}>
           <DialogHost.Provider value={document.body}>
+          {bot && !inbox && <details className="contact-status">
+            <summary>账号状态与同步详情</summary>
+            <div className='actions'>
+            <Badge variant={!bot.routingBlocked && bot.state === 'ready' ? 'success' : 'secondary'}>
+              {bot.routingBlocked ? '账号无法唯一定位，仅可读取本地记录' : bot.state === 'ready' ? '在线' : bot.state === 'observed' ? '已收到事件，连接状态未知' : bot.state}
+            </Badge>
+            {(kind === 'friends' || kind === 'groups') && <small>{bot.features.includes(kind) ? '支持平台同步' : '无远程列表'}</small>}
+            {bot.seen > 0 ? <small>最近记录 · {new Date(bot.seen).toLocaleString()}</small> : <small>离线快照 · 只读</small>}
+          </div>
+          </details>}
           {!account && !accountError && <Button disabled={busy} onClick={() => void accounts(true)}>刷新账号</Button>}
         {manageGroup && (!readable || (!busy && !items.length)) && (
           <Button variant='outline' disabled={busy} onClick={() => manageGroup()}>选择已知群聊</Button>
@@ -620,7 +637,7 @@ export default function Social({
         </div>
         </DialogHost.Provider>
         </div>
-      </div>}
+      </div></>}
       <div className={shell && !embedded ? 'contact-workspace' : 'contents'}>
                 {!embedded && (layout && bot ? <ContactBook key={key+kind} tabs={tabs}
                   pushChecked={pushAllowed && delivery.reviewIds ? ids => {
@@ -676,21 +693,11 @@ export default function Social({
         <Button variant="ghost" aria-pressed={invites} onClick={()=>{showInvites(true);go(0)}}>群邀请</Button>
       </div>}
       {accountError && bot && !busy && <p role='alert'>刷新失败，当前仍显示上一次的账号信息。</p>}
-      {message && <p ref={requestStatus} tabIndex={-1} role='status' className='break-all'>{message}</p>}
+      {!directoryPush && message && <p ref={requestStatus} tabIndex={-1} role='status' className='break-all'>{message}</p>}
       {busy && <Loading>正在与适配器通信…</Loading>}
       {!bot && !busy && !accountError && <Empty>{inbox ? '暂无支持申请的账号或近期申请记录' : '未发现机器人。请等待平台连接或收到首条事件后刷新账号。'}</Empty>}
       {bot && (
         <>
-          {!inbox && !directory && <details className="contact-status">
-            <summary>账号状态与同步详情</summary>
-            <div className='actions'>
-            <Badge variant={!bot.routingBlocked && bot.state === 'ready' ? 'success' : 'secondary'}>
-              {bot.routingBlocked ? '账号无法唯一定位，仅可读取本地记录' : bot.state === 'ready' ? '在线' : bot.state === 'observed' ? '已收到事件，连接状态未知' : bot.state}
-            </Badge>
-            {(kind === 'friends' || kind === 'groups') && <small>{bot.features.includes(kind) ? '支持平台同步' : '无远程列表'}</small>}
-            {bot.seen > 0 ? <small>最近记录 · {new Date(bot.seen).toLocaleString()}</small> : <small>离线快照 · 只读</small>}
-          </div>
-          </details>}
           {!readable ? <p>当前账号无名单读取权限。</p> : !bot.features.includes(kind) && !directory ? (
             <Empty>{inbox ? (invites ? '该账号未开放群邀请' : '该账号未开放好友申请') : '当前适配器未开放此功能'}</Empty>
           ) : (
@@ -721,11 +728,12 @@ export default function Social({
               )}
               <div ref={firstAction} className='min-w-0'>
                 <div className={activeContact ? 'contact-detail min-w-0' : 'min-w-0'}>
+                  {activeContact && <h2 className="profile-title">{kind==='groups'?'群聊资料':'好友资料'}</h2>}
 
                 {(activeContact ? [activeContact] : pageRows).map((x) => (
                   <ListItem key={JSON.stringify([x.id, x.server])}>
 
-                    <ItemContent className='flex items-center gap-3'>
+                    <ItemContent className={'flex items-center gap-3'+(activeContact?' profile-banner':'')}>
                       <Avatar name={x.name || x.id} openId={x.id}
                         groupId={kind === 'groups' && bot?.Platform === 'qq-bot' && !x.server ? x.id : undefined}
                         appId={kind === 'friends' && bot?.Platform === 'qq-bot' ? String(bot.BotId) : undefined} />
@@ -744,12 +752,14 @@ export default function Social({
                       </div>
                     </ItemContent>
                     {activeContact && <div className="contact-facts">
+                      <h3>{kind==='groups'?'群资料':'基本资料'}</h3>
                       <div><span>{kind==='groups'?'群号':'好友 ID'}</span><b>{x.id}</b></div>
                       <div><span>{kind==='groups' && !x.manual && !x.localNote && /^\d+$/.test(x.note) ? '群成员' : '备注'}</span>
                         <span>{x.note ? (kind==='groups' && !x.manual && !x.localNote && /^\d+$/.test(x.note) ? x.note+' 人' : x.note) : '未设置'}</span></div>
                       <div ref={connectProfile} className="profile-membership"/>
                       {kind==='groups' && !x.server && !x.manual && <GroupPreview key={key+x.id} bot={bot} id={x.id} />}
                     </div>}
+                    {activeContact && <h3 className="contact-actions-title">{kind==='groups'?'管理入口':'快捷工具'}</h3>}
                     <ItemActions data-request={kind === 'requests' ? true : undefined}>
                       {pushAllowed && activeContact && delivery.singleAction(x)}
                       {scope && (

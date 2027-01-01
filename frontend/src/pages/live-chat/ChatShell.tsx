@@ -57,6 +57,7 @@ type RailControls = {
   direct: (row:Row)=>void;
   loading:boolean;
   updated:number;
+  refreshRows:()=>void;
   partial:boolean;
 };
 export type RailProps = { syncFlags?:()=>void; hiddenThread?:boolean } &  Omit<Props,'rail'|'compose'|'room'|'choose'|'back'> & RailControls & {
@@ -93,7 +94,7 @@ function RoomInfo({row, title, close, send, updated, total, partial, sending}:{
 }
 
 export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,total,changePage,offline,enabled,sending,switchRoom,compose,
-  query,find,roomFilter,setRoomFilter,categories,expandCategories,direct,loading,updated,partial}:RailProps) {
+  query,find,roomFilter,setRoomFilter,categories,expandCategories,direct,loading,updated,partial,refreshRows}:RailProps) {
   const {sessionId,can} = useConsole();
   const [menu,openMenu]=useState<Row>();
   const hold=useRef(0);
@@ -282,6 +283,11 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
           )}
         </div>
         {!enabled && <small className="qq-recent-off">会话记录已关闭，可在插件配置中开启最近会话。</small>}
+        <div className="room-sync">
+          <span>{bot.routingBlocked ? '仅查看' : offline ? '离线' : bot.state === 'observed' ? '收到事件' : '在线'}</span>
+          <small>{!enabled && '记录暂停 · '}{updated ? '最近同步 ' + new Date(updated).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}) : '暂未同步'}</small>
+          <Button variant="ghost" aria-label="刷新账号和会话" title="刷新账号和会话" disabled={sending || loading} onClick={refreshRows}><RefreshCw size={15}/></Button>
+        </div>
         <div className="chat-rooms" ref={scroll} onScroll={e=>{
           const el=e.currentTarget;
           if(!loading && roomFilter!=='unread' && (page+1)*30<total && el.scrollTop>0 && el.scrollHeight-el.clientHeight-el.scrollTop<80) changePage(page+1);
@@ -718,6 +724,9 @@ export function ChatShell({ rail, room, bot, rows, previews, page, total, change
       <section className="chat-thread">
         <header ref={currentHeader} className="chat-heading">
           <Button variant="ghost" disabled={sending} onClick={()=>displayRail(true)} aria-label="返回会话列表"><ArrowLeft /><span>返回会话列表</span></Button>
+          <div className="thread-avatar" aria-hidden="true">
+            <Avatar name={alias || room.name || room.id} groupId={privateChat ? undefined : room.id} />
+          </div>
           <button className="chat-title min-w-0 flex-1" title="查看会话资料" onClick={() => showCard(true)}>
             <b className="block truncate">{alias || room.name || room.id}{!privateChat && target?.scope==='group' && room.id && <span className="qq-group-id">{headCount ? ' (' + headCount + ')' : ' · ' + room.id}</span>}</b>
             <small className="block truncate qq-room-meta">{privateChat ? '私聊' : target?.scope === 'channel' ? '频道' : '群聊'} · {target?.topic || room.id}
@@ -789,8 +798,7 @@ export function ChatShell({ rail, room, bot, rows, previews, page, total, change
               else aliases.delete(roomId);
             }}/>
           </label>
-          <small>备注和免打扰仅在本次网页会话内生效。免打扰隐藏新消息圆点，消息仍会记录。</small>
-          <small>免打扰仅影响提醒，不影响后台记录。收藏只标记消息，随原消息过期。</small>
+          <small>备注与免打扰仅在本次网页会话生效。免打扰隐藏提醒，后台继续记录。收藏随原消息过期。</small>
           </>} />}
         {member && <Dialog title="成员操作" close={() => selectMember(undefined)}>
           <PersonProfile room={room} bot={bot} person={{id:member.sender, name:member.name}} moderate={groupRoom && !member.mine && member.sender !== String(bot.BotId) && !offline} />

@@ -19,13 +19,20 @@ const key = 'alemon.console.sidebar';
 export function Sidebar({ items, current, select, mobileOpen, onMobileChange, header, footer, bottomAction }: Props) {
   const [compact, setCompact] = useState(() => {
     try {
-      return localStorage.getItem(key) === 'icon';
+      return localStorage.getItem(key) !== 'expanded';
     } catch {
-      return false;
+      return true;
     }
   });
   const navigation = useRef<HTMLElement>(null);
   const drawer = useRef<HTMLDivElement>(null);
+  const [desktop, setDesktop] = useState(() => matchMedia('(min-width:961px)').matches);
+  useEffect(() => {
+    const media = matchMedia('(min-width:961px)');
+    const sync = () => setDesktop(media.matches);
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
   const wasOpen = useRef(false);
   useLayoutEffect(() => {
     if (wasOpen.current && !mobileOpen && matchMedia('(min-width:961px)').matches) {
@@ -66,6 +73,7 @@ export function Sidebar({ items, current, select, mobileOpen, onMobileChange, he
               <Button
                 variant='ghost'
                 key={item.id}
+                data-route={item.id}
                 title={compact ? item.label : undefined}
                 aria-label={item.label}
                 aria-current={current === item.id ? 'page' : undefined}
@@ -93,8 +101,18 @@ export function Sidebar({ items, current, select, mobileOpen, onMobileChange, he
           <Menu aria-hidden='true' />
           导航
         </Button>
-        {footer}
-        {!mobileOpen && bottomAction}
+        {compact && desktop ? (
+          <details className="client-more" key={current}
+            onFocusOut={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))e.currentTarget.open=false}}
+            onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus()}}}>
+            <summary title="更多与系统" aria-label="更多与系统"><Menu size={20}/></summary>
+            <div>
+              <div>外观主题 {bottomAction}</div>
+              {footer}
+              <Button variant="ghost" onClick={toggle}>展开导航 <PanelLeftOpen/></Button>
+            </div>
+          </details>
+        ) : <>{footer}{!mobileOpen && bottomAction}</>}
       </nav>
       {mobileOpen && (
         <Sheet side='left' title='导航' close={() => onMobileChange(false)}>
