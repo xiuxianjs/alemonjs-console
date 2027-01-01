@@ -1,3 +1,4 @@
+import { fallbackContacts } from './infrastructure/social-contacts.js';
 import { recordChat } from './features/contacts/chat.js';
 import type { EventKeys, Events } from 'alemonjs';
 import { eventNames } from './engine/event-replies.js';
@@ -12,6 +13,11 @@ import { recordActivity } from './features/moderation/index.js';
 import { defineMiddleware, defineRouter, Router, socialConversation, useEvent, useRoute } from 'alemonjs';
 import { remember, recentEnabled } from './app/lifecycle.js';
 async function observeEvent(event: Record<string, unknown>) {
+  try {
+    fallbackContacts?.observe(event);
+  } catch {
+    console.warn('[alemonjs-console] 联系人事件写入失败');
+  }
   try {
     if (event.Platform && event.BotId) {
       if (event.name === 'private.friend.add' || event.name === 'private.guild.add')

@@ -1,4 +1,4 @@
-import { socialContacts } from 'alemonjs';
+import { socialContacts } from '../../infrastructure/social-contacts.js';
 import { QueryTypes } from 'sequelize';
 import { account, hash, key, read, validId } from '../../infrastructure/storage.js';
 import { sql, write } from '../../infrastructure/sql.js';

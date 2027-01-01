@@ -1,4 +1,4 @@
-import { socialContacts } from 'alemonjs';
+import { socialContacts } from '../../infrastructure/social-contacts.js';
 import { captureSync, failedSync } from './sync-log.js';
 import { knownDirectory, mergedDirectory, listManualContacts } from './manual.js';
 import { captureNames } from '../groups/stats.js';

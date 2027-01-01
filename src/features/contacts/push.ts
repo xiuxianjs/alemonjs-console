@@ -1,6 +1,6 @@
+import { socialContacts } from '../../infrastructure/social-contacts.js';
 import { recordChat } from './chat.js';
 import { collecting } from '../../app/config.js';
-import { socialContacts } from 'alemonjs';
 import { routable, type BotRoute } from '../../infrastructure/routing.js';
 import {
   dispatchReports,

@@ -1,3 +1,4 @@
+import { fallbackContacts } from '../../infrastructure/social-contacts.js';
 import { serverContext, verifyServerTarget } from '../groups/server-target.js';
 import { exempt, ordinaryMember } from '../groups/guard.js';
 import { routable, liveRoute, ambiguous } from '../../infrastructure/routing.js';
@@ -188,8 +189,16 @@ export async function social(input: Record<string, any>, authorize: () => void =
       audit('ok');
       return receipt;
     }
+    const started = Date.now();
     const result = await operation();
     check(result.code === ResultCode.Ok && result.data !== false, '平台未确认成功，请检查机器人权限、连接和适配器支持情况', 502);
+    // A local cache error cannot undo a confirmed platform operation.
+    try {
+      if (op === 'deleteFriend') fallbackContacts?.recordRemoval(g, { scope: 'user', id: user }, started);
+      if (op === 'leave') fallbackContacts?.recordRemoval(g, { scope: 'group', id: group }, started);
+    } catch {
+      console.warn('[alemonjs-console] 联系人移除状态写入失败');
+    }
   } catch (error) {
     audit('failed');
     throw error;

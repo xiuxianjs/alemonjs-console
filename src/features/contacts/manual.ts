@@ -1,4 +1,4 @@
-import { socialContacts } from 'alemonjs';
+import { socialContacts } from '../../infrastructure/social-contacts.js';
 import { scientificId } from './sheets.js';
 import { logImport, restorePoint } from './import-log.js';
 import { socialTarget } from 'alemonjs';

@@ -11,7 +11,7 @@ test('QQ 普通群补全隔离账号，保留别名、备注和并发权限事�
   process.env.CFG_PATH = join(dir, 'test.yaml');
   writeFileSync(process.env.CFG_PATH, 'apps: []\n');
   const core = await import('alemonjs');
-  const { socialContacts } = core;
+  const { socialContacts } = await import('../lib/infrastructure/social-contacts.js');
   const { close } = await import('../lib/infrastructure/sql.js');
   t.after(async () => {
     socialContacts.close();

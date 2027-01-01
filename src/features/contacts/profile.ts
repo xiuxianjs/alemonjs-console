@@ -1,4 +1,4 @@
-import { socialContacts } from 'alemonjs';
+import { socialContacts } from '../../infrastructure/social-contacts.js';
 import { recordSync, type FieldDecisions, type SyncRecord } from './sync-log.js';
 import { check } from 'alemonjs/panel';
 import { account, hash, validId, key, read, type Contact } from '../../infrastructure/storage.js';

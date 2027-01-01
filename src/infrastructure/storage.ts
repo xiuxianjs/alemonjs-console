@@ -1,4 +1,4 @@
-import {socialContacts} from 'alemonjs';
+import { socialContacts } from './social-contacts.js';
 import { createFileStore } from '@alemonjs/db';
 import { createHash } from 'node:crypto';
 import { Op, fn, col, where, type Transaction } from 'sequelize';
@@ -6,7 +6,7 @@ import { sql, write } from './sql.js';
 
 export type Account = { platform: string; botId: string };
 export type Kind = 'friends' | 'groups' | 'recent' | 'members';
-export type Reach = import('alemonjs').SocialContactReach & { qqGroup?: import('../features/contacts/qq-groups.js').QQGroup };
+export type Reach = import('./contacts-local.js').SocialContactReach & { qqGroup?: import('../features/contacts/qq-groups.js').QQGroup };
 export type Contact = {
   reach?: Reach;
   id: string;

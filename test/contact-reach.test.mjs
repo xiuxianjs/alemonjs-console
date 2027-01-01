@@ -11,7 +11,7 @@ test('联系人跨重启累计，好友和群隔离，主动权限在预览、�
   process.env.CFG_PATH = join(dir, 'test.yaml');
   writeFileSync(process.env.CFG_PATH, 'apps: []\n');
   const { close } = await import('../lib/infrastructure/sql.js');
-  const { socialContacts } = await import('alemonjs');
+  const { socialContacts } = await import('../lib/infrastructure/social-contacts.js');
   const { observe: observeContact, reason, recordPermission } = socialContacts;
   const { list } = await import('../lib/features/contacts/index.js');
   const { delivery, startPushes, stopPushes, pushCall } = await import('../lib/features/contacts/push.js');

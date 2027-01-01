@@ -1,7 +1,8 @@
+import { socialContacts } from './infrastructure/social-contacts.js';
 import { history, previews } from './features/contacts/chat.js';
 import { routable, type BotRoute } from './infrastructure/routing.js';
 import { requestAccounts } from './features/contacts/social-requests.js';
-import { socialCapabilities, socialContacts } from 'alemonjs';
+import { socialCapabilities } from 'alemonjs';
 import { mergedDirectory, knownDirectory } from './features/contacts/manual.js';
 import { cardSources } from './panel-access.js';
 import Router from 'koa-router';

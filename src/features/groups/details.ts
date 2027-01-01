@@ -1,3 +1,4 @@
+import { fallbackContacts } from '../../infrastructure/social-contacts.js';
 import { support } from './support.js';
 import { useGuildDirectory, ResultCode, useGuild, useMessage } from 'alemonjs';
 import { group, directory, type Group } from './rules.js';
@@ -25,10 +26,12 @@ export async function readBot(input: Group) {
     const info = await groupPlatform.info(g, g.botId);
     return { removal: undefined, role: info.role || 'unknown', receiveMode: '', proactive: 'unknown', permissions: [] as string[] };
   }
+  const started = Date.now();
   const r = await useGuild(context(g))[0].botInfo({ guildId: g.groupId });
   if (r.code !== ResultCode.Ok || !r.data) throw Error('平台未返回机器人权限');
   const x = r.data as any;
   const enabled=x.allowsProactiveMessages??x.AllowProactiveMessages;
+  if (typeof enabled === 'boolean') fallbackContacts?.recordPermission(g, g.groupId, enabled, started);
   return {
     removal: (x.adminPermissions as { permission: string; authorized: boolean }[] | undefined)?.find(
       (p) => p.permission === 'remove_member'

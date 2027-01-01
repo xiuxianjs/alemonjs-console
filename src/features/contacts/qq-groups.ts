@@ -1,4 +1,5 @@
-import { ResultCode, socialContacts, useGuild } from 'alemonjs';
+import { socialContacts } from '../../infrastructure/social-contacts.js';
+import { ResultCode, useGuild } from 'alemonjs';
 import { setTimeout as wait } from 'node:timers/promises';
 import { hash, key, owner, type Account } from '../../infrastructure/storage.js';
 import { context } from '../groups/platform.js';

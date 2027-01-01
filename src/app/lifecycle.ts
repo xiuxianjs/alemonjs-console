@@ -1,3 +1,4 @@
+import { fallbackContacts } from '../infrastructure/social-contacts.js';
 import {activate,deactivate} from '../engine/index.js';
 import { closeRenderer } from '../features/groups/render.js';
 import { startHistory, stopHistory } from '../features/workflows/history.js';
@@ -163,7 +164,7 @@ export const lifecycle = {
       await stopPushes();
       await stopEngine();
       await stopWorker();
-      await Promise.all([closeRenderer(), close()]);
+      await Promise.all([closeRenderer(), close()]).finally(() => fallbackContacts?.close());
       throw error;
     }
     if (collecting('activity'))
@@ -186,7 +187,7 @@ export const lifecycle = {
     try {
       await Promise.all([flush(), drain(), settleOperations(), flushActivity()]);
     } finally {
-      await Promise.all([closeRenderer(), close()]);
+      await Promise.all([closeRenderer(), close()]).finally(() => fallbackContacts?.close());
     }
   }
 };
