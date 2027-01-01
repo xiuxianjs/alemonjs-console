@@ -34,6 +34,8 @@ type State = 'waiting' | 'sending' | 'confirmed' | 'failed' | 'unconfirmed' | 'c
 type Delivery = {
     target: SocialDestination;
     state: State;
+    inFlight?: boolean;
+    waitingForBot?: boolean;
     attempts: number;
     automatic: number;
     confirmed: number;
@@ -47,6 +49,9 @@ type Delivery = {
     }[];
 };
 type Job = Account & {
+    paused?: boolean;
+    controlVersion?: number;
+    recoveredAt?: number;
     plan?: PushPlan & {
         root: string;
         occurrence: number;
@@ -76,7 +81,7 @@ export type PushRecord = Omit<Job, 'blocks' | 'savedMessage'> & {
 };
 type Method = 'listContactTemplates' | 'changeContactTemplate' | 'listContactImports' | 'pauseContactImportJob' | 'resumeContactImportJob' | 'previewContactJobRetry' | 'retryContactImportJob' | 'previewContactCorrections' | 'importContactCorrections' | 'createContactImportJob' | 'listContactImportJobs' | 'getContactImportJob' | 'cancelContactImportJob' | 'getContactFailures' | 'reportContactFailures' | 'undoContactImport' | 'exportContactBundle' | 'inspectContactImport' | 'previewContactImport' | 'importContactBundle' | 'previewContactIds' | 'importContactIds' | 'exportContactSyncNotificationReport' | 'getContactSyncReportRetention' | 'setContactSyncReportRetention' | 'exportContactSyncReportArchive' | 'cleanContactSyncReports' | 'getContactSyncReportSchedule' | 'setContactSyncReportSchedule' | 'listContactSyncReports' | 'getContactSyncReport' | 'retryContactSyncReport' | 'getContactSyncNotificationStats' | 'exportContactSyncNotifications' | 'retryContactSyncNotifications' | 'getContactSyncNotificationRetention' | 'setContactSyncNotificationRetention' | 'listContactSyncNotifications' | 'getContactSyncNotification' | 'testContactSyncNotification' | 'retryContactSyncNotification' | 'listContactSyncSenders' | 'getContactSyncNotifications' | 'setContactSyncNotifications' | 'getContactSyncPolicy' | 'setContactSyncPolicy' | 'getContactSyncStatus' | 'retryContactSync' | 'acknowledgeContactSyncAlert' | 'listContactSyncAlerts' | 'resolveContactConflicts' | 'listContactSyncRecords' | 'getContactSyncDetails' | 'undoContactSync' | 'listContactConflicts' | 'getContactProfile' | 'updateContactProfile' | 'listManualContacts' | 'removeManualContacts' | 'listContactLists' | 'changeContactList' | 'getPushRate' | 'setPushRate' | 'previewDirectoryPush' | 'createDirectoryPush' | 'getPushCapabilities' | 'createPush' | 'getPush' | 'listPushes' | 'retryPush' | 'cancelPush';
 export declare const delivery: {
-    online(j: Job, refresh?: boolean): Promise<boolean>;
+    online(j: Job, refresh?: boolean, strict?: boolean): Promise<boolean>;
     prepare(j: Job, target: SocialDestination): Promise<(() => Promise<boolean>)[]>;
 };
 type Options = Omit<PushInput, 'targets'>;
@@ -108,6 +113,11 @@ export type DirectoryReceipt = {
     duplicate: boolean;
 };
 export declare function cancelSeries(input: PushChange, authorize: () => void): Promise<{
+    stopped: number;
+}>;
+export declare function changeSeries(input: PushChange & {
+    controlVersion?: number;
+}, authorize: () => void, action: 'cancelSeries' | 'pausePush' | 'resumePush'): Promise<{
     stopped: number;
 }>;
 export type PushMail = PushRecord & {
@@ -146,6 +156,9 @@ export declare function mailPage(input: PushList & {
         items: Delivery[];
         app?: string | undefined;
         requestId: string;
+        paused?: boolean | undefined;
+        controlVersion?: number | undefined;
+        recoveredAt?: number | undefined;
         plan?: (PushPlan & {
             root: string;
             occurrence: number;
