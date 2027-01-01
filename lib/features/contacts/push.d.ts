@@ -136,10 +136,10 @@ export declare function mailPage(input: PushList & {
             due: number;
         }[] | undefined;
         batches: PushRecord[];
-        revision: number;
-        createdAt: number;
         platform: string;
         botId: string;
+        revision: number;
+        createdAt: number;
         items: Delivery[];
         app?: string | undefined;
         requestId: string;
@@ -200,7 +200,7 @@ export declare function pushCall(method: Method, input: any, app?: string, verif
     revision: number;
     defaults: import("./policy.js").SyncPolicy;
     overrides: {
-        layer: "bot" | "kind" | "platform" | "global" | "platformKind" | "botKind";
+        layer: "platform" | "bot" | "kind" | "global" | "platformKind" | "botKind";
         values: Partial<import("./policy.js").SyncPolicy>;
     }[];
     effective: {
@@ -540,7 +540,7 @@ export declare function pushCall(method: Method, input: any, app?: string, verif
     } | undefined;
     fields: Partial<Record<import("./manual.js").ContactField, "manual" | "import">>;
     conflicts: ("name" | "note")[];
-    origin: "manual" | "import" | "profile" | "platform";
+    origin: "manual" | "import" | "platform" | "profile";
     lists: {
         id: string;
         type: "group" | "tag";

@@ -20,7 +20,7 @@ export declare function messageContext(g: Group, event?: Event): {
     ChannelId: string;
     IsPrivate: boolean;
     Target: {
-        scope: "channel" | "group";
+        scope: "group" | "channel";
         targetId: string;
         BotId: string;
     };

@@ -4,7 +4,7 @@ export type Account = {
     botId: string;
 };
 export type Kind = 'friends' | 'groups' | 'recent' | 'members';
-export type Reach = import('alemonjs').SocialContactReach & {
+export type Reach = import('./contacts-local.js').SocialContactReach & {
     qqGroup?: import('../features/contacts/qq-groups.js').QQGroup;
 };
 export type Contact = {

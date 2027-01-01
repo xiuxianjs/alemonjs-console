@@ -1,6 +1,6 @@
 {
   "name": "alemonjs-console",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "description": "ALemonJS 机器人运营控制台",
   "license": "MIT",
   "type": "module",
@@ -64,5 +64,5 @@
   "peerDependencies": {
     "alemonjs": "^2.2.2"
   },
-  "gitHead": "f920ceac754f52ac376a15066b34f0239ff10d64"
+  "gitHead": "b8322a1e6803cce1f6a72f636ea2c1153356cb10"
 }

@@ -926,7 +926,7 @@ export declare const getContactSyncPolicy: (q: ListScope) => Promise<{
     revision: number;
     defaults: import("./features/contacts/policy.js").SyncPolicy;
     overrides: {
-        layer: "bot" | "kind" | "platform" | "global" | "platformKind" | "botKind";
+        layer: "platform" | "bot" | "kind" | "global" | "platformKind" | "botKind";
         values: Partial<import("./features/contacts/policy.js").SyncPolicy>;
     }[];
     effective: {
@@ -945,7 +945,7 @@ export declare const setContactSyncPolicy: (q: PolicyChange) => Promise<{
     revision: number;
     defaults: import("./features/contacts/policy.js").SyncPolicy;
     overrides: {
-        layer: "bot" | "kind" | "platform" | "global" | "platformKind" | "botKind";
+        layer: "platform" | "bot" | "kind" | "global" | "platformKind" | "botKind";
         values: Partial<import("./features/contacts/policy.js").SyncPolicy>;
     }[];
     effective: {
@@ -1085,7 +1085,7 @@ export declare const getContactProfile: (input: ContactProfileQuery) => Promise<
     } | undefined;
     fields: Partial<Record<import("./features/contacts/manual.js").ContactField, "manual" | "import">>;
     conflicts: ("name" | "note")[];
-    origin: "manual" | "import" | "profile" | "platform";
+    origin: "manual" | "import" | "platform" | "profile";
     lists: {
         id: string;
         type: "group" | "tag";
@@ -1108,7 +1108,7 @@ export declare const updateContactProfile: (input: ContactProfileChange) => Prom
     } | undefined;
     fields: Partial<Record<import("./features/contacts/manual.js").ContactField, "manual" | "import">>;
     conflicts: ("name" | "note")[];
-    origin: "manual" | "import" | "profile" | "platform";
+    origin: "manual" | "import" | "platform" | "profile";
     lists: {
         id: string;
         type: "group" | "tag";

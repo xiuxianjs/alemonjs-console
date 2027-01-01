@@ -34,7 +34,7 @@ export declare function policyFor(q: ListScope, book: PolicyBook): {
     revision: number;
     defaults: SyncPolicy;
     overrides: {
-        layer: "bot" | "kind" | "platform" | "global" | "platformKind" | "botKind";
+        layer: "platform" | "bot" | "kind" | "global" | "platformKind" | "botKind";
         values: Partial<SyncPolicy>;
     }[];
     effective: {
@@ -54,7 +54,7 @@ export declare const getContactSyncPolicy: (q: ListScope) => Promise<{
     revision: number;
     defaults: SyncPolicy;
     overrides: {
-        layer: "bot" | "kind" | "platform" | "global" | "platformKind" | "botKind";
+        layer: "platform" | "bot" | "kind" | "global" | "platformKind" | "botKind";
         values: Partial<SyncPolicy>;
     }[];
     effective: {
@@ -73,7 +73,7 @@ export declare const setContactSyncPolicy: (q: PolicyChange, authorize: () => vo
     revision: number;
     defaults: SyncPolicy;
     overrides: {
-        layer: "bot" | "kind" | "platform" | "global" | "platformKind" | "botKind";
+        layer: "platform" | "bot" | "kind" | "global" | "platformKind" | "botKind";
         values: Partial<SyncPolicy>;
     }[];
     effective: {

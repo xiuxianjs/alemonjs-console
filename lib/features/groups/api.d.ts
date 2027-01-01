@@ -295,7 +295,7 @@ export declare const groupActions: {
                     type: "string";
                 };
                 state: {
-                    enum: ("failed" | "pending" | "unconfirmed" | "confirmed")[];
+                    enum: ("confirmed" | "failed" | "unconfirmed" | "pending")[];
                     type: "string";
                 };
                 from: {
@@ -550,7 +550,7 @@ export declare const groupActions: {
             type: "object";
             properties: {
                 action: {
-                    enum: ("card" | "kick" | "rename" | "muteAll" | "unmuteAll" | "promote" | "demote" | "adminTitle" | "ban" | "unban" | "timeout" | "clearTimeout" | "voiceMute" | "voiceUnmute" | "createRole" | "renameRole" | "deleteRole" | "assignRole" | "removeRole" | "createChannel" | "renameChannel" | "deleteChannel" | "pin" | "unpin" | "deleteMessage")[];
+                    enum: ("clearTimeout" | "card" | "kick" | "rename" | "muteAll" | "unmuteAll" | "promote" | "demote" | "adminTitle" | "ban" | "unban" | "timeout" | "voiceMute" | "voiceUnmute" | "createRole" | "renameRole" | "deleteRole" | "assignRole" | "removeRole" | "createChannel" | "renameChannel" | "deleteChannel" | "pin" | "unpin" | "deleteMessage")[];
                     type: "string";
                 };
                 userId: {
@@ -2345,7 +2345,7 @@ export declare const groupActions: {
                     type: "string";
                 };
                 state: {
-                    enum: ("failed" | "pending" | "unconfirmed" | "confirmed")[];
+                    enum: ("confirmed" | "failed" | "unconfirmed" | "pending")[];
                     type: "string";
                 };
                 source: {
@@ -2584,7 +2584,7 @@ export declare const groupActions: {
                                 type: "string";
                             };
                             state: {
-                                enum: ("failed" | "pending" | "unconfirmed" | "confirmed")[];
+                                enum: ("confirmed" | "failed" | "unconfirmed" | "pending")[];
                                 type: "string";
                             };
                             source: {
