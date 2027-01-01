@@ -70,20 +70,22 @@ async function verify(page, secret, entryUrl) {
   {
     const pluginUrl = page.url();
     await page.goto(new URL('/', pluginUrl).href);
-    // 框架 2.2.2 会恢复刚才登录的会话，直接验证宿主入口。
-    await page.locator('nav .links').waitFor();
+    // 宿主进入分组会直接打开首页。单插件的二级导航默认折叠。
+    const host = page.locator('nav[data-slot=sidebar]');
+    await host.waitFor();
     check(!await page.locator('#credential').count(), 'framework session not restored');
-    await navigate('运营控制台');
+    const enterGroup = name => host.getByRole('button',{name:'进入'+name,exact:true}).click();
+    await enterGroup('应用面板');
     const frame = page.frameLocator('iframe[title="运营控制台"]');
     await frame.getByRole('heading', { name: '运营概览', exact: true }).waitFor();
     check(!await frame.locator('#credential').count(), 'extra login');
     check(!await frame.locator('nav').getByText('性能监控').count(), 'duplicate metrics');
     await frame.locator('nav .links').getByText('自动化工作流').click();
     await frame.getByLabel('任务名称').fill('保留运营草稿');
-    await navigate('框架配置');
+    await enterGroup('框架配置');
     await answer('取消');
     check(await frame.getByLabel('任务名称').inputValue() === '保留运营草稿', 'embedded draft lost');
-    await navigate('运行概览');
+    await enterGroup('工作台');
     await answer('放弃修改');
     await page.locator('iframe').waitFor({state:'detached'});
     await page.goto(pluginUrl);
