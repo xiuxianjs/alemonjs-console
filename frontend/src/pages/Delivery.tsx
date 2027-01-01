@@ -1,8 +1,10 @@
-import { useState, useLayoutEffect } from 'preact/hooks';
+import { useTask } from './PushTask';
+import { useState, useLayoutEffect, useRef } from 'preact/hooks';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { admin, AdminError, type ReplyBlock } from '@/api/console';
 import { type Row, type Bot, type Snapshot } from '@/api/contacts';
+import { useDraft } from './drafts';
 import { useConsole } from './shared';
 import { useConfirm } from '@/components/ui/alert-dialog';
 import type { DirectoryPreview, DirectoryReceipt } from '../../../src/features/contacts/push';
@@ -59,9 +61,15 @@ type Delivery = {
   wait: (value: boolean) => void;
   message: string;
   notify: (value: string) => void;
-  onSubmitPush?: () => void;
+  inline?: boolean;
+  startNew?: number;
+  onOpen?: () => void;
+  onSubmitPush?: (id:string) => void;
 };
-export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, message, notify, onSubmitPush }: Delivery) {
+export function useDelivery({ inline, startNew, onOpen, bot, kind, data, pageRows, query, busy, wait, message, notify, onSubmitPush }: Delivery) {
+  const task = useTask();
+  const initial = inline ? task?.initial : undefined;
+  const restored = useRef(false);
   const recent = kind === 'recent';
 
   const { sessionId, can } = useConsole();
@@ -84,7 +92,7 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
     setBatch(undefined);
     setAudience(undefined);
     modal(undefined);
-  }, [bot?.key, kind, sessionId]);
+  }, [bot?.key, kind, sessionId, startNew]);
   useLayoutEffect(() => {
     choose([]);
   }, [data]);
@@ -131,6 +139,7 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
     setDirect(true);
     setBatch(rows);
     setAudience(preview);
+    onOpen?.();
     edit(rows[0]);
     modal(undefined);
     notify('');
@@ -155,8 +164,10 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
     setAudience(undefined);
     if (!rows.length || rows.length > 100) return notify('请选择 1 至 100 个目标');
     notify('');
+    deny('');
     setDirect(true);
     setBatch(rows.length > 1 ? rows : undefined);
+    onOpen?.();
     edit(rows[0]);
   }
 
@@ -216,7 +227,7 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
   </>);
   const toolbar = (
     <>
-      {(!selectRows || !data) && rate}
+      {(inline || !selectRows || !data) && rate}
       {canSend && (
         <div className='row toolbar mt-4'>
           <Textarea
@@ -263,6 +274,12 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
       单独推送
     </Button>
   );
+  const toggleTarget = (row:Row) => {
+    if (busy || !canTarget(row)) return;
+    if (selectedIds.has(row.id)) choose(selected.filter(x => x.id !== row.id));
+    else if (selected.length < 100) choose([...selected, row]);
+    else notify('每批最多 100 个目标');
+  };
   const checkbox = (row: Row) => (
     <>
       {canTarget(row) && (
@@ -272,16 +289,44 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
             aria-label={'选择 ' + row.name}
             checked={selectedIds.has(row.id)}
             disabled={busy || (selected.length >= 100 && !selectedIds.has(row.id))}
-            onChange={e => choose(e.currentTarget.checked ? [...selected, row] : selected.filter(x => x.id !== row.id))}
+            onChange={() => toggleTarget(row)}
           />
         </label>
       )}
     </>
   );
+  const drafts = useRef(new Map<string, import('./DirectMessage').PushDraft>());
+  const carried=useRef<import('./DirectMessage').PushDraft | undefined>(initial && !initial.recipients.length ? initial.content : undefined);
+  const [generation, reset] = useState(0);
+  const draftKey = inline && target ? JSON.stringify([sessionId, bot?.key, kind, audience ? 'directory' : (batch ?? [target]).map(x=>x.id)]) : '';
+  useDraft(!!inline && ((!target && !!carried.current) || [...drafts.current].some(([id,d])=>id !== draftKey && (!!d.blocks.length || !!d.when))));
+  useLayoutEffect(()=>{
+    if(!initial || restored.current || !bot || bot.key!==initial.bot || initial.kind!==kind || !canSend || !initial.recipients.length)return;
+    if(initial.audience && !canSendAll)return;
+    const rows=initial.recipients.map(x=>({...x,note:''}));
+    const id=JSON.stringify([sessionId,bot.key,kind,initial.audience?'directory':rows.map(x=>x.id)]);
+    drafts.current.set(id,initial.content);
+    restored.current=true;
+    if(initial.audience)accept(initial.audience);
+    else begin(rows);
+  },[bot?.key,kind,initial,canSend]);
+  useLayoutEffect(()=>{
+    if (draftKey && carried.current) {
+      drafts.current.set(draftKey,carried.current);
+      carried.current=undefined;
+    }
+  },[draftKey]);
   const dialogs = (
     <>
       {target && bot && (
-        <DirectMessage initialPaste={recent && composer?.paste} reuseText={recent ? composer?.draft?.reuseText : undefined} initialBlocks={recent ? composer?.draft?.blocks : undefined}
+        <DirectMessage key={draftKey + ':' + generation} inline={inline} draft={carried.current ?? drafts.current.get(draftKey)}
+          adjustTargets={inline ? value=>{
+            carried.current={...value, requestId:Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'),extra:'',channel:''};
+            drafts.current.delete(draftKey);
+            edit(undefined);setAudience(undefined);setBatch(undefined);notify('已保留正文和发送计划，请重新选择对象');
+          }:undefined}
+          persist={inline && task ? content=>task.save({bot:bot.key,kind,content,audience,recipients:(batch??[target]).map(({id,name})=>({id,name}))}) : undefined}
+          saveDraft={inline ? value => drafts.current.set(draftKey,value) : undefined} initialPaste={recent && composer?.paste} reuseText={recent ? composer?.draft?.reuseText : undefined} initialBlocks={recent ? composer?.draft?.blocks : undefined}
           bot={bot}
           target={target}
           members={kind === 'groups' && !audience && !batch && can('view.groups') && bot.features.includes('members') &&
@@ -303,6 +348,7 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
             if (!busy) {
               deny('');
               startComposer(undefined);
+              drafts.current.delete(draftKey);
               edit(undefined);
               notify('');
             }
@@ -312,6 +358,10 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
             wait(true);
             notify('');
             try {
+              const plan = route?.plan as {days:number;times:number;name:string} | undefined;
+              if(plan?.days && !await ask({title:'确认周期计划',description:
+                (plan.name||'周期推送')+' · '+(batch?.length??1)+' 个目标，每 '+plan.days*24+' 小时发送一次，共 '+plan.times+' 次，合计 '+(batch?.length??1)*plan.times+' 次投递。名单固定，关闭网页后仍会执行。',
+                action:'创建周期计划',destructive:true}))return;
               if (audience) {
                 const count = audience.count;
                 if (
@@ -336,7 +386,6 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
                   }))
                 )
                   return;
-                onSubmitPush?.();
                 const receipt = await admin<DirectoryReceipt>(sessionId, 'push', '', {
                   method: 'createDirectoryPush',
                   input: {
@@ -349,11 +398,14 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
                     blocks,
                     confirm: true,
                     requestId: route?.requestId,
+                    plan,
                     scheduleAt: route?.scheduleAt,
                     maxRetries: route?.maxRetries,
                     topic: route?.topic
                   }
                 });
+                drafts.current.delete(draftKey);
+                onSubmitPush?.(receipt.requestId);
                 edit(undefined);
                 setAudience(undefined);
                 setBatch(undefined);
@@ -368,7 +420,6 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
                 );
                 return;
               }
-              onSubmitPush?.();
               const r = await admin<{ state: string }>(sessionId, 'social', '', {
                 op: privateChat ? 'sendUser' : 'sendGroup',
                 bot: bot.key,
@@ -377,7 +428,12 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
                 blocks,
                 ...route
               });
-              edit(undefined);
+              onSubmitPush?.(String(route?.requestId));
+              if (inline && ['confirmed','pending','scheduled'].includes(r.state)) {
+                drafts.current.delete(draftKey);
+                reset(n=>n+1);
+              }
+              if (!inline || batch || route?.scheduleAt) edit(undefined);
               if (recent && composer) {
                 if (['confirmed','pending','scheduled'].includes(r.state)) composer.draft?.sent();
                 startComposer(undefined);
@@ -427,5 +483,7 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
     choose([]);
     typeId('');
   }
-  return { warnings, actions, canSend, toolbar, dialogs, checkbox, singleAction, reviewIds: selectRows ? reviewIds : undefined, sendRecent, manual, selected, clearSelection, clearManual: () => typeId('') };
+  return { rate, toggleTarget, canTarget, activeId: !batch && target?.id, openTarget: (row:Row) => {
+    if (canTarget(row) && !busy) begin([row]);
+  }, editing: !!target && !!bot, warnings, actions, canSend, toolbar, dialogs, checkbox, singleAction, reviewIds: selectRows ? reviewIds : undefined, sendRecent, manual, selected, clearSelection, clearManual: () => typeId('') };
 }

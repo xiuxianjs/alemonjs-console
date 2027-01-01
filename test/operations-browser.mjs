@@ -349,12 +349,10 @@ async function verify(page, secret, entryUrl) {
   await canvas.getByLabel('搜索消息组件').fill('图片');
   check(await canvas.getByLabel('添加图片',{exact:true}).isVisible(),'component search lost image');
   await canvas.getByLabel('搜索消息组件').fill('');
-  await canvas.getByLabel('回复文字').fill('编辑模式切换');
-  await text('画布模式',canvas).click();
-  check((await canvas.locator('.canvas-piece').first().innerText())==='编辑模式切换','canvas lost form contents');
-  await text('表单模式',canvas).click();
+  await canvas.getByLabel('回复文字').fill('编辑画布内容');
+  check(await canvas.getByText(/表单模式|画布模式/).count()===0,'removed mode toggle');
+  check((await canvas.locator('.canvas-piece').first().innerText())==='编辑画布内容','canvas lost text');
   await text('撤销',canvas).click();
-  await text('画布模式',canvas).click();
   const initialPieces = canvas.locator('.canvas-piece');
   check((await initialPieces.count()) === 1 && (await canvas.getByLabel('回复文字').inputValue()) === '' && await text('应用气泡',canvas).isDisabled(), 'new bubble default text');
   const blocks = canvas.locator('.message-block');
@@ -907,7 +905,6 @@ async function verify(page, secret, entryUrl) {
     await text('新增气泡', newCommand).click();
   }
   {
-    await text('画布模式', canvas).click();
     await canvas.getByLabel('回复文字').fill('保留的正文');
     const problems = [];
     const expectState = (ok, label) => {

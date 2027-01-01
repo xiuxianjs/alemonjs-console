@@ -36,7 +36,7 @@
     "test:paired": "sh test/paired-core.sh",
     "test:consumer": "sh test/package-consumer.sh",
     "test:web-ux": "node test/web-ux.mjs",
-    "test:browser": "node test/browser.mjs && node test/permissions-browser.mjs && node test/delivery-browser.mjs && node test/message-reuse-browser.mjs && node test/inline-image-browser.mjs",
+    "test:browser": "node test/browser.mjs && node test/permissions-browser.mjs && node test/delivery-browser.mjs && node test/push-task-browser.mjs && node test/message-reuse-browser.mjs && node test/inline-image-browser.mjs",
     "test:operations": "node test/single-reply-browser.mjs && node test/operations-browser.mjs",
     "test:postgres": "sh test/postgres.sh",
     "test:local": "node --import ./test/no-addon.mjs --test test/worker.test.mjs"

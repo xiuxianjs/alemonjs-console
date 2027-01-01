@@ -282,7 +282,7 @@ export function OverviewList({
   if (allowed(11))
     entries.push({ title: '入群申请', hint: '查看群聊申请与处理记录', icon: 'Users', run: () => go(allowed(10) ? 10 : 11, 'join') });
   if (allowed(10)) entries.push({ title: '好友申请', hint: '查看新朋友', icon: 'MessageCircle', run: () => go(10) });
-  if (allowed(1)) entries.push({ title: '推送记录', hint: '查看回执与失败目标', icon: 'Send', run: () => go(1) });
+  if (allowed(1)) entries.push({ title: '消息推送', hint: '新建推送与查看发送结果', icon: 'Send', run: () => go(1) });
   const matches = (recent?.items ?? []).filter(row => [row.id, row.name, row.note].some(s => s?.toLowerCase().includes(query)));
   return (
     <List entries={entries} title='常用功能与会话' onSearch={search}>

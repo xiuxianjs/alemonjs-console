@@ -105,10 +105,10 @@ async function verify(page, password, url) {
     }
     if (name === 'sender') {
       assert.equal(await nav.getByText('联系人',{exact:true}).count(),0);
-      await nav.getByText('推送记录',{exact:true}).click();
+      await nav.getByText('消息推送',{exact:true}).click();
       await main.getByRole('button',{name:'新建推送'}).click();
       for (const label of ['指定好友', '指定群聊']) {
-        const picker = page.getByRole('dialog',{name:'新建推送'});
+        const picker = main.locator('.push-address');
         await picker.getByRole('button',{name:label,exact:true}).click();
         await picker.getByText('按 ID 发送', {exact:true}).waitFor({timeout:5000});
         if (await picker.getByRole('button', {name:/刷新列表|批量推送|推送给全部/}).count()) throw Error('directory access');

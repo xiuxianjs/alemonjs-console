@@ -1,3 +1,5 @@
+import { memberDue, memberResult, noteGuild, resetQQSync } from './qq-sync.js';
+import { failureReason } from './sync-log.js';
 import { scheduleQQGroups, stopQQGroups } from './qq-groups.js';
 import { pruneMessages } from '../statistics/messages.js';
 import { pruneRequests } from './social-requests.js';
@@ -8,7 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { socialCapabilities, socialPlatforms } from 'alemonjs';
 import { sql } from '../../infrastructure/sql.js';
 import { config } from '../../app/config.js';
-import { account, owner, key, read, savedAccounts, validId, type Account } from '../../infrastructure/storage.js';
+import { account, owner, key, hash, read, savedAccounts, validId, type Account } from '../../infrastructure/storage.js';
 import { ambiguous, friends, groups, platform, type Directory } from '../../infrastructure/platform.js';
 import { syncBatch } from './index.js';
 
@@ -21,6 +23,7 @@ const forceFriend = new Set<string>();
 let housekeeping: Promise<void> | undefined;
 let ticking: Promise<void> | undefined;
 let lastSweep = 0;
+const manual = new Map<string, Set<string>>();
 const pending = new Map<string, Set<string>>();
 let controller: AbortController | undefined;
 let next: NodeJS.Timeout | undefined;
@@ -60,26 +63,42 @@ function schedule() {
 function enqueue(id: string, groupId?: string) {
   const targets = pending.get(id) ?? new Set<string>();
   if (!groupId) {
-    targets.clear();
+    if (known.get(id)?.platform !== 'qq-bot') targets.clear();
     targets.add('*');
-  } else if (!targets.has('*')) targets.add(groupId);
+  } else if (!targets.has('*') || known.get(id)?.platform === 'qq-bot') targets.add(groupId);
   pending.set(id, targets);
   schedule();
 }
-export function observe(a: Account, event: string, groupId?: string) {
+export function observe(a: Account, event: string, groupId?: string, guild = false) {
   if (!controller) return;
   const first = !active.has(owner(a));
   const id = add(a, true);
   if (!id) return;
-  if (first || event === 'connection.ready') enqueue(id);
-  else if (event === 'private.friend.add') {
+  const newGuild = a.platform === 'qq-bot' && guild && noteGuild(a);
+  if (first || newGuild || event === 'connection.ready') enqueue(id);
+  if (a.platform === 'qq-bot') {
+    if (validId(groupId) && ['member.add','member.remove','member.update'].includes(event)) refreshGroup(a, groupId!);
+    return;
+  }
+  if (first || event === 'connection.ready') return;
+  if (event === 'private.friend.add') {
     forceFriend.add(id);
     if (!pending.has(id)) pending.set(id, new Set());
     schedule();
   } else if (['member.add', 'member.remove', 'member.update'].includes(event)) enqueue(id, validId(groupId) ? groupId : undefined);
 }
-export function refreshGroup(a: Account, groupId: string) {
-  if (controller && available(a)) enqueue(owner(a), groupId);
+export function refreshGroup(a: Account, groupId: string, explicit = false) {
+  if (!controller || !available(a) || !validId(groupId)) return;
+  const id = owner(a);
+  if (a.platform === 'qq-bot') {
+    if (!explicit && !memberDue(a, groupId)) return;
+    if (explicit) {
+      const requested = manual.get(id) ?? new Set<string>();
+      requested.add(groupId);
+      manual.set(id, requested);
+    }
+  }
+  enqueue(id, groupId);
 }
 async function scan(signal: AbortSignal, probe = false) {
   const seen = new Set(active);
@@ -93,7 +112,7 @@ async function scan(signal: AbortSignal, probe = false) {
   }
 }
 function blocked(a: Account) {
-  return offline.has(owner(a)) || (ambiguous(a.platform) && !available(a));
+  return offline.has(owner(a)) || ((a.platform === 'qq-bot' || ambiguous(a.platform)) && !available(a));
 }
 export function reconcileAccounts(found: Awaited<ReturnType<typeof platform.discover>>) {
   // Do not reuse stale account routes when a previously reporting adapter disappears.
@@ -125,7 +144,7 @@ export async function queueDue(signal: AbortSignal, now = Date.now()) {
       if (!(kind === 'friends' ? friends : groups).has(a.platform)) return false;
       const p = policyFor({ ...a, kind }, book).effective;
       const s = status.get(key(a, kind))?.state;
-      return p.enabled && (!s || (describe(s, p).nextAt ?? Infinity) <= now);
+      return p.enabled && (describe(s ?? { failures: 0, attempt: 0 }, p, { ...a, kind }).nextAt ?? Infinity) <= now;
     });
     if (due && !pending.has(id)) pending.set(id, new Set());
   }
@@ -167,24 +186,24 @@ async function processQueue(signal: AbortSignal) {
       signal.throwIfAborted();
       if (blocked(a)) throw Error('无法确定账号');
     }
+    const requested = manual.get(id);
+    manual.delete(id);
     if (blocked(a)) continue;
-    const ordinary = new Set<string>();
-    if (a.platform === 'qq-bot') {
-      const { rooms } = await sql();
-      for (const row of await rooms.findAll({ where: { platform: a.platform, botId: a.botId }, attributes: ['groupId'] }))
-        ordinary.add(String(row.get('groupId')));
-    }
-    async function run(kind: Directory, groupId?: string) {
+    async function run(kind: Directory, groupId?: string, ordinary = false) {
       try {
         check();
-        return await syncBatch(
+        const result = await syncBatch(
           { ...a, groupId },
           kind,
-          () => platform.fetchList(a, kind, groupId, check, !!groupId && ordinary.has(groupId)),
+          () => platform.fetchList(a, kind, groupId, check, ordinary),
           check
         );
-      } catch {
-        if (!signal.aborted) console.warn('[alemonjs-console]', a.platform, kind, '同步失败，保留上次数据');
+        if (a.platform === 'qq-bot' && groupId) memberResult(a, groupId);
+        return result;
+      } catch (error) {
+        if (signal.aborted) return;
+        if (a.platform === 'qq-bot' && groupId) memberResult(a, groupId, failureReason(error));
+        else console.warn('[alemonjs-console]', a.platform, a.platform === 'qq-bot' ? '频道列表' : kind, failureReason(error), '保留上次数据');
       }
     }
     const forced = targets.delete('*');
@@ -196,20 +215,37 @@ async function processQueue(signal: AbortSignal) {
     if (friends.has(a.platform) && (await ready('friends', forced || friendEvent))) await run('friends');
     if (!groups.has(a.platform) || signal.aborted) continue;
     const groupStatus = await getContactSyncStatus({ ...a, kind: 'groups' });
+    if (a.platform === 'qq-bot') {
+      // Guild discovery, ordinary group metadata and member refreshes are independent.
+      if ((groupStatus.nextAt ?? Infinity) <= Date.now()) await run('groups');
+      if (!targets.size || signal.aborted) continue;
+      const { sets, rooms } = await sql();
+      for (const groupId of targets) {
+        if (signal.aborted || blocked(a)) break;
+        if (!requested?.has(groupId)) {
+          if (!groupStatus.directoryEnabled || !memberDue(a, groupId)) continue;
+          // Never enumerate a new group's members just because someone joined.
+          if (!await sets.findByPk(key(a,'members',groupId),{attributes:['id']})) continue;
+        }
+        const room = await rooms.findByPk(hash(a.platform,a.botId,groupId),{attributes:['id']});
+        await run('members', groupId, !!room);
+        if (targets.size > 1) await delay(250, undefined, { signal }).catch(() => {});
+      }
+      continue;
+    }
     if (!groupStatus.enabled) continue;
     if ((groupStatus.nextAt ?? Infinity) <= Date.now() || (forced && !groupStatus.failures)) {
       const result = await run('groups');
-      if (!result && !ordinary.size) continue;
+      if (!result) continue;
       targets.clear();
       for (const groupId of result?.groupIds ?? []) targets.add(groupId);
-      for (const id of ordinary) targets.add(id);
     } else {
       if (!targets.size) continue;
       const previous = await read(a, 'groups');
-      if ([...targets].some((g) => !ordinary.has(g) && !previous.items.some((r) => r.id === g))) {
+      if ([...targets].some((g) => !previous.items.some((r) => r.id === g))) {
         const refreshed = groupStatus.failures ? undefined : await run('groups');
         const valid = new Set(refreshed?.groupIds ?? previous.items.map((row) => row.id));
-        for (const g of targets) if (!ordinary.has(g) && !valid.has(g)) targets.delete(g);
+        for (const g of targets) if (!valid.has(g)) targets.delete(g);
       }
     }
     if (!socialCapabilities(a.platform).members) continue;
@@ -263,6 +299,8 @@ export async function stopWorker() {
   lastSweep = 0;
   forceFriend.clear();
   pending.clear();
+  manual.clear();
+  resetQQSync();
   known.clear();
   active.clear();
   rosterPlatforms.clear();

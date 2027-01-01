@@ -21,13 +21,13 @@ try {
     });
     assert.ok((await page.request.post(new URL('/api/console/auth-login',app.url).href,{data:{method:'member',name,value:app.password}})).ok());
     await page.goto(app.url);
-    await page.locator('nav .links').getByText('推送记录',{exact:true}).click();
+    await page.locator('nav .links').getByText('消息推送',{exact:true}).click();
     const click = label=>page.getByRole('button',{name:label,exact:true}).click();
     await click('新建推送');
     await click('指定好友');
     await page.getByLabel('用户 ID',{exact:true}).fill('70001');
     await click('按 ID 发送');
-    const modal = page.getByRole('dialog',{name:'发送私信',exact:true});
+    const modal = page.getByRole('region',{name:'发送私信',exact:true});
     assert.equal(await modal.getByRole('button',{name:'历史消息',exact:true}).count(),0);
     await click('粘贴配置');
     await page.getByLabel('消息配置文本').fill('base64://AAAA');

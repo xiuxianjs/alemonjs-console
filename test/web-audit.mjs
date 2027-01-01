@@ -23,7 +23,7 @@ try {
     const links = page.locator('nav .links button[aria-label]');
     await page.locator('nav .links').getByText('插件配置', {exact:true}).waitFor();
     const names = await links.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')));
-    assert.deepEqual([...names].sort(), '运营概览 推送记录 自定义指令 应用指令 素材库 聊天室 自动化工作流 事件响应 联系人 数据分析 插件配置'.split(' ').sort());
+    assert.deepEqual([...names].sort(), '运营概览 消息推送 自定义指令 应用指令 素材库 聊天室 自动化工作流 事件响应 联系人 数据分析 插件配置'.split(' ').sort());
     const directory = new Map([['好友管理','好友'],['群聊管理','群聊'],['申请管理','新朋友']]);
     const routes = [...names.filter(n=>n!=='联系人'),...directory.keys(),...(moderation ? ['群管中心'] : [])];
     for (const name of routes) {

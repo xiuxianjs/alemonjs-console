@@ -12,7 +12,9 @@ import { imagesIn, splitBubbles } from '@/contracts/bubbles';
 import { Dialog, useConsole } from './shared';
 import { FormatPreview, names, problem } from './FormatFields';
 
+import { ClipboardPaste, LayoutTemplate, History, Star, Copy } from 'lucide-preact';
 type Props = {
+  compact?: boolean;
   blocks: ReplyBlock[];
   values?: Samples;
   initialPaste?: boolean;
@@ -207,6 +209,8 @@ export function MessageClipboard(props: Props) {
             size='sm'
             variant='outline'
             disabled={busy || pending}
+            title={props.compact ? '粘贴配置' : undefined}
+            aria-label={props.compact ? '粘贴配置' : undefined}
             ref={pasteButton}
             aria-expanded={mode === 'paste'}
             onClick={() => {
@@ -215,24 +219,24 @@ export function MessageClipboard(props: Props) {
               editor.current?.focus();
             }}
           >
-            {timer || props.designer ? '粘贴配置' : '粘贴消息'}
+            {props.compact ? <ClipboardPaste size={17}/> : timer || props.designer ? '粘贴配置' : '粘贴消息'}
           </Button>
         )}
         {setBlocks && (
-          <Button size='sm' disabled={busy || pending} onClick={() => browse('template')}>
-            选择模板
+          <Button size='sm' disabled={busy || pending} title={props.compact ? '选择模板' : undefined} aria-label={props.compact ? '选择模板' : undefined} onClick={() => browse('template')}>
+            {props.compact ? <LayoutTemplate size={17}/> : '选择模板'}
           </Button>
         )}
         {setBlocks && can('push.history') && (
-          <Button size='sm' disabled={busy || pending} onClick={() => browse('history')}>
-            历史消息
+          <Button size='sm' disabled={busy || pending} title={props.compact ? '历史消息' : undefined} aria-label={props.compact ? '历史消息' : undefined} onClick={() => browse('history')}>
+            {props.compact ? <History size={17}/> : '历史消息'}
           </Button>
         )}
-        <Button size='sm' disabled={busy || pending || !blocks.length} onClick={() => browse('save')}>
-          收藏模板
+        <Button size='sm' disabled={busy || pending || !blocks.length} title={props.compact ? '收藏模板' : undefined} aria-label={props.compact ? '收藏模板' : undefined} onClick={() => browse('save')}>
+          {props.compact ? <Star size={17}/> : '收藏模板'}
         </Button>
-        <Button ref={copyButton} size='sm' variant='outline' disabled={busy || pending || !blocks.length} onClick={copy}>
-          复制消息
+        <Button ref={copyButton} size='sm' variant='outline' disabled={busy || pending || !blocks.length} title={props.compact ? '复制消息' : undefined} aria-label={props.compact ? '复制消息' : undefined} onClick={copy}>
+          {props.compact ? <Copy size={17}/> : '复制消息'}
         </Button>
       </div>
       {library === 'save' && (

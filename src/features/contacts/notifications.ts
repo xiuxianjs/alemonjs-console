@@ -428,7 +428,7 @@ export async function sendNotification(
           ' / ' +
           src.botId +
           ' · ' +
-          (src.kind === 'friends' ? '好友' : '群聊') +
+          (src.kind === 'friends' ? '好友' : src.platform === 'qq-bot' ? '频道列表' : '群聊') +
           '名单。仅测试发送通道，未发生实际告警。',
         app
       );
@@ -475,7 +475,7 @@ async function schedule(id: string, k: string, now: number) {
         ' / ' +
         a.botId +
         ' · ' +
-        (a.kind === 'friends' ? '好友' : '群聊') +
+        (a.kind === 'friends' ? '好友' : a.platform === 'qq-bot' ? '频道列表' : '群聊') +
         '名单\n' +
         (recovery ? '已恢复正常同步。' : '连续失败 ' + s.failures + ' 次。' + (s.lastError ?? '请检查机器人连接。'));
     const previous = receipt.latest ? await loadJob(receipt.latest) : undefined;

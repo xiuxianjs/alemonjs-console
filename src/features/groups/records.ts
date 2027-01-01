@@ -8,7 +8,7 @@ import { collecting } from '../../app/config.js';
 import { Op, fn, col } from 'sequelize';
 import { sql, write } from '../../infrastructure/sql.js';
 import { hash, validId } from '../../infrastructure/storage.js';
-import { available, refreshGroup } from '../contacts/worker.js';
+import { available } from '../contacts/worker.js';
 import { group, directory, settings, type Group } from './rules.js';
 import { groupPlatform, type Event } from './platform.js';
 export type Collection = 'requests' | 'challenges' | 'logs';
@@ -88,7 +88,6 @@ export async function rememberGroup(g: Group, e: Event) {
     const old = await rooms.findByPk(id);
     if (!old || (name && name !== old.get('name'))) await rooms.upsert({ ...group(g), id, name });
     if (collecting('activity') && !(await coverage.findByPk(id))) await coverage.create({ id, since: Date.now() });
-    if (!old && g.platform === 'qq-bot') refreshGroup(g, g.groupId);
     observed.set(id, name || String(old?.get('name') || ''));
   });
 }

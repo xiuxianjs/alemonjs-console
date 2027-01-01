@@ -81,7 +81,7 @@ function readGroup() {
 const routeIndex = () => Math.max(0, routes.indexOf(location.hash === '#/push' ? 'friends' : location.hash === '#/recent' ? 'chat' : location.hash.slice(2).split('?')[0]));
 const pages = [
   '运营概览',
-  '推送记录',
+  '消息推送',
   '自定义指令',
   '应用指令',
   '素材库',
@@ -171,7 +171,7 @@ function ConsoleApp() {
   const directoryPage = page === 10 ? (allowed(lastDirectory.current) ? lastDirectory.current : allowed(9) ? 9 : 10) : page;
   const origin = history.state?.pushOrigin;
   const hasOrigin = Number.isInteger(origin) && origin >= 0 && origin < pages.length && origin !== 1 && allowed(origin);
-  const returnPage = hasOrigin ? origin : allowed(lastDirectory.current) ? lastDirectory.current : allowed(9) ? 9 : 0;
+
   const availablePages = destinations.filter(item => allowed(item.id) || (item.id === 8 && (allowed(9) || allowed(10) || allowed(11))))
     .map(item => item.id === 8 && !allowed(8) ? { ...item, id: allowed(9) ? 9 : allowed(10) ? 10 : 11 } : item);
   const shortcuts = [1, 8, 9, 10, 5, 7, 12, 2, 6, 4, 3, 13]
@@ -378,7 +378,7 @@ function ConsoleApp() {
       <DraftContext.Provider value={drafts}>
         <AccountChoice.Provider value={{account,setAccount,bots:clientBots,load:loadBots}}>
         <div className='shell client' data-page={page}
-          data-pane={([0,4,6,12,13].includes(page) || (page===1 && can('push.history')) || (page===11 && room && !joinInbox)) ? 'reserved' : undefined}>
+          data-pane={([0,4,6,12,13].includes(page) || (page===11 && room && !joinInbox)) ? 'reserved' : undefined}>
           <ClientHeader page={page} online={online} allowed={allowed} go={navigate} account={account} setAccount={setAccount}/>
 
           <Sidebar
@@ -515,8 +515,8 @@ function ConsoleApp() {
                 {page === 4 && <Assets />}
                 {page === 5 && <Recent allow={allow} initial={chatStart} />}
                 {page === 1 && <PushHistory
-                  destination={returnPage === 8 ? '好友列表' : returnPage === 9 ? '群聊列表' : pages[returnPage]}
-                  back={() => hasOrigin ? history.back() : navigate(returnPage)}
+                  destination={hasOrigin && [8,9].includes(origin) ? (origin === 8 ? '好友列表' : '群聊列表') : ''}
+                  back={() => history.back()}
                 />}
                 {page === 11 && <GroupAdmin key={roomKey} {...(joinInbox ? {initialTab:1,requestsOnly:true} : {})} initialGroup={room}
                   back={allowed(9) ? () => navigate(9) : undefined}

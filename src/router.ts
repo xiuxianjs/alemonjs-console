@@ -18,7 +18,7 @@ async function observeEvent(event: Record<string, unknown>) {
         await observeRequest(event).catch(() => console.warn('[alemonjs-console] 社交申请保存失败'));
       const a = { platform: String(event.Platform), botId: String(event.BotId) };
       const group = String(event.GuildId || event.ChannelId || '');
-      observe(a, String(event.name), group);
+      observe(a, String(event.name), group, String(event.SpaceId ?? '').startsWith('GUILD:') || (event.Target as {scope?:string})?.scope === 'channel');
       if (event.name === 'message.create') recordActivity(a, group, String(event.UserId || ''), String(event.UserName || ''));
     }
   } catch {

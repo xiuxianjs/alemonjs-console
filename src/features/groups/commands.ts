@@ -431,7 +431,7 @@ export async function handleChat(g: Group, u: string, e: Event, buttonKey?: stri
     }
     if (cmd === '刷新成员') {
       indexes.delete(memberIndex);
-      refreshGroup(g, g.groupId);
+      refreshGroup(g, g.groupId, true);
       return result('刷新成员', '已请求刷新成员', '成员');
     }
     if (cmd === '成员') {

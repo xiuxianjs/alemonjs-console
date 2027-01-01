@@ -50,7 +50,7 @@ export async function getGroupMember(input: Group & { userId: string }) {
 }
 export async function refreshGroupMembers(input: Group) {
   const g = online(input);
-  refreshGroup(g, g.groupId);
+  refreshGroup(g, g.groupId, true);
   return { queued: true };
 }
 const last = new Map<string, { id: string; channelId: string; at: number }>();

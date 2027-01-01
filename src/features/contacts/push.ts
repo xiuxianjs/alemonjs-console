@@ -89,7 +89,9 @@ import {
 } from './audience.js';
 import { available, wakeSync } from './worker.js';
 
+export type PushPlan = { name: string; days: number; times: number };
 export type PushInput = Account & {
+  plan?: PushPlan;
   requestId: string;
   targets: SocialDestination[];
   blocks: ReplyBlock[];
@@ -113,6 +115,7 @@ type Delivery = {
   history: { at: number; state: State; detail: string }[];
 };
 type Job = Account & {
+  plan?: PushPlan & { root: string; occurrence: number };
   notice?: NoticeRef;
   requestId: string;
   app?: string;
@@ -518,6 +521,72 @@ async function audience(input: DirectoryQuery, transaction?: import('sequelize')
     snapshot: hash(a, input.kind, partial, items.map((x) => x.id).sort(), ...filterKey(filter))
   };
 }
+function readPlan(input: Options, app?: string) {
+  const plan = input.plan;
+  if (plan === undefined) return;
+  check(!app && plan && typeof plan.name === 'string' && plan.name.trim().length <= 80, '任务名称最多 80 字');
+  const { days, times } = plan;
+  check(Number.isInteger(times) && times >= 1 && times <= 52 && (times === 1 ? days === 0 : [1, 7].includes(days)), '请选择单次、每天或每周，最多 52 次');
+  check(times === 1 || (!!input.scheduleAt && input.scheduleAt + (times-1)*days*86400000 <= 8640000000000000), '周期推送需要首次发送时间');
+  return { name: plan.name.trim(), days, times };
+}
+
+const occurrenceId = (root:string, n:number) => n ? 'repeat-' + hash(root,n) : root;
+const partId = (root:string, n:number) => n ? 'batch-' + hash(root,n) : root;
+
+// Every occurrence uses the regular durable queue. Roll back the entire series on any conflict.
+async function insertRuns(j: Job, root: string, plan: PushPlan | undefined, fingerprint: string, authorize:()=>void, transaction: import('sequelize').Transaction) {
+  const { campaigns } = await sql();
+  const times = plan?.times ?? 1;
+  const batches = j.audience?.batches ?? 1;
+  if (plan && times > 1) {
+    check(j.scheduleAt > Date.now(), '首次发送时间必须晚于当前时间');
+    check(times * batches <= 1000 && Buffer.byteLength(JSON.stringify(j)) * batches * times <= 64*1024*1024, '周期计划过大，请减少重复次数或分组发送');
+  }
+  for (let n=0;n<times;n++) {
+    const scheduleAt = j.scheduleAt + n*(plan?.days ?? 0)*86400000;
+    const requestId = partId(occurrenceId(root,n), (j.audience?.batch ?? 1)-1);
+    const run: Job = {...j, requestId, scheduleAt,
+      ...(plan && {plan:{...plan,root,occurrence:n+1}}),
+      items:j.items.map(item=>({...item,nextAt:scheduleAt || j.createdAt}))
+    };
+    authorize();
+    await campaigns.create({ id:jobId(j,j.app,requestId), owner:owner(j), caller:callerKey(j.app),
+      createdAt:j.createdAt, fingerprint:n ? 'run:'+fingerprint.slice(0,56)+':'+n : fingerprint, ...fields(run) },{transaction});
+  }
+  authorize();
+}
+
+export async function cancelSeries(input: PushChange, authorize:()=>void) {
+  const a=account(input);
+  check(input.confirm===true && validId(input.requestId) && Number.isInteger(input.revision), '需要确认当前周期计划');
+  const {db,campaigns}=await sql();
+  return write(()=>db.transaction(async transaction=>{
+    const selected=await campaigns.findByPk(jobId(a,undefined,input.requestId),{transaction});
+    check(selected,'任务不存在',404);
+    const current=decode(selected);
+    const plan=current.plan;
+    check(plan && plan.times>1 && current.revision===input.revision,'计划已变化，请刷新',409);
+    const ids:string[]=[];
+    for(let n=0;n<plan.times;n++) for(let i=0;i<(current.audience?.batches ?? 1);i++)
+      ids.push(jobId(a,undefined,partId(occurrenceId(plan.root,n),i)));
+    let stopped=0;
+    for(let i=0;i<ids.length;i+=100){
+      const rows=await campaigns.findAll({where:{id:ids.slice(i,i+100)},transaction});
+      for (const row of rows) {
+        const job=decode(row);
+        if(job.plan?.root!==plan.root || !job.items.some(x=>x.state==='waiting')) continue;
+        authorize();
+        for(const item of job.items) if(item.state==='waiting'){mark(item,'cancelled','已停止周期计划'); stopped++;}
+        const revision=job.revision++;
+        const [changed]=await campaigns.update(fields(job),{where:{id:row.get('id'), revision}, transaction});
+        check(changed===1,'发送进度已变化，请刷新',409);
+      }
+    }
+    authorize();
+    return {stopped};
+  }));
+}
 async function createDirectory(input: DirectoryInput, app: string | undefined, authorize: () => void): Promise<DirectoryReceipt> {
   const a = account(input),
     scope = directoryScope(input);
@@ -527,7 +596,8 @@ async function createDirectory(input: DirectoryInput, app: string | undefined, a
     typeof snapshot === 'string' && /^[a-f0-9]{64}$/.test(snapshot) && Number.isSafeInteger(count) && count > 0,
     '请先预览并确认推送数量'
   );
-  const fingerprint = hash('directory', requestId, input.kind, snapshot, count, topic, blocks, scheduleAt, maxRetries, ...filterKey(input));
+  const plan = readPlan(input,app);
+  const fingerprint = hash('directory', requestId, input.kind, snapshot, count, topic, blocks, scheduleAt, maxRetries, ...filterKey(input), ...(plan ? [plan] : []));
   const formats = [await getPushFormats(a.platform, a.botId, scope)];
   const { db, campaigns, pushes } = await sql();
   return write(() =>
@@ -555,10 +625,7 @@ async function createDirectory(input: DirectoryInput, app: string | undefined, a
             batches: Math.ceil(count / 100)
           };
           authorize();
-          await campaigns.create(
-            { id: jobId(a, app, key), owner: owner(a), caller: callerKey(app), createdAt, fingerprint, ...fields(j) },
-            { transaction }
-          );
+          await insertRuns(j, requestId, plan, fingerprint, authorize, transaction);
         }
       }
       authorize();
@@ -578,8 +645,9 @@ async function create(input: PushInput, app?: string, authorize: () => void = ()
   }
   const list = [...unique.values()];
   const id = jobId(a, app, requestId);
-  const fingerprint = hash(list, blocks, scheduleAt, maxRetries);
-  const { campaigns, pushes } = await sql();
+  const plan = readPlan(input,app);
+  const fingerprint = hash(list, blocks, scheduleAt, maxRetries, ...(plan ? [plan,requestId] : []));
+  const { campaigns, pushes, db } = await sql();
   const scopes = [...new Set(list.map((t) => t.scope))];
   const formats = await Promise.all(scopes.map((scope) => getPushFormats(a.platform, a.botId, scope)));
   const inserted = await write(async () => {
@@ -599,7 +667,7 @@ async function create(input: PushInput, app?: string, authorize: () => void = ()
     }
     authorize();
     if (notice) j.notice = notice;
-    await campaigns.create({ id, owner: owner(a), caller: callerKey(app), createdAt, fingerprint, ...fields(j) });
+    await db.transaction(transaction=>insertRuns(j,requestId,plan,fingerprint,authorize,transaction));
     return true;
   });
   if (inserted && list.length === 1 && scheduleAt <= Date.now()) await deliver(id);
@@ -637,8 +705,9 @@ async function update(method: 'retryPush' | 'cancelPush', input: PushChange, app
 export type PushMail = PushRecord & {
   message?: ReplyBlock[];
   batches: PushRecord[];
+  runs?: { id:string; number: number; state: string; due: number }[];
 };
-export async function mailPage(input: PushList) {
+export async function mailPage(input: PushList & { tasks?: boolean; category?:string; search?:string; selectedRun?:string }) {
   const { limit = 10, offset = 0 } = input;
   check(Number.isInteger(limit) && limit >= 1 && limit <= 50 && Number.isSafeInteger(offset) && offset >= 0, '分页参数无效');
   const { campaigns } = await sql();
@@ -647,7 +716,7 @@ export async function mailPage(input: PushList) {
   // share a fingerprint, so verify their batch metadata before combining them.
   const rows = await campaigns.findAll({
     where,
-    attributes: ['id', 'owner', 'caller', 'createdAt', 'fingerprint'],
+    attributes: ['id', 'owner', 'caller', 'createdAt', 'fingerprint', 'state','dueAt'],
     order: [['createdAt', 'DESC'], ['id', 'ASC']]
   });
   const candidates = new Map<string, string[]>();
@@ -671,7 +740,53 @@ export async function mailPage(input: PushList) {
     }
     if (batches.length) groups.push(batches.filter(Boolean));
   }
-  const page = groups.slice(offset, offset + limit);
+  const runs = new Map<string,NonNullable<PushMail['runs']>>();
+  let filtered = groups;
+  if(input.tasks===true){
+    // The first run keeps the original idempotency fingerprint. Subsequent runs
+    // use its prefix and run number, so task pagination only reads queue metadata.
+    const meta=new Map(rows.map(row=>[String(row.get('id')),row]));
+    const series=new Map<string,{number:number;ids:string[];state:string;due:number}[]>();
+    const now=Date.now();
+    for(const ids of groups){
+      const row=meta.get(ids[0])!;
+      const fp=String(row.get('fingerprint'));
+      const marker=/^run:([0-9a-f]{56}):(\d+)$/.exec(fp);
+      const key=JSON.stringify([row.get('owner'),row.get('caller'),row.get('createdAt'),marker?.[1] ?? fp.slice(0,56)]);
+      const items=ids.map(id=>meta.get(id)!);
+      const due=Math.min(...items.filter(x=>x.get('state')==='waiting').map(x=>Number(x.get('dueAt'))));
+      const state=items.some(x=>x.get('state')==='sending')?'sending':!Number.isFinite(due)?'done':due>now?'scheduled':'pending';
+      const entries=series.get(key)??[];
+      entries.push({number:marker?Number(marker[2])+1:1,ids,state,due:Number.isFinite(due)?due:0});
+      series.set(key,entries);
+    }
+    filtered=[];
+    const term=typeof input.search==='string'?input.search.trim().toLowerCase().slice(0,120):'';
+    for(const entries of series.values()){
+      entries.sort((x,y)=>x.number-y.number);
+      if(input.category==='planned' && !entries.some(e=>e.state!=='done'))continue;
+      if(input.category==='done' && entries.some(e=>e.state!=='done'))continue;
+      if(entries.length===1 || entries.every(e=>e.number===1)){
+        filtered.push(...entries.map(e=>e.ids));continue;
+      }
+      const selected=entries.find(e=>e.ids[0]===input.selectedRun) ?? entries.find(e=>e.state!=='done') ?? entries[entries.length-1];
+      runs.set(selected.ids[0],entries.map(({number,state,due,ids})=>({number,state,due,id:ids[0]})));
+      filtered.push(selected.ids);
+    }
+    if(term){
+      const matching=new Set<string>();
+      for(let i=0;i<filtered.length;i+=100){
+        const part=filtered.slice(i,i+100).map(ids=>ids[0]);
+        for(const row of await campaigns.findAll({where:{id:part}})){
+          const j=decode(row);
+          if([j.plan?.name,j.botId,j.platform,j.requestId,JSON.stringify(j.blocks??j.savedMessage??[])].join(' ').toLowerCase().includes(term))
+            matching.add(String(row.get('id')));
+        }
+      }
+      filtered=filtered.filter(ids=>matching.has(ids[0]));
+    }
+  }
+  const page = filtered.slice(offset, offset + limit);
   const records = new Map<string, Job>();
   const ids = page.flat();
   for (let i = 0; i < ids.length; i += 200) {
@@ -681,9 +796,9 @@ export async function mailPage(input: PushList) {
     const jobs = keys.map(key => records.get(key)!);
     const root = jobs[0];
     const message = jobs.map(job => job.savedMessage ?? job.blocks).find(Boolean);
-    return { ...view({ ...root, items: jobs.flatMap(job => job.items) }), message, batches: jobs.map(view) };
+    return { ...view({ ...root, items: jobs.flatMap(job => job.items) }), message, runs:runs.get(keys[0]), batches: jobs.map(view) };
   });
-  return { total: groups.length, items };
+  return { total: filtered.length, items };
 }
 
 export async function pushPage(input: PushList, app?: string) {

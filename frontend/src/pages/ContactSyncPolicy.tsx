@@ -25,7 +25,8 @@ import type {
 } from '../../../src/features/contacts/notifications';
 const policyNames = { review: '人工核对', keep: '保留本地', platform: '恢复平台' };
 const time = (n?: number) => (n ? new Date(n).toLocaleString() : '暂无');
-const formatKind = (q: ListScope) => (q.kind === 'friends' ? '好友' : '群聊');
+const formatKind = (q: ListScope) => (q.kind === 'friends' ? '好友' : q.platform === 'qq-bot' ? '频道列表' : '群聊');
+const channelLabels = { auto: '按需同步', always: '定期同步', off: '暂停频道同步' };
 const fields = [
   ['intervalSeconds', '同步间隔（秒）', 60, 86400],
   ['retentionDays', '记录保留（天）', 0, 3650],
@@ -66,6 +67,7 @@ export function SyncAlerts() {
               <div className='actions flex-wrap' key={JSON.stringify([x.platform, x.botId, x.kind])}>
                 <span className='break-all'>
                   {x.platform} · {x.botId} · {formatKind(x)} 连续失败 {x.failures} 次
+                  {x.platform === 'qq-bot' && x.kind === 'groups' && <small className='block'>{x.lastError} · {x.cooling ? '已延长重试间隔' : '普通群资料独立同步'}</small>}
                 </span>
                 <Button variant='outline' onClick={() => choose({ platform: x.platform, botId: x.botId, kind: x.kind })}>
                   查看与处理
@@ -99,7 +101,7 @@ function Editor({ scope, snapshot, close }: PolicyProps & { close: () => void })
   const [policy, set] = useState<ContactSyncPolicy>(),
     [layer, choose] = useState<PolicyLayer>('botKind'),
     [draft, edit] = useState<Partial<SyncPolicy>>({});
-  const [status, update] = useState<SyncStatus & { supported: boolean }>();
+  const [status, update] = useState<SyncStatus & { supported: boolean; memberStatus?: { failures: number; until: number; reason: string } }>();
   const [error, fail] = useState(''),
     [message, notify] = useState(''),
     [busy, lock] = useState(false),
@@ -108,7 +110,7 @@ function Editor({ scope, snapshot, close }: PolicyProps & { close: () => void })
   const label = formatKind(scope);
   const names = {
     global: '所有平台和目录',
-    kind: '所有平台 · ' + label,
+    kind: '所有平台 · ' + (kind === 'groups' ? '群聊及频道' : label),
     platform: platform + ' · 全部机器人和目录',
     platformKind: platform + ' · 全部机器人 · ' + label,
     bot: platform + ' · ' + botId + ' · 全部目录',
@@ -189,6 +191,7 @@ function Editor({ scope, snapshot, close }: PolicyProps & { close: () => void })
     }
   }
   const current = policy?.effective;
+  const qq = platform === 'qq-bot' && kind === 'groups';
   return (
     <Dialog
       title='自动同步策略'
@@ -203,7 +206,7 @@ function Editor({ scope, snapshot, close }: PolicyProps & { close: () => void })
         </small>
         {current && (
           <small>
-            {platform === 'qq-bot' && kind === 'groups' ? '频道列表' : '当前生效'} · {current.enabled ? '每 ' + current.intervalSeconds + ' 秒' : '已停用'} · 名称{policyNames[current.name]} · 备注
+            {qq ? '频道列表' : '当前生效'} · {!current.enabled || current.channelMode === 'off' ? '已停用' : status?.channelWaiting ? '等待频道活动' : '每 ' + current.intervalSeconds + ' 秒'} · 名称{policyNames[current.name]} · 备注
             {policyNames[current.note]} · {current.retentionDays ? current.retentionDays + ' 天' : '长期保留'}
           </small>
         )}
@@ -211,21 +214,34 @@ function Editor({ scope, snapshot, close }: PolicyProps & { close: () => void })
           <small>普通群资料与主动权限 · {!current.enabled ? '已暂停' : policy?.overrides.some(x => x.values.intervalSeconds !== undefined)
             ? '每 ' + current.intervalSeconds + ' 秒同步' : '默认每天同步一次'}。已退群跳过，保留本地别名与备注。</small>
         )}
+        {qq && <small>群成员按需刷新。已缓存的名单会在成员变动时更新，失败时保留缓存。可在群管理中手动刷新。</small>}
+        {qq && status?.memberStatus && <Alert variant='warning'>
+          成员名单 · {status.memberStatus.reason}，连续失败 {status.memberStatus.failures} 次。
+          {status.memberStatus.until > Date.now() ? '自动刷新冷却至 ' + time(status.memberStatus.until) : '冷却结束后有成员变动时再试。'}
+        </Alert>}
         {status && (
           <>
             <small>
-              最近成功 {time(status.lastSuccessAt)}
+              {qq ? '频道列表最近成功' : '最近成功'} {time(status.lastSuccessAt)}
               <br />
               {!status.supported
                 ? platform === 'qq-bot' && kind === 'groups' ? '普通群按已知群 ID 更新，不自动发现新群' : '平台未提供此列表'
+                : status.channelWaiting
+                ? '收到频道事件或手动获取频道成功后启用。普通群不需要频道权限。'
                 : !status.enabled
                 ? '自动同步已暂停'
-                : (status.retrying ? '下次重试 ' : '下次同步 ') + (status.nextAt ? time(status.nextAt) : '等待账号就绪')}
+                : (status.cooling ? '连续失败已降频，下次尝试 ' : status.retrying ? '下次重试 ' : '下次同步 ') + (status.nextAt ? time(status.nextAt) : '等待账号就绪')}
             </small>
-            {status.failures > 0 && (
+            {status.channelWaiting && status.supported && status.failures > 0 && (
+              <div className='actions flex-wrap'>
+                <small>上次频道查询失败于 {time(status.lastFailureAt)}，历史连续失败 {status.failures} 次。</small>
+                <Button variant='outline' onClick={() => action('retryContactSync')}>试查一次</Button>
+              </div>
+            )}
+            {status.failures > 0 && (status.enabled || !qq) && (
               <Alert variant='warning'>
                 <p>
-                  {status.lastError || '同步异常'} · 连续失败 {status.failures} 次，保留上次名单。最近失败 {time(status.lastFailureAt)}
+                  {qq && '频道列表 · '}{status.lastError || '同步异常'} · 连续失败 {status.failures} 次，保留上次名单。最近失败 {time(status.lastFailureAt)}
                 </p>
                 <div className='actions flex-wrap'>
                   {status.enabled && status.supported && (
@@ -281,6 +297,17 @@ function Editor({ scope, snapshot, close }: PolicyProps & { close: () => void })
                 <option value='false'>停用</option>
               </NativeSelect>
             </label>
+            {qq && (layer === 'botKind' || layer === 'platformKind') && (
+              <label>频道列表同步
+                <NativeSelect aria-label='频道列表同步' value={draft.channelMode ?? ''} onChange={e => patch('channelMode', e.currentTarget.value)}>
+                  <option value=''>继承（{channelLabels[inherited.channelMode ?? 'auto']}）</option>
+                  <option value='auto'>按需同步</option>
+                  <option value='always'>定期同步</option>
+                  <option value='off'>暂停频道同步</option>
+                </NativeSelect>
+                <small>仅控制 QQ 频道。上方自动同步总开关同时控制普通群资料。</small>
+              </label>
+            )}
             <div className='grid grid-cols-1 sm:grid-cols-2 gap-3'>
               {(['name', 'note'] as const).map((k) => {
                 const title = (k === 'name' ? '名称' : '备注') + '冲突';
@@ -312,7 +339,7 @@ function Editor({ scope, snapshot, close }: PolicyProps & { close: () => void })
               ))}
             </div>
             <small>
-              记录保留填 0 为长期保存。重试等待逐次翻倍，最多 1 小时。重试次数或提醒阈值填 0 可分别关闭。确认告警后，恢复成功前不重复提醒。
+              记录保留填 0 为长期保存。重试等待逐次翻倍，最多 1 小时。{qq && '频道持续失败时，自动探测间隔最长延至 24 小时。'}重试次数或提醒阈值填 0 可分别关闭。确认告警后，恢复成功前不重复提醒。
             </small>
           </>
         )}

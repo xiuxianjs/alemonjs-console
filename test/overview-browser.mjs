@@ -10,7 +10,7 @@ try {
   for (const [action, label, route] of [
     ['view.statistics', '数据分析', 'statistics'],
     ['view.requests', '联系人', 'requests'],
-    ['push.history', '推送记录', 'push-history']
+    ['push.history', '消息推送', 'push-history']
   ]) {
     const name = 'reader-' + route;
     const assigned = await roles({ op: 'role', name, revision, access: [{ app: 'alemonjs-console', actions: [action] }] });

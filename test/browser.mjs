@@ -666,6 +666,7 @@ async function verify(page, password, screenshot, entryUrl) {
       retries.push(body.input);
       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({data:{}})});
     }
+    if (body.method !== 'listPushes') return route.continue();
     const response = await route.fetch();
     const json = await response.json();
     const record = json.data.items.find(r => r.items.length === 2 && r.message?.[0]?.text === '定时发送示例');
@@ -681,7 +682,8 @@ async function verify(page, password, screenshot, entryUrl) {
     await route.fulfill({response, json});
   });
   await closePicker();
-  await nav('推送记录');
+  await nav('消息推送');
+  await page.getByRole('button',{name:'发送记录',exact:true}).click();
   const retry = text('重试失败目标（1）').first();
   const mail = page.locator('details').filter({hasText:'定时发送示例'}).first();
   await mail.locator('summary').first().click();

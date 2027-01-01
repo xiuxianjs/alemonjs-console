@@ -1,3 +1,4 @@
+import { useTask } from './PushTask';
 import { readBots, readProfile, savedAccounts } from '@/api/viewReads';
 import {ChevronDown} from 'lucide-preact';
 import {BotAvatar, useAccount} from './Client';
@@ -111,7 +112,7 @@ function GroupPreview({ bot, id }: { bot: Bot; id: string }) {
   </>;
 }
 export default function Social({
-  openChat, pushPicker, onSubmitPush, invitationsOnly,
+  openChat, pushPicker, startNew, onOpen, changeKind, onSubmitPush, invitationsOnly,
   showRequests, returnDirectory, embedded,
   joinInbox,
   tabs: renderTabs,
@@ -124,7 +125,10 @@ export default function Social({
   joinInbox?: (platform: string, botId: string) => import('preact').ComponentChildren;
   openChat?: (key:string,room:import('@/api/contacts').Row)=>void;
   pushPicker?: boolean;
-  onSubmitPush?: () => void;
+  startNew?: number;
+  onOpen?: () => void;
+  changeKind?: (kind: 'friends' | 'groups') => void;
+  onSubmitPush?: (id:string) => void;
   invitationsOnly?: boolean;
   showRequests?: boolean;
   returnDirectory?: () => void;
@@ -138,6 +142,7 @@ export default function Social({
 }) {
   const { sessionId, can } = useConsole();
   const choice=useAccount();
+  const task=useTask();
   const [snapshot, storeSnapshot] = useState<Snapshot>();
   const [requestError, setRequestError] = useState('');
   const [groupVersion, refreshGroups] = useState(0);
@@ -246,7 +251,7 @@ export default function Social({
       }
       setBots(result);
       select(
-        result.find((x) => x.key === (key || (!pushPicker && !group && !embedded && choice.account) || previous.current?.bot))?.key ||
+        result.find((x) => x.key === (key || task?.initial?.bot || (!pushPicker && !group && !embedded && choice.account) || previous.current?.bot))?.key ||
           result.find((x) => x.features.includes(mode))?.key ||
           result[0]?.key ||
           ''
@@ -296,6 +301,7 @@ export default function Social({
   }
   useEffect(() => {
     showManual(false);
+    setMulti(false);
     showDirectoryPush(false);
     set([]);
     storeSnapshot(undefined);
@@ -427,6 +433,7 @@ export default function Social({
       ? { platform: bot.Platform, botId: String(bot.BotId), kind: kind as ContactProfileQuery['kind'] }
       : undefined;
   const [labelSelection,setLabelSelection] = useState<string[]>([]);
+  const [multi, setMulti] = useState(false);
   const [manualTarget, showManual] = useState(false);
   const [directoryPush, showDirectoryPush] = useState(false);
   const pushHeading = useRef<HTMLHeadingElement>(null);
@@ -450,7 +457,7 @@ export default function Social({
   const current = Math.min(page, Math.max(0, pageCount - 1));
   const pageRows = rows.slice(current * 30, current * 30 + 30);
   const tabs = renderTabs?.(layout ? snapshot?.stats?.total ?? snapshot?.items.length : undefined);
-  const delivery = useDelivery({ onSubmitPush, bot, kind, data: snapshot, pageRows, query: q, busy, wait, message, notify });
+  const delivery = useDelivery({ inline: pushPicker, startNew, onOpen, onSubmitPush, bot, kind, data: snapshot, pageRows, query: q, busy, wait, message, notify });
   useLayoutEffect(() => {
     if (page !== current) go(current);
     if (!joinInbox && key && !busy) views?.set(mode, { bot: key, query: q, page: current, focusId });
@@ -465,19 +472,67 @@ export default function Social({
                   }}
                 />
   );
+  useEffect(() => {
+    if (!pushPicker || !startNew) return;
+    setMulti(false);
+    showManual(false);
+    const frame = requestAnimationFrame(()=>document.querySelector<HTMLElement>('.push-address input[type=search],.push-address textarea,.push-address .search-field input')?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [startNew]);
   const pushAllowed = layout && can('view.push') && (delivery.canSend || can('push.manageRate'));
   const pushTitle = kind === 'friends' ? '好友推送' : '群聊推送';
-  const picker = (pushPicker || (directoryPush && pushAllowed)) && (
+  if (pushPicker) {
+    const byId = manualTarget || !readable || !snapshot?.items.length || !delivery.reviewIds;
+    return <div className="push-picker" data-writing={delivery.editing}>
+      <aside className="push-address">
+        <div className="task-picker-head"><h3>选择发送对象</h3><small>单击直接编写，选择「多选」可跨页群发</small></div>
+        <div className="push-account">
+          <NativeSelect aria-label="发送账号" value={key} disabled={busy} onChange={e=>select(e.currentTarget.value)}>
+            {bots.map(b=><option key={b.key} value={b.key}>{b.Platform} · {b.BotId}</option>)}
+          </NativeSelect>
+          <Button variant="ghost" disabled={busy} onClick={()=>accounts(true)}>刷新账号</Button>
+        </div>
+        <div className="push-kind">
+          {(['friends','groups'] as const).map(k => <button key={k} type="button" disabled={busy} aria-label={k==='friends'?'指定好友':'指定群聊'}
+            aria-pressed={kind === k} onClick={() => changeKind?.(k)}>{k === 'friends' ? '好友' : '群聊'}</button>)}
+          {delivery.reviewIds && !!snapshot?.items.length && !manualTarget && <button type="button" aria-pressed={multi} disabled={busy}
+            onClick={()=>{ if(multi) delivery.clearSelection(); setMulti(!multi); }}>{multi ? '取消多选' : '多选'}</button>}
+          {delivery.canSend && readable && !!snapshot?.items.length && delivery.reviewIds && <button type="button" disabled={busy} aria-pressed={manualTarget}
+            onClick={()=>showManual(!manualTarget)}>{manualTarget ? '从名单选择' : '指定 ID 发送'}</button>}
+        </div>
+        {task?.initial && !task.initial.recipients.length && <small>已复用正文，请重新选择收件人。发送时间和重试设置已重置。</small>}
+        {task?.initial && key && key!==task.initial.bot && <p role="alert">原发送账号不可用，请核对后重新选择。</p>}
+        {busy && !bot && <Loading>正在读取名单…</Loading>}
+        {!delivery.editing && message && <p role="status">{message}</p>}
+        {bot && <>
+          {delivery.warnings}
+          {byId ? delivery.toolbar : <>
+            {searchControl}
+            <div className="push-targets" role="region" aria-label="推送候选名单">
+              {!pageRows.length && !busy && <Empty>没有匹配的联系人</Empty>}
+              {pageRows.map(x=><div className="book-line" key={x.id} data-active={delivery.activeId===x.id}>
+                {multi && delivery.checkbox(x)}
+                <button className="push-person" disabled={busy || !delivery.canTarget(x)} onClick={()=>multi ? delivery.toggleTarget(x) : delivery.openTarget(x)}>
+                  <Avatar name={x.name || x.id} groupId={x.id}/>
+                  <span><b>{x.name || x.id}</b><small>{x.note ? x.note+' · ' : ''}{x.id}</small>{(x.reach?.blockedReason || x.reach?.relation === 'removed' || x.reach?.proactive === 'no') && <ReachStatus row={x} privateChat={kind==='friends'}/>}</span>
+                </button>
+              </div>)}
+            </div>
+            <Pagination page={current} pages={pageCount} onChange={go} start={heading}/>
+            {multi ? delivery.actions : delivery.rate}
+          </>}
+        </>}
+      </aside>
+      {!delivery.editing && <div className="push-idle"><span>选择好友或群聊，开始发送消息</span></div>}
+      {bot && delivery.dialogs}
+    </div>;
+  }
+  const picker = directoryPush && pushAllowed && (
     <section className="push-picker stack">
       <h3>发送对象</h3>
-      {pushPicker ? <div className="actions">
-        <NativeSelect aria-label="发送账号" value={key} disabled={busy} onChange={e=>select(e.currentTarget.value)}>
-          {bots.map(b=><option key={b.key} value={b.key}>{b.Platform} · {b.BotId}</option>)}
-        </NativeSelect>
-        <Button variant="outline" disabled={busy} onClick={()=>accounts(true)}>刷新账号</Button>
-      </div> : <h3 ref={pushHeading} tabIndex={-1} className="break-all text-sm">
+      <h3 ref={pushHeading} tabIndex={-1} className="break-all text-sm">
         发送账号 · {bot?.Platform} · {bot?.BotId}
-      </h3>}
+      </h3>
       {message && <p role="status">{message}</p>}
       {busy && !bot && <Loading>正在读取名单…</Loading>}
       {bot && <>
@@ -495,12 +550,12 @@ export default function Social({
             <ReachStatus row={x} privateChat={kind === 'friends'} />
           </div>)}
         </div>}
-        {!manualTarget && <Pagination page={current} pages={pageCount} onChange={go} start={pushPicker ? heading : pushHeading}/>}
+        {!manualTarget && <Pagination page={current} pages={pageCount} onChange={go} start={pushHeading}/>}
         {delivery.dialogs}
       </>}
     </section>
   );
-  if (pushPicker) return picker;
+
   return (
     <Card className={embedded ? 'inbox-content' : shell ? 'contact-layout' + (inbox ? ' request-inbox' : !readable ? ' with-tools' : '') : ''}>
       {pushAllowed && !directoryPush && delivery.dialogs}

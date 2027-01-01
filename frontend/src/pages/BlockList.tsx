@@ -56,6 +56,7 @@ import { Designer, template } from './Designer';
 import type { ReplyBlock, ReplyCanvas } from '@/api/console';
 
 type EditorProps = {
+  compact?: boolean;
   formats?: import('alemonjs').PushFormats;
   blocks: ReplyBlock[];
   setBlocks: (blocks: ReplyBlock[]) => void;
@@ -99,7 +100,7 @@ export function BlockList(props: EditorProps) {
     save(next);
   }
   return (
-    <section className='bubble-list' aria-label='气泡列表'>
+    <section className='bubble-list' data-compact={props.compact} aria-label='气泡列表'>
       <div className='row'>
         <b>气泡列表</b>
         <Button size='sm' disabled={busy || blocks.length >= 16} onClick={() => open(list.length)}>
@@ -114,7 +115,7 @@ export function BlockList(props: EditorProps) {
             onClick={()=>{seedWith(kind==='image'?{type:'image',image:''}:newElement(kind));open(list.length)}}>
             <Icon size={17}/></Button>)}
           {list.length>0&&<Button variant="link" size="sm" disabled={busy} onClick={()=>open(0)}>气泡设计器</Button>}
-          {quick && list.length>0 && <Button variant="destructive" size="sm" disabled={busy} onClick={async()=>{
+          {quick && !props.compact && list.length>0 && <Button variant="destructive" size="sm" disabled={busy} onClick={async()=>{
             if(await ask({title:'移除气泡 1？',description:'将清空推送正文。',action:'移除',destructive:true}))save([]);
           }}>移除</Button>}
         </div>
@@ -122,7 +123,7 @@ export function BlockList(props: EditorProps) {
           value={blocks[0]?.type==='text'?blocks[0].text:''}
           onInput={e=>setBlocks(e.currentTarget.value?[{type:'text',text:e.currentTarget.value}]:[])}/>}
       </div>}
-      {quick && blocks.length>0 && <div className="actions"><BubbleActions group={blocks} index={1}/></div>}
+      {quick && blocks.length>0 && !props.compact && <div className="actions"><BubbleActions group={blocks} index={1}/></div>}
       {quick ? null : list.length > 0 ? (
         <ol>
           {list.map((group, index) => (
@@ -221,7 +222,6 @@ export function BlockList(props: EditorProps) {
   );
 }
 // Only the editing surface preference survives a dialog close. Drafts stay local.
-let preferCanvas = false;
 function BubbleDesigner({
   position,
   blocks: initial,
@@ -258,10 +258,7 @@ function BubbleDesigner({
     if (inline !== undefined) typing.current?.focus();
   }, [inline]);
   const [preview, showPreview] = useState(false);
-  const [canvasMode, setCanvasMode] = useState(preferCanvas);
   const [lookup, setLookup] = useState('');
-  const formMode = !canvasMode && !preview;
-  const inspector = useRef<HTMLElement>(null);
   const [desktop,setDesktop] = useState(() => matchMedia('(min-width:961px)').matches);
   useLayoutEffect(() => {
     const media=matchMedia('(min-width:961px)');
@@ -269,7 +266,6 @@ function BubbleDesigner({
     media.addEventListener('change',sync);
     return ()=>media.removeEventListener('change',sync);
   },[]);
-  const showForm = desktop && formMode;
   const [drawing, draw] = useState<{ index: number; canvas: ReplyCanvas; child?: number }>();
   const design = (index: number, canvas: ReplyCanvas, child?: number) => draw({ index, canvas, child });
   const guard = useChanged(combined);
@@ -369,7 +365,6 @@ function BubbleDesigner({
   }
   // After structural changes the destination belongs to the next grid.
   const inspect = (index: number, child?: number, next = blocks, preferredPanel?: string) => {
-    if(showForm)inspector.current?.scrollTo(0,0);
     chooseChild(child);
     editText(undefined);
     showPreview(false);
@@ -474,7 +469,6 @@ function BubbleDesigner({
     } else nest(child, { group, index: parent.type === 'markdown' ? markdownParts(parent).length : parent.items.length });
   }
   function locate(x: number, y: number, source: Source | undefined): Target | undefined {
-    if(showForm)return source===undefined?blocks.length:undefined;
     const surface = grid.board.current;
     if (!surface) return;
     const box = surface.getBoundingClientRect();
@@ -518,9 +512,9 @@ function BubbleDesigner({
   const suppressClick = useRef(false);
   function handle(source: Source) {
     return {
-      draggable: !preview && !showForm,
+      draggable: !preview,
       onDragStart(e: DragEvent) {
-        if (!e.dataTransfer || preview || showForm || busy || touch.current) {
+        if (!e.dataTransfer || preview || busy || touch.current) {
           e.preventDefault();
           return;
         }
@@ -568,7 +562,6 @@ function BubbleDesigner({
   return (
     <DialogSurface
       className='studio bubble-designer'
-      data-form={showForm}
       aria-label='气泡设计器'
       onClickCapture={(e) => {
         if (suppressClick.current) {
@@ -612,12 +605,6 @@ function BubbleDesigner({
               重做
             </Button>
           </ButtonGroup>
-          {desktop && !preview && <Button aria-pressed={canvasMode} onClick={()=>{
-            editText(undefined);
-            preferCanvas=!canvasMode;
-            setCanvasMode(preferCanvas);
-            setLookup('');
-          }}>{canvasMode?'表单模式':'画布模式'}</Button>}
           <Button aria-pressed={preview} onClick={() => showPreview(!preview)}>
             {preview ? '返回编辑' : '查看预览'}
           </Button>
@@ -683,7 +670,7 @@ function BubbleDesigner({
         }}
       >
         <aside className='tools'>
-          {showForm && !container && <input type="search" className="component-search" aria-label="搜索消息组件" placeholder="搜索消息组件" value={lookup} onInput={e=>setLookup(e.currentTarget.value)} />}
+          {!container && <input type="search" className="component-search" aria-label="搜索消息组件" placeholder="搜索消息组件" value={lookup} onInput={e=>setLookup(e.currentTarget.value)} />}
           <div className="piece-index">
             <b>消息内容</b>
             {blocks.map((item,index)=><button type="button" key={index} aria-pressed={index===i}
@@ -691,7 +678,7 @@ function BubbleDesigner({
               <small>{item.type==='text'? item.text||'输入文字' : '第 '+(index+1)+' 个积木'}</small>
             </button>)}
           </div>
-          {showForm && !container && lookup.trim() && !tools.some(tool=>(!formats || formats.types.includes(tool)) && (labels[tool]+' '+tool).toLowerCase().includes(lookup.trim().toLowerCase())) && <small>没有匹配的组件</small>}
+          {!container && lookup.trim() && !tools.some(tool=>(!formats || formats.types.includes(tool)) && (labels[tool]+' '+tool).toLowerCase().includes(lookup.trim().toLowerCase())) && <small>没有匹配的组件</small>}
           {container ? (
             <>
               <div className='flex items-center gap-1'>
@@ -752,10 +739,10 @@ function BubbleDesigner({
             </>
           ) : (
             <>
-              <b>{showForm?'添加组件':'消息积木'}</b>
+              <b>消息积木</b>
               <div className='block-palette' role='group' aria-label='消息积木'>
                 {tools
-                  .filter((tool) => (!formats || formats.types.includes(tool)) && (!showForm || (labels[tool]+' '+tool).toLowerCase().includes(lookup.trim().toLowerCase())))
+                  .filter((tool) => (!formats || formats.types.includes(tool)) && ((labels[tool]+' '+tool).toLowerCase().includes(lookup.trim().toLowerCase())))
                   .map((tool) => {
                     const Icon = icons[tool];
                     return (
@@ -1037,14 +1024,8 @@ function BubbleDesigner({
               : '拖动排序 · 拖出网格移除 · 双击文字编辑'}
           </div>
         </div>
-        <aside className='inspector' ref={inspector}>
-          <b>气泡 {String(position).padStart(2,'0')}{!showForm && ' · 积木属性'}</b>
-          {showForm && container && !!items?.length && <div className="component-children" role="group" aria-label="选择子组件">
-            <Button variant="outline" aria-pressed={childIndex===undefined} onClick={()=>inspect(i)}>整体设置</Button>
-            {items.map((_,n)=><Button key={n} variant="outline" aria-pressed={childIndex===n} onClick={()=>inspect(i,n)}>
-              {container.type==='buttons'?'按钮':container.type==='select'?'选项':'内容'} {n+1}
-            </Button>)}
-          </div>}
+        <aside className='inspector'>
+          <b>气泡 {String(position).padStart(2,'0')} · 积木属性</b>
           {block ? (
             <section className='message-block' key={i + '-' + block.type}>
               {childIndex !== undefined && (block.type === 'buttons' || block.type === 'select' || block.type === 'markdown') ? (

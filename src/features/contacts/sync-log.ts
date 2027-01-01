@@ -179,7 +179,7 @@ export function captureSync(q: ListScope, source: SyncSource, app?: string, rece
   };
 }
 // Expose categories only. Adapter exceptions may contain credentials or request bodies.
-function failureReason(error: unknown) {
+export function failureReason(error: unknown) {
   const info = error as { status?: number; code?: string; message?: string; name?: string } | undefined;
   const text = [info?.code, info?.name, info?.message].join(' ');
   if (info?.status === 429 || /rate limit|限流/i.test(text)) return '平台限流';
@@ -188,6 +188,8 @@ function failureReason(error: unknown) {
   if (/离线|断开|无法确定账号|ECONN|ENOTFOUND/i.test(text)) return '账号或连接不可用';
   if (/Sequelize/i.test(text)) return '本地存储异常';
   if (/游标|分页|格式异常|ID 无效/.test(text)) return '平台名单格式或分页异常';
+  if (/成员查询失败/.test(text)) return '平台未返回有效的成员列表';
+  if (/通讯录查询失败|列表查询失败/.test(text)) return '平台未返回有效的目录数据';
   return '平台名单查询失败';
 }
 export const failedSync = (q: ListScope, source: SyncSource, app?: string, error?: unknown) =>
