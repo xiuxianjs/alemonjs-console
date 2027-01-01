@@ -1,10 +1,11 @@
+import { ImageSource, inlineFile, inlineImage } from '../InlineImage';
 import { invalidateRoomPreview } from '@/api/viewReads';
 import { Loading } from '@/components/ui/skeleton';
 import { identity, preferences, readMarks, mutedRooms, aliases, pinnedRooms, stars, draftCache, positions } from './roomState';
-import { ReachInfo } from '../Delivery';
+import { ReachInfo, type ChatDraft } from '../Delivery';
 import { lazy, Suspense } from 'preact/compat';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { Info, BellOff, Users, UserRound, Hash, Scissors, Plus, MoreHorizontal, Settings2, BookImage, Pin, Star, AtSign, ListFilter, ArrowLeft, Send, Layers, Search, History, RefreshCw, Smile, Copy, Quote, X, ArrowDown, Image as ImageIcon } from 'lucide-preact';
+import { Info, BellOff, Users, UserRound, Hash, Scissors, Plus, MoreHorizontal, Settings2, BookImage, Pin, Star, AtSign, ListFilter, ArrowLeft, Send, Layers, Search, History, RefreshCw, Smile, ClipboardPaste, Copy, Quote, X, ArrowDown, Image as ImageIcon } from 'lucide-preact';
 import { admin } from '@/api/console';
 import type { Bot, Row } from '@/api/contacts';
 import { Button } from '@/components/ui/button';
@@ -32,7 +33,7 @@ type Props = {
   changePage: (page: number) => void;
   choose: (room: Row) => void;
   back: () => void;
-  compose: () => void;
+  compose: (paste?: boolean, draft?:ChatDraft) => void;
   offline: boolean;
   enabled: boolean;
 };
@@ -725,6 +726,26 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
     else if (stick.current) el.scrollTop = el.scrollHeight;
     previousHeight.current = 0;
   }, [messages,railVisible]);
+  function draftBlocks(): ChatDraft['blocks'] {
+    return [
+      ...(mention ? [{ type: 'mention' as const, userId: mention.id }] : []),
+      ...(image ? [{ type: 'image' as const, image }] : []),
+      ...(text.trim() ? [{ type: 'text' as const, text }] : [])
+    ];
+  }
+  function clearDraft() {
+    setText('');
+    setImage('');
+    tag(undefined);
+    mentionDrafts.delete(roomId);
+  }
+  function openComposer(paste = false, reuseText?:string) {
+    compose(paste, { reuseText, blocks:draftBlocks(), sent:()=>{
+      clearDraft();
+      stick.current = true;
+      refresh(x => x + 1);
+    } });
+  }
   async function send() {
     if (!target || !writable || sending || (!text.trim() && !image)) return;
     if (mention && privateChat) return;
@@ -734,19 +755,12 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
       const result = await admin<{ state: string }>(sessionId, 'social', '', {
         bot: bot.key, op, confirm: true, [privateChat ? 'user' : 'group']: target.id,
         channel: target.scope === 'channel', directSession: target.scope === 'direct',
-        guildId: target.guildId, topic: target.topic, blocks: [
-          ...(mention ? [{ type: 'mention', userId: mention.id }] : []),
-          ...(image ? [{ type: 'image', image }] : []),
-          ...(text.trim() ? [{ type: 'text', text }] : [])
-        ]
+        guildId: target.guildId, topic: target.topic, blocks: draftBlocks()
       });
       inform(pushNotice(result));
       if (['confirmed','pending','scheduled'].includes(result.state)) {
-        setText('');
-        setImage('');
+        clearDraft();
         positions.delete(roomId);setContext('');
-        tag(undefined);
-        mentionDrafts.delete(roomId);
         showSaved(false);
         filterSender('');
         toggleSearch(false);
@@ -789,7 +803,7 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
           </div>}
         </header>
         {metadata && <RoomInfo row={room} title="当前会话详情" close={()=>showMetadata(false)}
-          {...rail} total={total} sending={sending} send={writable && !room.server ? compose : undefined} />}
+          {...rail} total={total} sending={sending} send={writable && !room.server ? openComposer : undefined} />}
         {album && <Dialog title="会话图片" close={() => openAlbum(false)}>
           <p>当前已加载记录中的图片 · {photos.length} 张</p>
           <div className="room-album">
@@ -896,6 +910,7 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
           {visibleMessages.map((event,index) => <QQ9Message key={event.key} event={event} previous={visibleMessages[index-1]}
             openMember={() => selectMember(event)} starred={favorites.has(event.key)} star={() => toggleStar(event.key)}
             inspect={inspect} keyword="" filter={() => { showSaved(false); toggleSearch(true); filterSender(event.sender); }}
+            reuse={writable && !sending && event.text ? ()=>openComposer(true,event.text) : undefined}
             quote={writable && !sending ? () => input(text + (text ? '\n' : '') + '「' + (event.mine ? '我' : event.name) + '：' + event.text.slice(0,140) + '」\n') : undefined}
             copy={() => void (navigator.clipboard?.writeText(event.text) ?? Promise.reject()).then(() => inform('已复制消息'),() => inform('请选中文字手动复制'))} />)}
         </div>
@@ -906,7 +921,7 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
         </div>}
         {writable ? <QQ9Composer mention={privateChat ? undefined : () => { searchMembers(''); pick(true); }}
           ctrlSend={ctrlSend}
-          records={() => browseHistory('全部')} {...{text, setText, send, sending, compose, image, setImage, editor}} /> :
+          records={() => browseHistory('全部')} {...{text, setText, send, sending, compose:openComposer, image, setImage, editor}} /> :
           <p className="p-3 text-sm text-muted-foreground">{offline ? '机器人离线' : room.reach?.blockedReason || '当前会话仅供查看'}</p>}
         {preview && <Dialog title="查看图片" close={() => inspect('')}><div className="chat-preview"><Picture id={preview} /></div></Dialog>}
       </section>
@@ -914,7 +929,7 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
 }
 
  // 复用 ALemonX ChatMessage 和 ChatComposer 的消息布局、输入框及发送操作。
-function QQ9Message({ event, previous, inspect, keyword, filter, quote, copy, openMember, starred, star }: {
+function QQ9Message({ event, previous, inspect, keyword, filter, quote, reuse, copy, openMember, starred, star }: {
   openMember: () => void;
   starred: boolean;
   star: () => void;
@@ -924,6 +939,7 @@ function QQ9Message({ event, previous, inspect, keyword, filter, quote, copy, op
   keyword: string;
   filter: () => void;
   quote?: () => void;
+  reuse?: () => void;
   copy: () => void;
 }) {
   const name = event.mine ? '我' : event.name || event.sender || '匿名成员';
@@ -971,6 +987,7 @@ function QQ9Message({ event, previous, inspect, keyword, filter, quote, copy, op
       {options && <Dialog title={name+' · '+formatTime(event.at)} close={()=>showOptions(false)}>
         <div className="room-options" onClick={()=>showOptions(false)}>
           {event.text && <Button variant="ghost" onClick={copy}>复制消息</Button>}
+          {reuse && <Button variant="ghost" onClick={reuse}>复用文字气泡</Button>}
           {event.text && quote && <Button variant="ghost" onClick={quote}>引用为文字</Button>}
           <Button variant="ghost" onClick={star}>{starred?'取消收藏':'收藏消息'}</Button>
           {event.sender && <Button variant="ghost" onClick={filter}>查看发言记录</Button>}
@@ -989,7 +1006,7 @@ function QQ9Composer({ text, setText, send, sending, compose, image, setImage, e
   setText: (text: string) => void;
   send: () => Promise<void>;
   sending: boolean;
-  compose: () => void;
+  compose: (paste?: boolean) => void;
   image: string;
   setImage: (image: string) => void;
   editor: import('preact').RefObject<HTMLTextAreaElement>;
@@ -1124,7 +1141,8 @@ function QQ9Composer({ text, setText, send, sending, compose, image, setImage, e
           <Button variant="ghost" title="选择窗口或屏幕截图，预览后上传" aria-label="截图" disabled={sending || busy || capturing} onClick={takeSnapshot}><Scissors /></Button>}
         {can('upload') && can('view.assets') && <Button variant="ghost" title="添加图片" aria-label="添加图片" disabled={sending} onClick={() => openUpload(true)}><ImageIcon /></Button>}
         {can('view.assets') && <Button variant="ghost" title="素材库" aria-label="素材库" disabled={sending} onClick={()=>openLibrary(true)}><BookImage /></Button>}
-        <Button variant="ghost" title="气泡设计器" aria-label="气泡设计器" disabled={sending} onClick={compose}><Layers /></Button>
+        <Button variant="ghost" title="气泡设计器" aria-label="气泡设计器" disabled={sending} onClick={()=>compose()}><Layers /></Button>
+        <Button variant="ghost" title="粘贴配置、选择模板或历史消息" aria-label="粘贴配置" disabled={sending} onClick={()=>compose(true)}><ClipboardPaste /></Button>
         <Button variant="ghost" className="ml-auto" aria-label="查看聊天记录" title="查看聊天记录" onClick={records}><History /></Button>
       </div>
       {library && <Dialog title="选择图片素材" close={()=>openLibrary(false)}>
@@ -1134,7 +1152,7 @@ function QQ9Composer({ text, setText, send, sending, compose, image, setImage, e
         {state.assets.length>assetLimit && <Button variant="ghost" onClick={()=>showAssets(n=>n+24)}>更多素材</Button>}
         {!state.assets.length && <p>暂无图片素材</p>}
       </Dialog>}
-      {upload && <Dialog title="添加图片" close={() => openUpload(false)}><Upload choose={id => { setImage(id); openUpload(false); }} /></Dialog>}
+      {upload && <Dialog title="添加图片" close={() => openUpload(false)}><ImageSource assetOnly aria-label="粘贴图片数据" choose={id=>{setImage(id);openUpload(false)}}/><Upload choose={id => { setImage(id); openUpload(false); }} /></Dialog>}
       {emoji && <FacePanel insert={insert} close={() => openEmoji(false)} upload={()=>{openEmoji(false);openUpload(true);}}
         select={id => {setImage(id);openEmoji(false);editor.current?.focus()}} />}
       {image && <div className="chat-attached"><Picture id={image} thumbnail /><Button disabled={sending} variant="ghost" onClick={() => setImage('')} aria-label="移除图片"><X /></Button></div>}
@@ -1146,6 +1164,12 @@ function QQ9Composer({ text, setText, send, sending, compose, image, setImage, e
       </Dialog>}
       <textarea onPaste={e=>{
         if (sending || busy || !can('upload') || !can('view.assets')) return;
+        const raw=e.clipboardData?.getData('text/plain');
+        if (inlineImage(raw)) {
+          e.preventDefault();
+          void inlineFile(raw).then(previewImage).catch(e=>warnCapture(e instanceof Error?e.message:'图片导入失败'));
+          return;
+        }
         const file = e.clipboardData?.files[0];
         if (!file || !file.type.startsWith('image/')) return;
         e.preventDefault();

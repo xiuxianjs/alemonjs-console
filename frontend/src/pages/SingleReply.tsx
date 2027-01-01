@@ -1,3 +1,4 @@
+import { useInlineImages } from './InlineImage';
 import { Copy, ClipboardPaste } from 'lucide-preact';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { admin, type Rule, type EventReply } from '@/api/console';
@@ -77,6 +78,7 @@ type PasteProps = {
 export function PasteReply(props: PasteProps) {
   const { state, sessionId, busy } = useConsole();
   const { open, toggle } = props;
+  const normalize=useInlineImages();
   const [pending, wait] = useState(false);
   const [text, change] = useState('');
   const [error, fail] = useState('');
@@ -108,6 +110,7 @@ export function PasteReply(props: PasteProps) {
       const items = event ? bundle?.responses : bundle?.rules;
       if (!Array.isArray(items) || (event ? 'rules' : 'responses') in bundle) throw Error(event ? '请粘贴事件响应配置。' : '请粘贴指令配置。');
       if (items.length !== 1) throw Error('这里只能粘贴一条配置。');
+      await normalize(bundle);
       const result = await admin<{ item: Rule | EventReply; missing: string[] }>(sessionId, event ? 'events-preview' : 'rules-preview', state.revision, {
         bundle,
         single: true,
@@ -156,7 +159,7 @@ export function PasteReply(props: PasteProps) {
             {props.event
               ? '只替换当前草稿的回复、启用及传递设置，目标仍为「' + state.eventNames[props.event] + '」。'
               : '填入单条指令的回复、别名和权限。保留你已输入的触发词。'}
-            请先核对来源和内容。
+            请先核对来源和内容。Base64 图片会在校验时入库。
           </small>
           <Textarea
             ref={input}

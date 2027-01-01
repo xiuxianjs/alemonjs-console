@@ -1,3 +1,4 @@
+import { ImageSource } from './InlineImage';
 import { ButtonGroup } from '@/components/ui/button-group';
 import { ToggleGroup } from '@/components/ui/toggle-group';
 import { useConfirm } from '@/components/ui/alert-dialog';
@@ -300,6 +301,7 @@ export function Designer({
           </div>
           {adding && (
             <div className='picker'>
+              <ImageSource assetOnly aria-label="粘贴图层图片" choose={asset => add({ ...start, type: 'image', asset, radius: 0, fit: 'contain' })} />
               <Upload choose={asset => add({ ...start, type: 'image', asset, radius: 0, fit: 'contain' })} />
               <Gallery choose={asset => add({ ...start, type: 'image', asset, radius: 0, fit: 'contain' })} />
             </div>

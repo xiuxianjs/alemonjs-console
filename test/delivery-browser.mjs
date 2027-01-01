@@ -26,7 +26,7 @@ try {
     };
     const nav = name => page.locator('nav .links').getByText(name, {exact:true}).click();
     const paste = async data => {
-      if (!(await page.getByLabel('消息配置文本').count())) await button('粘贴消息').click();
+      if (!(await page.getByLabel('消息配置文本').count())) await page.locator('.message-reuse').getByRole('button',{name:/^粘贴(消息|配置)$/}).click();
       await page.getByLabel('消息配置文本').fill(data);
       await button('校验并填入消息').click();
     };
@@ -50,7 +50,7 @@ try {
     await page.setViewportSize({width:1366,height:800});
     await button('单独推送').click();
     const one = page.getByRole('dialog',{name:'发送私信',exact:true});
-    await one.getByRole('button',{name:'粘贴消息',exact:true}).waitFor();
+    await one.getByRole('button',{name:'粘贴配置',exact:true}).waitFor();
     await one.getByRole('button',{name:'关闭',exact:true}).click();
     await button('下一页').click();
     await button('好友推送').click();

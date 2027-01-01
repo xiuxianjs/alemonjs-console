@@ -1,4 +1,5 @@
-import { MessageClipboard } from './MessageClipboard';
+import { inlineImage, useInlineImages } from './InlineImage';
+import { BubbleActions, MessageClipboard } from './MessageClipboard';
 import { MediaEstimate } from './MediaEstimate';
 import { withRows, rowOf, accepts, placeChild, childSlot, type Child, type Slot } from './FormatChoices';
 import {
@@ -48,9 +49,9 @@ import './studio.scss';
 import { ImageFields, ImagePreview, useImageDrafts, type DisplaySize } from './ImageFields';
 import { type MemberSource, MdFields, MdView, mdTools, mdPart } from './Markdown';
 import { Button } from '@/components/ui/button';
-import { useRef, useState, useLayoutEffect } from 'preact/hooks';
+import { useRef, useState, useLayoutEffect, useMemo } from 'preact/hooks';
 import type { Samples } from './CanvasPreview';
-import { useConsole } from './shared';
+import { Dialog, useConsole } from './shared';
 import { Designer, template } from './Designer';
 import type { ReplyBlock, ReplyCanvas } from '@/api/console';
 
@@ -61,6 +62,8 @@ type EditorProps = {
   values: Samples;
   sample: (values: Samples) => void;
   members?: MemberSource;
+  initialPaste?: boolean;
+  reuseText?: string;
   catalog?: boolean;
   workflow?: boolean;
   privateChat?: boolean;
@@ -103,6 +106,7 @@ export function BlockList(props: EditorProps) {
           新增气泡
         </Button>
       </div>
+      <MessageClipboard {...props} />
       {props.formats && props.timer && <div className="push-write">
         <div className="push-shortcuts">
           {quickTools.map(([kind,Icon])=>props.formats?.types.includes(kind) && <Button key={kind} type="button" variant="ghost" size="icon"
@@ -118,7 +122,7 @@ export function BlockList(props: EditorProps) {
           value={blocks[0]?.type==='text'?blocks[0].text:''}
           onInput={e=>setBlocks(e.currentTarget.value?[{type:'text',text:e.currentTarget.value}]:[])}/>}
       </div>}
-      <MessageClipboard {...props} />
+      {quick && blocks.length>0 && <div className="actions"><BubbleActions group={blocks} index={1}/></div>}
       {quick ? null : list.length > 0 ? (
         <ol>
           {list.map((group, index) => (
@@ -148,6 +152,7 @@ export function BlockList(props: EditorProps) {
                   ⠿　气泡 {index + 1}
                 </b>
                 <div className='actions'>
+                  <BubbleActions group={group} index={index+1}/>
                   <ButtonGroup label={'气泡 ' + (index + 1) + ' 发送顺序'}>
                     <Button size='sm' aria-label='上移气泡' disabled={busy || !index} onClick={() => move(index, index - 1)}>
                       ↑
@@ -206,7 +211,7 @@ export function BlockList(props: EditorProps) {
           siblings={list.filter((_, index) => index !== editing)}
           setBlocks={(next) => {
             const updated = list.slice();
-            updated.splice(editing, 1, next);
+            updated.splice(editing, 1, ...splitBubbles(next));
             save(updated);
           }}
           close={() => {seedWith(undefined);open(undefined)}}
@@ -229,13 +234,19 @@ function BubbleDesigner({
   formats,
   privateChat = false,
   timer = false,
-  limit,
-  other,
-  siblings,
+  limit: capacity,
+  other: outside,
+  siblings: originalSiblings,
   close
 }: EditorProps & { position:number; limit: number; siblings: ReplyBlock[][]; other: ReturnType<typeof designBudget>; close: () => void }) {
   const [blocks, set] = useState(initial);
-  type Snapshot = { blocks: ReplyBlock[]; index: number; child?: number; panel: string };
+  const [reuse, openReuse] = useState<'paste'|'template'|'history'>();
+  const [extra, queue] = useState<ReplyBlock[][]>([]);
+  const siblings = [...originalSiblings, ...extra];
+  const other = extra.length ? designBudget(siblings.flat()) : outside;
+  const limit = capacity - extra.flat().length;
+  const combined = useMemo(()=>joinBubbles([blocks,...extra]),[blocks,extra]);
+  type Snapshot = { extra: ReplyBlock[][]; blocks: ReplyBlock[]; index: number; child?: number; panel: string };
   const [past, remember] = useState<Snapshot[]>([]);
   const [future, redo] = useState<Snapshot[]>([]);
   const [panel, showPanel] = useState('layers');
@@ -261,9 +272,9 @@ function BubbleDesigner({
   const showForm = desktop && formMode;
   const [drawing, draw] = useState<{ index: number; canvas: ReplyCanvas; child?: number }>();
   const design = (index: number, canvas: ReplyCanvas, child?: number) => draw({ index, canvas, child });
-  const guard = useChanged(blocks);
+  const guard = useChanged(combined);
   const dismiss = guard(close);
-  const snapshot = (): Snapshot => ({ blocks, index: i, child: childIndex, panel });
+  const snapshot = (): Snapshot => ({ extra, blocks, index: i, child: childIndex, panel });
   function setBlocks(next: ReplyBlock[]) {
     remember([...past.slice(-39), snapshot()]);
     redo([]);
@@ -275,6 +286,7 @@ function BubbleDesigner({
     if (!next) return;
     remember(back ? past.slice(0, -1) : [...past, snapshot()]);
     redo(back ? [...future, snapshot()] : future.slice(0, -1));
+    queue(next.extra);
     set(next.blocks);
     inspect(next.index, next.child, next.blocks, next.panel);
   }
@@ -318,6 +330,7 @@ function BubbleDesigner({
   const [dragging, drag] = useState<Source>();
   const [over, hover] = useState<Target>();
   const moving = typeof dragging === 'number' || (typeof dragging === 'object' && !!dragging.from);
+  const normalize=useInlineImages();
   const { save, busy, can } = useConsole();
   const ask = useConfirm();
   const i = Math.min(selected, blocks.length - 1);
@@ -397,8 +410,11 @@ function BubbleDesigner({
     drag(undefined);
     hover(undefined);
   }
-  async function paste(file: File, at?: number | Slot) {
-    if (formats && formats.image !== 'native') return;
+  async function paste(file: File | string, at?: number | Slot) {
+    if (formats && formats.image !== 'native') {
+      await ask({title:'无法插入图片', description:'当前平台不支持本地图片，请使用 HTTPS 链接。'});
+      return;
+    }
     const replaceSelected = at === undefined && !!selectedImage;
     const target =
       at ??
@@ -410,16 +426,23 @@ function BubbleDesigner({
       return;
     }
     if (busy || !can('upload')) return;
-    if (file.size > 5242880 || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type)) {
-      await ask({ title: '无法插入图片', description: '图片须为 5 MB 以内的 PNG、JPEG、GIF 或 WebP。' });
-      return;
+    const image = {type:'image' as const, image:''};
+    if (typeof file==='string') {
+      image.image=file;
+      try { await normalize([image]); }
+      catch(e) { await ask({title:'无法插入图片',description:e instanceof Error?e.message:'图片导入失败'}); return; }
+    } else {
+      if (file.size > 5242880 || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type)) {
+        await ask({ title: '无法插入图片', description: '图片须为 5 MB 以内的 PNG、JPEG、GIF 或 WebP。' });
+        return;
+      }
+      const result = await save('upload', file);
+      if (!result?.uploaded) return;
+      image.image=result.uploaded;
     }
-    const result = await save('upload', file);
-    if (!result?.uploaded) return;
-    const image = { type: 'image' as const, image: result.uploaded };
     if (replaceSelected) updateImage(i, childIndex, image);
     else if (typeof target === 'number') insert(image, target);
-    else nest({ container: 'markdown', part: { kind: 'image', url: result.uploaded } }, target);
+    else nest({ container: 'markdown', part: { kind: 'image', url: image.image } }, target);
   }
   function remove(index: number) {
     const next = blocks.filter((_, j) => j !== index);
@@ -578,6 +601,9 @@ function BubbleDesigner({
           </small>
         </div>
         <div className='actions'>
+          <Button disabled={busy} title="粘贴配置、复制气泡、收藏与历史消息" onClick={()=>openReuse('paste')}>粘贴配置</Button>
+          {desktop && <Button disabled={busy} onClick={()=>openReuse('template')}>选择模板</Button>}
+          {desktop && can('push.history') && <Button disabled={busy} onClick={()=>openReuse('history')}>历史消息</Button>}
           <ButtonGroup label='编辑历史'>
             <Button disabled={busy || !past.length} onClick={() => restore(true)}>
               撤销
@@ -602,7 +628,7 @@ function BubbleDesigner({
             variant='default'
             disabled={busy || !blocks.length || blocks.some(invalid)}
             onClick={() => {
-              apply(blocks);
+              apply(combined);
               close();
             }}
           >
@@ -610,6 +636,22 @@ function BubbleDesigner({
           </Button>
         </div>
       </header>
+      {reuse && <Dialog title="复用气泡" close={()=>openReuse(undefined)}>
+        <div className="stack">
+          <small>只编辑当前气泡。导入多个气泡时，其余气泡按顺序插入到它后面，点击「应用气泡」后生效。</small>
+          {!blank && <div className="actions"><BubbleActions index={position} group={blocks}/></div>}
+          <MessageClipboard designer initialPaste={reuse==='paste'} initialLibrary={reuse==='paste'?undefined:reuse} values={values} timer={timer} privateChat={privateChat} formats={formats}
+            blocks={blank && !extra.length ? [] : combined} limit={capacity} other={outside}
+            setBlocks={next=>{
+              const [first,...rest] = splitBubbles(next);
+              setBlocks(first);
+              queue(rest);
+              inspect(0,undefined,first);
+              openReuse(undefined);
+            }}/>
+        </div>
+      </Dialog>}
+      {!!extra.length && <div className="reuse-queued">应用后将在当前气泡后插入 {extra.length} 个气泡，可撤销或返回列表继续编辑。</div>}
       <div className='studio-panels'>
         <ToggleGroup
           label='气泡面板'
@@ -626,6 +668,13 @@ function BubbleDesigner({
         className='workspace format-editor'
         data-panel={panel}
         onPaste={(e) => {
+          if (e.defaultPrevented || drawing || preview) return;
+          const raw=e.clipboardData?.getData('text/plain');
+          if (inlineImage(raw) && !(e.target as Element).closest('input,textarea,[contenteditable]')) {
+            e.preventDefault();
+            void paste(raw);
+            return;
+          }
           const file = e.clipboardData?.files[0];
           if (file && can('upload') && !drawing && !preview) {
             e.preventDefault();

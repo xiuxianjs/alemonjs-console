@@ -2,7 +2,8 @@ import { Loading } from '@/components/ui/skeleton';
 import {List} from './Client';
 import Social from './Social';
 import { Dialog } from './shared';
-import { MessageClipboard } from './MessageClipboard';
+import { splitBubbles } from '@/contracts/bubbles';
+import { BubbleActions, MessageClipboard } from './MessageClipboard';
 import { Allowed } from './shared';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { admin, AdminError } from '@/api/console';
@@ -322,11 +323,13 @@ export default function PushHistory({ back, destination }: { back: () => void; d
             <h3 className='mt-4'>消息内容</h3>
             {r.message ? <div className='my-2 rounded-lg bg-muted p-3'>
               <MessageClipboard readOnly blocks={r.message} />
-              {r.message.map((block, n) => <div key={n} className='whitespace-pre-wrap break-all'>
-                {!!n && block.newBubble && <hr className='my-2' />}
+              {splitBubbles(r.message).map((group,index)=><section key={index}>
+                <div className="actions flex-wrap my-2"><small>气泡 {index+1}</small><BubbleActions group={group} index={index+1}/></div>
+                {group.map((block, n) => <div key={n} className='whitespace-pre-wrap break-all'>
                 {summary(block)}
                 {(block.type === 'image' || block.type === 'canvas') && <div className='max-w-sm'><ImagePreview image={block} values={{}} /></div>}
-              </div>)}
+                </div>)}
+              </section>)}
               {r.message.some(b => b.type !== 'text') && <details><summary>完整消息配置</summary><pre className='whitespace-pre-wrap break-all'>{JSON.stringify(r.message, null, 2)}</pre></details>}
             </div> : <p>此记录仅保留消息类型，正文已清除。</p>}
             <h3 className='mt-4'>发送对象</h3>

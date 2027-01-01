@@ -14,6 +14,9 @@ import { problem } from './FormatFields';
 import type { Samples } from './CanvasPreview';
 
 type Props = {
+  initialPaste?: boolean;
+  reuseText?: string;
+  initialBlocks?: ReplyBlock[];
   bot: { Platform: string; BotId: string };
   target: { id: string; name: string; destination?: import('alemonjs').SocialDestination };
   privateChat: boolean;
@@ -27,12 +30,12 @@ type Props = {
   batch?: { id: string; name: string }[];
   send: (blocks: ReplyBlock[], route?: Record<string, unknown>) => Promise<void>;
 };
-export default function DirectMessage({ audience, batch, direct, bot, target, privateChat, members, busy, message, denied, close, send }: Props) {
+export default function DirectMessage({ reuseText, initialPaste, initialBlocks, audience, batch, direct, bot, target, privateChat, members, busy, message, denied, close, send }: Props) {
   const context = useConsole();
   const [recipientQuery, setRecipientQuery] = useState('');
   const term = recipientQuery.trim().toLowerCase();
   const matches = batch?.filter(row => row.name.toLowerCase().includes(term) || row.id.includes(term)) ?? [];
-  const [blocks, set] = useState<ReplyBlock[]>([]);
+  const [blocks, set] = useState<ReplyBlock[]>(initialBlocks ?? []);
   const variables = [
     { key: 'platform', title: '平台', example: bot.Platform },
     { key: 'bot.id', title: '机器人 ID', example: bot.BotId },
@@ -213,7 +216,7 @@ export default function DirectMessage({ audience, batch, direct, bot, target, pr
                       .filter(Boolean)
                       .join(' · ')}
                   </small>
-                  <BlockList
+                  <BlockList reuseText={reuseText} initialPaste={initialPaste}
                     formats={formats}
                     members={members}
                     values={values}

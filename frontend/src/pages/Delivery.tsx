@@ -1,7 +1,7 @@
 import { useState, useLayoutEffect } from 'preact/hooks';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
-import { admin, AdminError } from '@/api/console';
+import { admin, AdminError, type ReplyBlock } from '@/api/console';
 import { type Row, type Bot, type Snapshot } from '@/api/contacts';
 import { useConsole } from './shared';
 import { useConfirm } from '@/components/ui/alert-dialog';
@@ -12,6 +12,7 @@ import DirectMessage from './DirectMessage';
 function blocked(row: Row) {
   return !!row.reach?.blockedReason;
 }
+export type ChatDraft = { reuseText?:string; blocks: ReplyBlock[]; sent: () => void };
 export function ReachStatus({ row, privateChat }: { row: Row; privateChat: boolean }) {
   if (row.server) return <small>请选择子频道</small>;
   const info = row.reach;
@@ -64,6 +65,7 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
   const recent = kind === 'recent';
 
   const { sessionId, can } = useConsole();
+  const [composer, startComposer] = useState<{paste:boolean; draft?:ChatDraft}>();
   const [target, edit] = useState<Row>();
   const [denied, deny] = useState('');
   const [manual, typeId] = useState('');
@@ -279,7 +281,7 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
   const dialogs = (
     <>
       {target && bot && (
-        <DirectMessage
+        <DirectMessage initialPaste={recent && composer?.paste} reuseText={recent ? composer?.draft?.reuseText : undefined} initialBlocks={recent ? composer?.draft?.blocks : undefined}
           bot={bot}
           target={target}
           members={kind === 'groups' && !audience && !batch && can('view.groups') && bot.features.includes('members') &&
@@ -300,6 +302,7 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
           close={() => {
             if (!busy) {
               deny('');
+              startComposer(undefined);
               edit(undefined);
               notify('');
             }
@@ -375,6 +378,10 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
                 ...route
               });
               edit(undefined);
+              if (recent && composer) {
+                if (['confirmed','pending','scheduled'].includes(r.state)) composer.draft?.sent();
+                startComposer(undefined);
+              }
               if (batch || selected.some(x => x.id === target.id)) choose([]);
               notify(pushNotice(r) + ' · ' + (batch ? batch.length + ' 个目标' : target.name));
             } catch (e) {
@@ -408,7 +415,8 @@ export function useDelivery({ bot, kind, data, pageRows, query, busy, wait, mess
       )}
     </>
   );
-  function sendRecent(row: Row) {
+  function sendRecent(row: Row, paste = false, draft?:ChatDraft) {
+    startComposer({paste,draft});
     notify('');
     setDirect(true);
     setBatch(undefined);

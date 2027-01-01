@@ -1,3 +1,4 @@
+import { ImageSource } from './InlineImage';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ToggleGroup } from '@/components/ui/toggle-group';
@@ -127,11 +128,7 @@ export function ImageFields({
         <>
           <label>
             在线图片地址
-            <Input
-              value={/^[a-f0-9]{64}\./.test(image.image) ? '' : image.image}
-              placeholder='https://…'
-              onInput={(e) => choose(e.currentTarget.value.trim())}
-            />
+            <ImageSource source={image.image} choose={choose} urlOnly={urlOnly} />
           </label>
           {!urlOnly && <Upload choose={choose} />}
           {!urlOnly && <Gallery selected={image.image} choose={choose} />}

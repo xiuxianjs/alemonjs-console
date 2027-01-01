@@ -28,7 +28,11 @@ try {
     await page.getByLabel('用户 ID',{exact:true}).fill('70001');
     await click('按 ID 发送');
     const modal = page.getByRole('dialog',{name:'发送私信',exact:true});
-    await click('粘贴消息');
+    assert.equal(await modal.getByRole('button',{name:'历史消息',exact:true}).count(),0);
+    await click('粘贴配置');
+    await page.getByLabel('消息配置文本').fill('base64://AAAA');
+    await click('校验并填入消息');
+    await modal.getByText(/当前账号没有上传素材权限/).waitFor();
     const blocks=[{type:'text',text:'权限撤销测试'}];
     await page.getByLabel('消息配置文本').fill(JSON.stringify({type:'alemonjs.message',version:1,blocks}));
     await click('校验并填入消息');

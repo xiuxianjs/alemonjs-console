@@ -283,7 +283,7 @@ export default function Recent({ allow, initial }: { initial?: {key:string;room:
       {directory && (room && chatAccess && data ?
         <ChatShell key={JSON.stringify([sessionId,key])}
           {...directory} room={room} rail={rail} choose={enter} back={leave}
-          compose={()=>delivery.sendRecent(room)} />
+          compose={(paste,draft)=>delivery.sendRecent(room,paste,draft)} />
         : <div className="qq-live-shell" data-rail="true">
           <RoomList key={key} {...directory} {...rail} sending={busy} switchRoom={enter}/>
           <section className="qq-welcome">

@@ -1,3 +1,4 @@
+import { useInlineImages } from './InlineImage';
 import { Allowed } from './shared';
 import { useId, useState } from 'preact/hooks';
 import { Download, Upload } from 'lucide-preact';
@@ -92,6 +93,7 @@ function TransferDialog({
   events?: Row[];
 }) {
   const { state, save, sessionId, busy } = useConsole();
+  const normalize=useInlineImages();
   const rows = events ?? state.rules;
   const ask = useConfirm();
   const [chosen, select] = useState(() => new Set(visible.map((r) => r.trigger)));
@@ -130,6 +132,7 @@ function TransferDialog({
       } catch {
         throw Error('无法读取文件，请选择有效的 JSON 文件');
       }
+      await normalize(bundle);
       const revision = state.revision;
       const entries: Entry[] = events
         ? (await admin<EventEntry[]>(sessionId, 'events-preview', revision, { bundle })).map((r) => ({
@@ -234,7 +237,7 @@ function TransferDialog({
               {events ? '事件响应文件' : '指令文件'}
               <Input type='file' accept='.json,application/json' aria-describedby={fileHint} onChange={(e) => read(e.currentTarget)} />
             </label>
-            <small id={fileHint}>选择控制台导出的 JSON 文件，最多 32 MiB。只导入可信来源，启用的{events ? '事件响应' : '指令'}会立即生效。</small>
+            <small id={fileHint}>选择控制台导出的 JSON 文件，最多 32 MiB。Base64 图片会在预览时入库。只导入可信来源，启用的{events ? '事件响应' : '指令'}会立即生效。</small>
             {preview && (
               <>
                 <div className='row' role='status'>

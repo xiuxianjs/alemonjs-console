@@ -1,3 +1,4 @@
+import { ImageSource } from './InlineImage';
 import { useViewPreference } from './viewPreference';
 import { CopyReply, PasteReply, draftImport, DraftBackup } from './SingleReply';
 import { GroupDiagnosis } from './GroupDiagnosis';
@@ -25,7 +26,7 @@ import type { Samples } from './CanvasPreview';
 import { CommandTransfer } from './CommandTransfer';
 import { BlockList } from './BlockList';
 
-import { useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import type { Rule, ReplyBlock } from '@/api/console';
 import { Dialog, Gallery, Upload, useConsole } from './shared';
 
@@ -87,13 +88,15 @@ function Editor({ index, close }: { index: number; close: () => void }) {
   };
   const values = { ...defaults, ...overrides };
   const updateSamples = (v: Samples) => sample(Object.fromEntries(Object.entries(v).filter(([key, value]) => defaults[key] !== value)));
-  const legacy: ReplyBlock[] = [];
-  if (rule.text || rule.automatic)
-    legacy.push({ type: 'text', text: [rule.text, rule.automatic ? '{{help.commands}}' : ''].filter(Boolean).join('\n') });
-  if (rule.image) legacy.push({ type: 'image', image: rule.image });
+  const legacy = useMemo(() => {
+    const items: ReplyBlock[] = [];
+    if (rule.text || rule.automatic)
+      items.push({ type: 'text', text: [rule.text, rule.automatic ? '{{help.commands}}' : ''].filter(Boolean).join('\n') });
+    if (rule.image) items.push({ type: 'image', image: rule.image });
+    return items;
+  }, [rule.text, rule.automatic, rule.image]);
   const blocks = rule.blocks ?? legacy;
   const setBlocks = (blocks: ReplyBlock[]) => patch({ blocks, text: '', image: '', automatic: false });
-  const local = /^[a-f0-9]{64}\./.test(rule.image);
   const guard = useChanged([rule, aliases]);
 
   const editor = (
@@ -150,12 +153,7 @@ function Editor({ index, close }: { index: number; close: () => void }) {
               )}
               <Field label='在线图片地址'>
                 {(control) => (
-                  <Input
-                    {...control}
-                    value={local ? '' : rule.image}
-                    placeholder='https://… 或从下方选择素材'
-                    onInput={(e) => patch({ image: e.currentTarget.value.trim() })}
-                  />
+                  <ImageSource {...control} source={rule.image} choose={image=>patch({image})} />
                 )}
               </Field>
               <div className='actions'>

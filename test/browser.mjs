@@ -692,8 +692,16 @@ async function verify(page, password, screenshot, entryUrl) {
   assert.deepEqual(Object.keys(copied).sort(),['blocks','type','version']);
   assert.equal(copied.type,'alemonjs.message');
   assert.equal(copied.blocks[0].text,'定时发送示例');
-  assert.equal(await mail.getByText('粘贴消息',{exact:true}).count(),0);
+  assert.equal(await mail.getByText(/^粘贴(消息|配置)$/).count(),0);
   await text('收起',mail).click();
+  await mail.getByRole('button',{name:'复制气泡 1'}).click();
+  const manualCopy=page.getByRole('dialog',{name:'复制气泡配置'});
+  assert.equal(JSON.parse(await manualCopy.getByLabel('气泡配置文本').inputValue()).blocks[0].text,'定时发送示例');
+  await manualCopy.getByRole('button',{name:'关闭',exact:true}).click();
+  await mail.getByRole('button',{name:'收藏气泡 1'}).click();
+  await page.getByLabel('模板名称').fill('定时记录收藏');
+  await page.getByRole('button',{name:'保存模板'}).click();
+  await mail.getByText('已收藏「定时记录收藏」').waitFor();
   await mail.getByLabel('搜索发送对象').fill('-992');
   assert.equal(await mail.getByText(/群聊 · -991/).count(), 0);
   await mail.getByLabel('搜索发送对象').fill('');
@@ -888,8 +896,38 @@ async function verify(page, password, screenshot, entryUrl) {
   const composer = page.getByLabel('消息内容',{exact:true});
   const side = page.getByRole('complementary',{name:'当前页会话'});
   const filterChats = side.getByRole('searchbox');
+  await composer.evaluate(el=>{
+    const data=new DataTransfer();
+    const canvas=document.createElement('canvas');
+    data.setData('text/plain',canvas.toDataURL('image/png'));
+    el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
+  });
+  await page.getByRole('button',{name:'上传并附加'}).click();
+  await page.locator('.chat-attached img').evaluate(img=>img.decode());
+  await page.locator('.chat-attached [aria-label="移除图片"]').click();
+  assert.equal(await composer.inputValue(),'');
+  await text('网页关闭期间收到的群消息').click({button:'right'});
+  await page.getByRole('button',{name:'复用文字气泡'}).click();
+  const chatHistory=page.getByRole('dialog',{name:'发送群消息',exact:true});
+  const fromChat=JSON.parse(await chatHistory.getByLabel('消息配置文本').inputValue());
+  assert.deepEqual(fromChat.blocks,[{type:'text',text:'网页关闭期间收到的群消息'}]);
+  await chatHistory.getByRole('button',{name:'关闭',exact:true}).click();
   await composer.fill('保留草稿 🙂');
   await page.setViewportSize({width:390,height:790});
+  await page.locator('.chat-editor [aria-label="粘贴配置"]').click();
+  const reuseChat=page.getByRole('dialog',{name:'发送群消息',exact:true});
+  assert.equal(await reuseChat.getByLabel('推送正文').inputValue(),'保留草稿 🙂');
+  await reuseChat.getByRole('button',{name:'选择模板'}).click();
+  await page.getByRole('button',{name:'使用全部 · 1 个气泡'}).click();
+  await reuseChat.locator('.reuse-preview').getByText('定时发送示例').waitFor();
+  await reuseChat.getByRole('button',{name:'查看配置文本'}).click();
+  await reuseChat.getByLabel('消息配置文本').fill(JSON.stringify([{type:'text',text:'追加草稿'}]));
+  await reuseChat.getByRole('button',{name:'追加气泡'}).click();
+  await reuseChat.getByRole('button',{name:'复制气泡 2'}).waitFor();
+  assert.ok(await reuseChat.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await reuseChat.getByRole('button',{name:'关闭',exact:true}).click();
+  await page.getByRole('button',{name:'放弃修改'}).click();
+  assert.equal(await composer.inputValue(),'保留草稿 🙂');
   // Simulate a keyboard that pans the visual viewport without resizing the page.
   const checkComposer = async () => {
     await page.waitForFunction(() => {

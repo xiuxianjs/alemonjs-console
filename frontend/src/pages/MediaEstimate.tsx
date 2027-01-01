@@ -42,6 +42,11 @@ export function MediaEstimate({ blocks, platform }: { blocks: ReplyBlock[]; plat
     admin<Info>(sessionId, 'social', '', { op: 'mediaInfo', platform, uploads, bot, refresh: discover }).then(
       (data) => {
         if (!active) return;
+        if (!Array.isArray(data?.accounts) || data.accounts.some(account => !account?.key || account.id == null)) {
+          setAccounts([]);
+          setFailed(true);
+          return;
+        }
         setAccounts(data.accounts);
         if (bot && !data.accounts.some((account) => account.key === bot)) select('');
         setInfo(data);
