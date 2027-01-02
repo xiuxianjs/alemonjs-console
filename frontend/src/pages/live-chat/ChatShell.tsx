@@ -1,3 +1,4 @@
+import { MessageBody } from './MessageBody';
 import type { ChatSection } from '../GroupExtras';
 import { OpenById } from './OpenById';
 import { storeLocal, hasDraft, type StoredDraft, lookupDraft, putDraft, remoteRooms, mentionDrafts, saveFlags, activityEvent } from './roomState';
@@ -47,7 +48,7 @@ function receiptLabel(receipt: DeliveryReceipt) {
   const progress = receipt.total > 1 ? ' ' + receipt.confirmed + '/' + receipt.total : '';
   return labels[receipt.state] + progress;
 }
-export type Message = { platformId?:string;multi?:boolean;multiple?:boolean;replyKey?:string;replyTo?:string;edited?:boolean;recalled?:boolean; delivery?: DeliveryReceipt; plugin?: string; avatar?: string; media?: Attachment[]; key: string; at: number; name: string; sender: string; text: string; mine: boolean };
+export type Message = { buttonGroups?: {offset:number;rows:string[][]}[]; platformId?:string;multi?:boolean;multiple?:boolean;replyKey?:string;replyTo?:string;edited?:boolean;recalled?:boolean; delivery?: DeliveryReceipt; plugin?: string; avatar?: string; media?: Attachment[]; key: string; at: number; name: string; sender: string; text: string; mine: boolean };
 type HistoryPage = { items: Message[]; more: boolean };
 type Props = {
   rail: RailControls;
@@ -188,6 +189,46 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
   query,find,roomFilter,setRoomFilter,categories,expandCategories,direct,loading,updated,partial,refreshRows,openArchive,closeTemporary}:RailProps) {
   const {sessionId,can} = useConsole();
   const [menu,openMenu]=useState<Row>();
+  const popup = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLElement>();
+  function showActions(row:Row, element:HTMLElement) {
+    const button = element.closest('.qq-room-entry')?.querySelector<HTMLButtonElement>('.qq-row-shortcuts button');
+    if (!button) return;
+    trigger.current = button;
+    openMenu(menu === row ? undefined : row);
+  }
+  useLayoutEffect(()=>{
+    if (!menu || !popup.current || !trigger.current) return;
+    const panel = popup.current;
+    const anchor = trigger.current;
+    const rect = anchor.getBoundingClientRect();
+    panel.style.left = Math.max(6,Math.min(rect.right-panel.offsetWidth,innerWidth-panel.offsetWidth-6))+'px';
+    panel.style.top = (rect.bottom+panel.offsetHeight+8 <= innerHeight ? rect.bottom+4 : Math.max(6,rect.top-panel.offsetHeight-4))+'px';
+    const outside = (e:Event)=>{
+      if (e.target instanceof Node && !panel.contains(e.target) && !anchor.contains(e.target)) openMenu(undefined);
+    };
+    const key = (e:KeyboardEvent)=>{
+      if(e.key==='Escape'){
+        e.preventDefault();
+        openMenu(undefined);
+        anchor.focus({preventScroll:true});
+      }
+    };
+    panel.querySelector('button')?.focus({preventScroll:true});
+    document.addEventListener('pointerdown',outside,true);
+    document.addEventListener('focusin',outside,true);
+    document.addEventListener('scroll',outside,true);
+    document.addEventListener('keydown',key);
+    window.addEventListener('resize',outside);
+    return ()=>{
+      document.removeEventListener('pointerdown',outside,true);
+      document.removeEventListener('focusin',outside,true);
+      document.removeEventListener('scroll',outside,true);
+      document.removeEventListener('keydown',key);
+      window.removeEventListener('resize',outside);
+    };
+  },[menu]);
+
   const hold=useRef(0);
   const held=useRef(false);
   const cancelHold=()=>window.clearTimeout(hold.current);
@@ -402,10 +443,10 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
             return (
               <div key={id} className="qq-room-entry" data-current={selected === id}>
               <button className="chat-room" aria-pressed={selected === id} disabled={sending}
-                onContextMenu={e=>{e.preventDefault();cancelHold();openMenu(row);}}
+                onContextMenu={e=>{e.preventDefault();cancelHold();showActions(row,e.currentTarget);}}
                 onPointerDown={e=>{
                   held.current=false;
-                  if(e.pointerType==='touch') hold.current=window.setTimeout(()=>{held.current=true;openMenu(row);},500);
+                  if(e.pointerType==='touch') { const target=e.currentTarget; hold.current=window.setTimeout(()=>{held.current=true;showActions(row,target);},500); }
                 }}
                 onPointerMove={cancelHold} onPointerCancel={cancelHold} onPointerUp={cancelHold}
                 onClick={()=>{if(!held.current) activate(row);held.current=false;}} title={name+" · "+scopeName(row)+" · "+row.id}>
@@ -424,14 +465,14 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
                   <span className="flex min-w-0 items-center gap-1">
                     <small className="truncate" title={summary}>{row.draft ? <span className="text-destructive">[草稿] {row.draft}</span> :
                       preview}</small>
-                    {row.changed && !!row.preview?.mentions && <small className="text-destructive">@我 {row.preview.mentions}</small>}
+                    {row.changed && !!row.preview?.mentions && <small className="chat-mention text-destructive" title={String(row.preview.mentions)+' 次提及'}>@我</small>}
                     {row.muted && <BellOff size={13} aria-label="消息免打扰" />}
                     {row.changed && !row.muted && <small aria-label="有新消息" className="ml-auto shrink-0 rounded-full bg-primary px-1.5 text-primary-foreground">{row.preview?.unread || 1}</small>}
                   </span>
                 </span>
               </button>
               <div className="qq-row-shortcuts">
-                <button aria-label={'更多操作 · '+name} title="更多操作" onClick={()=>openMenu(row)}><MoreHorizontal size={16}/></button>
+                <button aria-label={'更多操作 · '+name} title="更多操作" aria-expanded={menu===row} onClick={e=>showActions(row,e.currentTarget)}><MoreHorizontal size={16}/></button>
               </div>
               </div>
             );
@@ -460,8 +501,7 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
           <div className="flex flex-wrap gap-1">{Object.entries<Record<string, boolean>>({隐藏:{hidden:true},恢复:{hidden:false},免打扰:{muted:true},恢复提醒:{muted:false},置顶:{pinned:true},取消置顶:{pinned:false}}).map(([label,patch])=>
             <Button variant="ghost" disabled={editing||!selectedRows.length} onClick={()=>arrange(patch)}>{label}</Button>)}</div>
         </Dialog>}
-        {menu && <Dialog title={menu.name || menu.id} close={()=>openMenu(undefined)}>
-          <div className="room-options">
+        {menu && <div ref={popup} className="room-action-popup" role="group" aria-label="会话操作">
             {menu.temporary && <Button variant="ghost" onClick={()=>{openMenu(undefined);closeTemporary?.(menu);}}>关闭临时会话</Button>}
             {!menu.temporary && ([['置顶会话','取消置顶',pinnedRooms],['消息免打扰','恢复消息提醒',mutedRooms]] as const).map(([label,undo,set])=>{
               const key=JSON.stringify([sessionId,bot.key,identity(menu)]);
@@ -482,7 +522,7 @@ export function RoomList({syncFlags,hiddenThread,room,bot,rows,previews,page,tot
             <Button variant="ghost" aria-label={'会话详情 · '+menu.name} onClick={()=>{inspectRow(menu);openMenu(undefined);}}>会话详情</Button>
             {canSend(menu) && <Button aria-label={'发送消息 · '+menu.name} disabled={sending} onClick={()=>{openMenu(undefined);direct(menu);}}>快捷发送</Button>}
           </div>
-        </Dialog>}
+        }
         {info && <RoomInfo row={info} title="会话详情" close={()=>inspectRow(undefined)}
           {...{updated,total,partial,sending}} send={canSend(info) ? ()=>direct(info) : undefined} />}
       </aside>
@@ -1051,8 +1091,8 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
     tag(undefined);
     mentionDrafts.delete(roomId);
   }
-  function openComposer(paste = false, reuseText?:string) {
-    compose(paste, { reuseText, blocks:draftBlocks(), sent:()=>{
+  function openComposer(paste = false, reuseText?:string, library?:ChatDraft['library']) {
+    compose(paste, { library, reuseText, blocks:draftBlocks(), sent:()=>{
       clearDraft();
       if(enabled && !room.temporary) void putDraft(sessionId,bot,room,{text:''});
       stick.current = true;
@@ -1241,7 +1281,7 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
               }}>打开私聊</Button>}
           </div>
         </Dialog>}
-        {memberPicker && <Dialog title="提及成员" close={() => pick(false)}>
+        {memberPicker && <ToolPanel title="提及成员" close={() => pick(false)}>
           <label className="chat-search"><Search size={16}/>
             <input aria-label="筛选发言成员" type="search" placeholder="搜索群成员或近期发言人" value={memberQuery} onInput={e => searchMembers(e.currentTarget.value)}/>
           </label>
@@ -1251,7 +1291,7 @@ function Conversation({ rail, room, bot, rows, total, choose, back, compose, off
             </button>)}
             {!members.length && <p>没有匹配成员</p>}
           </div>
-        </Dialog>}
+        </ToolPanel>}
         {savedOnly && <div className="chat-filter-tag"><Star size={15}/>本会话收藏 · {visibleMessages.length}
           <Button variant="ghost" onClick={() => { showSaved(false); stick.current = true; refresh(x=>x+1); }}>回到最新消息</Button>
         </div>}
@@ -1393,7 +1433,7 @@ function QQ9Message({ jump,extra, virtual, control, event, previous, inspect, ke
   const continuation=!!previous && !!event.sender && previous.sender===event.sender && previous.mine===event.mine && previous.plugin===event.plugin &&
     day(previous.at)===day(event.at) && event.at-previous.at<90000;
   const split = !previous || day(event.at) !== day(previous.at) || event.at - previous.at >= 300000;
-  const pos = keyword ? event.text.toLowerCase().indexOf(keyword.toLowerCase()) : -1;
+
   return (
     <>
       {split && <time className="chat-separator">{formatTime(event.at)}</time>}
@@ -1423,7 +1463,7 @@ function QQ9Message({ jump,extra, virtual, control, event, previous, inspect, ke
           <div className="chat-bubble">
             {(event.replyKey||event.replyTo) && !event.recalled && <button className="block text-xs underline" onClick={jump}>查看引用原文</button>}
             {event.edited && <small>已编辑</small>}
-            {event.text && <div>{pos < 0 ? event.text : <>{event.text.slice(0,pos)}<mark>{event.text.slice(pos,pos+keyword.length)}</mark>{event.text.slice(pos+keyword.length)}</>}</div>}
+            {event.text && <div><MessageBody event={event} keyword={keyword}/></div>}
             {event.media?.map((file, i) => {
               const source = file.asset || file.url;
               return source ? <button key={i} className="chat-photo" aria-label="查看原图" onClick={() => inspect(source)}>
@@ -1457,6 +1497,41 @@ function QQ9Message({ jump,extra, virtual, control, event, previous, inspect, ke
   );
 }
 
+function ToolPanel({title, close, children}: {title:string; close:()=>void; children:import('preact').ComponentChildren}) {
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    const node = panel.current!;
+    const toolbar = node.closest('.qq-live-shell')?.querySelector('.chat-tools') ?? node.parentElement!;
+    const label = title==='复用消息' ? '粘贴配置' : title;
+    const anchor = toolbar.querySelector('button[aria-label="'+label+'"]') || toolbar;
+    const place = () => {
+      const rect = anchor.getBoundingClientRect();
+      node.style.left = Math.max(8,Math.min(rect.left,window.innerWidth-node.offsetWidth-8))+'px';
+      node.style.bottom = window.innerHeight-rect.top+6+'px';
+      node.style.maxHeight = Math.max(100,rect.top-14)+'px';
+    };
+    const outside = (e:PointerEvent) => {
+      if (e.target instanceof Node && !node.contains(e.target) && !anchor.contains(e.target)) close();
+    };
+    const key = (e:KeyboardEvent) => {
+      if (e.key==='Escape' && !document.querySelector('dialog[open]')) {close(); (anchor as HTMLElement).focus();}
+    };
+    place();
+    window.addEventListener('resize',place);
+    document.addEventListener('pointerdown',outside);
+    document.addEventListener('keydown',key);
+    return ()=>{
+      window.removeEventListener('resize',place);
+      document.removeEventListener('pointerdown',outside);
+      document.removeEventListener('keydown',key);
+    };
+  },[]);
+  return <div className="chat-tool-popup" data-tool={title} role="dialog" aria-label={title} ref={panel}>
+    <div className="flex items-center justify-between"><b>{title}</b><Button variant="ghost" aria-label="关闭" onClick={close}><X/></Button></div>
+    {children}
+  </div>;
+}
+
 function QQ9Composer({ text, setText, send, sending, compose, image, setImage, editor, mention, records, ctrlSend }: {
   ctrlSend: boolean;
   mention?: () => void;
@@ -1465,7 +1540,7 @@ function QQ9Composer({ text, setText, send, sending, compose, image, setImage, e
   setText: (text: string) => void;
   send: () => Promise<void>;
   sending: boolean;
-  compose: (paste?: boolean) => void;
+  compose: (paste?: boolean,reuseText?:string,library?:ChatDraft['library']) => void;
   image: string;
   setImage: (image: string) => void;
   editor: import('preact').RefObject<HTMLTextAreaElement>;
@@ -1516,6 +1591,7 @@ function QQ9Composer({ text, setText, send, sending, compose, image, setImage, e
       document.removeEventListener('keydown',close);
     };
   },[emoji]);
+  const [pasteMenu,togglePaste]=useState(false);
   const [library,openLibrary]=useState(false);
   const [assetLimit,showAssets]=useState(24);
   const [upload, openUpload] = useState(false);
@@ -1623,7 +1699,7 @@ function QQ9Composer({ text, setText, send, sending, compose, image, setImage, e
         {mention && showMention && <Button variant="ghost" aria-label="提及成员" title="提及成员" disabled={sending} onClick={mention}><AtSign /></Button>}
         {!compact && canCapture &&
           <Button variant="ghost" title="选择窗口或屏幕截图，预览后上传" aria-label="截图" disabled={sending || busy || capturing} onClick={takeSnapshot}><Scissors /></Button>}
-        {canAttach && showImage && <Button variant="ghost" title="添加图片" aria-label="添加图片" disabled={sending} onClick={() => openUpload(true)}><ImageIcon /></Button>}
+        {canAttach && showImage && <Button variant="ghost" title="添加图片" aria-label="添加图片" disabled={sending} onClick={() => openUpload(!upload)}><ImageIcon /></Button>}
         {compact ? <DropdownMenu label="更多消息工具" disabled={sending} items={[
           ...(slots < 2 ? [{label: '表情', onSelect: () => openEmoji(true)}] : []),
           ...(mention && !showMention ? [{label: '提及成员', onSelect: mention}] : []),
@@ -1634,20 +1710,33 @@ function QQ9Composer({ text, setText, send, sending, compose, image, setImage, e
           ...(can('view.assets') ? [{label: '素材库', onSelect: () => openLibrary(true)}] : []),
           ...(canCapture ? [{label: '截图', onSelect: takeSnapshot, disabled: busy || capturing}] : [])
         ]}/> : <>
-          {can('view.assets') && <Button variant="ghost" title="素材库" aria-label="素材库" disabled={sending} onClick={()=>openLibrary(true)}><BookImage /></Button>}
+          {can('view.assets') && <Button variant="ghost" title="素材库" aria-label="素材库" disabled={sending} onClick={()=>openLibrary(!library)}><BookImage /></Button>}
           <Button variant="ghost" title="气泡设计器" aria-label="气泡设计器" disabled={sending} onClick={()=>compose()}><Layers /></Button>
         </>}
-        {showPaste && <Button variant="ghost" title="粘贴配置、选择模板或历史消息" aria-label="粘贴配置" disabled={sending} onClick={()=>compose(true)}><ClipboardPaste /></Button>}
+        {showPaste && <Button variant="ghost" title="粘贴配置、选择模板或历史消息" aria-label="粘贴配置" disabled={sending} onClick={()=>togglePaste(!pasteMenu)}><ClipboardPaste /></Button>}
         {slots >= 3 && <Button variant="ghost" className="ml-auto" aria-label="查看聊天记录" title="查看聊天记录" onClick={records}><History /></Button>}
       </div>
-      {library && <Dialog title="选择图片素材" close={()=>openLibrary(false)}>
+      {pasteMenu && <ToolPanel title="复用消息" close={()=>togglePaste(false)}>
+        <div className="grid gap-1">
+          <Button variant="ghost" onClick={()=>{togglePaste(false);compose(true)}}><ClipboardPaste size={16}/>粘贴消息配置</Button>
+          <Button variant="ghost" onClick={()=>{togglePaste(false);compose(false,undefined,'template')}}><Layers size={16}/>选择模板</Button>
+          {can('push.history') && <Button variant="ghost" onClick={()=>{togglePaste(false);compose(false,undefined,'history')}}><History size={16}/>历史消息</Button>}
+        </div>
+      </ToolPanel>}
+      {library && <ToolPanel title="素材库" close={()=>openLibrary(false)}>
         <div className="room-album">{state.assets.slice(0,assetLimit).map(id=><button key={id} title={id} onClick={()=>{setImage(id);openLibrary(false);}}>
           <Picture id={id} thumbnail/>
         </button>)}</div>
         {state.assets.length>assetLimit && <More token={assetLimit} load={()=>showAssets(n=>n+24)}/>}
-        {!state.assets.length && <p>暂无图片素材</p>}
-      </Dialog>}
-      {upload && <Dialog title="添加图片" close={() => openUpload(false)}><ImageSource assetOnly aria-label="粘贴图片数据" choose={id=>{setImage(id);openUpload(false)}}/><Upload choose={id => { setImage(id); openUpload(false); }} /></Dialog>}
+        {!state.assets.length && <div className="chat-empty-assets"><p>暂无图片素材</p><Upload tile choose={id=>{setImage(id);openLibrary(false)}}/></div>}
+      </ToolPanel>}
+      {upload && <ToolPanel title="添加图片" close={() => openUpload(false)}>
+        <Upload tile choose={id => { setImage(id); openUpload(false); }} />
+        <details className="chat-image-data">
+          <summary>粘贴 Base64 或图片数据</summary>
+          <ImageSource assetOnly aria-label="粘贴图片数据" choose={id=>{setImage(id);openUpload(false)}}/>
+        </details>
+      </ToolPanel>}
       {emoji && <FacePanel insert={insert} close={() => openEmoji(false)} upload={()=>{openEmoji(false);openUpload(true);}}
         select={id => {setImage(id);openEmoji(false);editor.current?.focus()}} />}
       {image && <div className="chat-attached"><Picture id={image} thumbnail /><Button disabled={sending} variant="ghost" onClick={() => setImage('')} aria-label="移除图片"><X /></Button></div>}

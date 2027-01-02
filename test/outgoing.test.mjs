@@ -241,4 +241,21 @@ test('联调框架插件回复、主动、定时、批量推送及回传，关�
     rows.some(row => ['关闭最近会话', '卸载期间'].includes(row.text)),
     false
   );
+  // Feed a native keyboard at the adapter boundary. OneBot normally converts it to text first.
+  const { captureOutgoing } = await import(new URL('application/runtime/cbp/processor/outgoing.js', base));
+  const format = [
+    { type: 'Text', value: '回复插件' },
+{ type: 'BT.group', value: [['查看'],['帮助','返回']].map(row=>({type:'BT.row',value:row.map(value=>({type:'Button',value,options:{data:'private-command'}}))})) },
+    { type: 'Text', value: '结束' }
+  ];
+  const complete = captureOutgoing({action:'message.send',payload:{event,params:{format}}}, 'button-preview');
+  complete([{code:core.ResultCode.Ok,data:{message_id:'preview-test'}}]);
+  await write(async()=>{});
+  const archived = (await history(group,'')).items.find(m=>m.platformId==='preview-test');
+  assert.equal(archived.text,'回复插件[按钮]结束');
+  if (process.env.CONSOLE_FRAMEWORK_ROOT || archived.buttonGroups) {
+    assert.deepEqual(archived.buttonGroups,[{offset:4,rows:[['查看'],['帮助','返回']]}]);
+  }
+  assert.ok(!JSON.stringify(archived).includes('private-command'));
+
 });

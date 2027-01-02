@@ -1,3 +1,4 @@
+import { MessageBody } from './MessageBody';
 import { DialogContent } from '@/components/ui/dialog';
 import { WindowRows, More } from '@/components/ui/continuous';
 import { Loading } from '@/components/ui/skeleton';
@@ -125,7 +126,7 @@ export function HistoryWindow({initialKind='全部',address, name, sender, close
             <Avatar groupId={item.sender} name={name}/>
             <div>
               <small>{name}　{stamp.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}</small>
-              {item.text && <p>{item.text}</p>}
+              {item.text && <div><MessageBody event={item}/></div>}
               {item.media?.map((file,i)=>{
                 const src = file.url || file.asset;
                 return src ? <button className="chat-photo" key={i} aria-label="在记录中查看原图" onClick={()=>photo(src)}><Picture id={src} thumbnail /></button> : <span key={i}>[{file.label}]</span>;

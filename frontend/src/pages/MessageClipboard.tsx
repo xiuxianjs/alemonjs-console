@@ -22,6 +22,7 @@ type Props = {
   initialPaste?: boolean;
   reuseText?: string;
   initialLibrary?: 'template' | 'history';
+  single?: boolean;
   designer?: boolean;
   limit?: number;
   other?: { count: number; pixels: number };
@@ -187,6 +188,7 @@ export function MessageClipboard(props: Props) {
         return;
       }
       const count = splitBubbles(result.blocks).length;
+      if (props.single && count !== 1) throw Error('聊天一次发送一个气泡，请选择单个气泡。');
       if (
         !append &&
         blocks.length &&
@@ -264,7 +266,7 @@ export function MessageClipboard(props: Props) {
                 预览配置
               </Button>
             )}
-            {!!blocks.length && (
+            {!props.single && !!blocks.length && (
               <Button variant='default' size='sm' disabled={busy || pending || !text.trim()} onClick={() => apply('append')}>
                 追加气泡
               </Button>

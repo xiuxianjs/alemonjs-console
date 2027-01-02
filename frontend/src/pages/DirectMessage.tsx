@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import type { ReplyBlock } from '@/api/console';
 import { ConsoleContext, Dialog, useConsole } from './shared';
 import { useDraft, useChanged } from './drafts';
-import { BlockList } from './BlockList';
+import { BlockList, BubbleDesigner } from './BlockList';
 import { problem } from './FormatFields';
 import type { Samples } from './CanvasPreview';
 
@@ -45,6 +45,7 @@ type Props = {
   draft?: PushDraft;
   addressRevision?: number;
   rateControl?: import('preact').ComponentChildren;
+  chatLibrary?: 'template'|'history';
   initialPaste?: boolean;
   reuseText?: string;
   initialBlocks?: ReplyBlock[];
@@ -69,7 +70,7 @@ export default function DirectMessage({
   addressRevision = 0,
   rateControl,
   reuseText,
-  initialPaste,
+  chatLibrary, initialPaste,
   initialBlocks,
   audience,
   batch,
@@ -306,6 +307,19 @@ export default function DirectMessage({
       </DialogContent>}
     </>
   );
+  if (initialBlocks && target && !inline && !server && !room && !stream) {
+    if (!formats) return <Dialog title="编辑气泡" close={close}>
+      {fault ? <p role="alert">{fault} <Button onClick={()=>retry(x=>x+1)}>重新查询</Button></p> : <Loading>读取气泡能力…</Loading>}
+    </Dialog>;
+    return <ConsoleContext.Provider value={{ ...context, state: { ...context.state, variables } }}>
+      <BubbleDesigner position={1} limit={16} siblings={[]} other={{count:0,pixels:0}}
+        chat={{locked:locked || !!denied,message}} close={close} formats={formats} members={members}
+        values={values} sample={sample} privateChat={privateChat} timer chatLibrary={chatLibrary} initialPaste={initialPaste} reuseText={reuseText}
+        blocks={initialBlocks.length ? initialBlocks : [{type:'text',text:''}]}
+        setBlocks={next=>{if (!locked && !denied && next.length && !next.some(problem))
+          void send(next,{...route,requestId,scheduleAt,maxRetries:retries,targets});}}/>
+    </ConsoleContext.Provider>;
+  }
   return (
     <ConsoleContext.Provider value={{ ...context, state: { ...context.state, variables } }}>
       <Container title={title} close={(inline ? inlineGuard : guard)(() => !locked && close())}>

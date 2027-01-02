@@ -530,7 +530,7 @@ export function registerOperations(router: Router) {
           if (data.input?.recent === true) requirePanelSession(ctx, 'view.recent');
           return requirePanelSession(ctx, 'contacts.import');
         }
-        if (action === 'push' && (data.method === 'retryPush' || data.method === 'cancelPush' || data.method === 'cancelSeries' || data.method === 'pausePush' || data.method === 'resumePush')) {
+        if (action === 'push' && (data.method === 'deletePushHistory' || data.method === 'retryPush' || data.method === 'cancelPush' || data.method === 'cancelSeries' || data.method === 'pausePush' || data.method === 'resumePush')) {
           requirePanelSession(ctx, 'push.history');
         }
         if (action === 'push' && data.method === 'getPushRate') {

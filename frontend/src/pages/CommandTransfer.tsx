@@ -23,7 +23,7 @@ export function CommandTransfer({ visible, imported }: { visible: Rule[]; import
   return (
     <>
       <Allowed action='rules rules-import'>
-        <Button disabled={busy} onClick={() => open('import')}>
+        <Button variant="ghost" disabled={busy} onClick={() => open('import')}>
           <Upload />
           导入
         </Button>
@@ -55,13 +55,13 @@ export function EventTransfer({ visible, imported }: { visible: string[]; import
   return (
     <>
       <Allowed action='event-reply events-import'>
-        <Button disabled={busy} onClick={() => open('import')}>
+        <Button variant="ghost" disabled={busy} onClick={() => open('import')}>
           <Upload />
           导入
         </Button>
       </Allowed>
       <Allowed action='events-export'>
-        <Button disabled={busy || !rows.length} onClick={() => open('export')}>
+        <Button variant="ghost" disabled={busy || !rows.length} onClick={() => open('export')}>
           <Download />
           导出
         </Button>

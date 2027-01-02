@@ -714,7 +714,10 @@ export default function Social({
               </p>}
               {busy && !items.length && !snapshot && !requestError && <Loading>正在读取名单…</Loading>}
               {!busy && !rows.length && !requestError && (
-                <Empty>{q ? '没有匹配记录，请调整搜索条件' : kind === 'requests' ? history ? '暂无申请记录' : '暂无待处理申请' : '暂无' + names[kind] + '记录'}</Empty>
+                <div className="directory-empty">
+                  <Empty>{q ? '没有匹配记录，请调整搜索条件' : kind === 'requests' ? history ? '暂无申请记录' : '暂无待处理申请' : '暂无' + names[kind] + '记录'}</Empty>
+                  {!q && kind==='requests' && <small>{history?'处理过的申请会显示在这里':'收到新申请后，可在这里审核'}</small>}
+                </div>
               )}
               <div ref={firstAction} className='min-w-0'>
                 <div className={activeContact ? 'contact-detail min-w-0' : 'min-w-0'}>

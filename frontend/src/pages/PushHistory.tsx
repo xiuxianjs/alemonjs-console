@@ -254,6 +254,45 @@ export default function PushHistory({ back, destination, focusTask }: { back: ()
     };
   }, [page, refresh, sessionId, category, needle, selectedRun]);
   const actionsLocked = busy || loading || !!readError;
+  const [selecting, setSelecting] = useState(false);
+  const [checked, setChecked] = useState<string[]>([]);
+  const canDelete = category==='done' && can('push.history') && can('push.deletePushHistory');
+  const pickingRecords = canDelete && selecting;
+  useEffect(()=>{
+    setSelecting(false);
+    setChecked([]);
+  },[current?.key, category, needle]);
+  async function removeRecords() {
+    if (!current || !pickingRecords || actionsLocked || !checked.length) return;
+    const records = (data?.items ?? []).filter(row=>checked.includes(mailKey(row)))
+      .map(({app,requestId,createdAt})=>({app,requestId,createdAt}));
+    if (records.length!==checked.length) return report('记录已变化，请重新选择');
+    if (!await ask({
+      title:'删除 '+records.length+' 条推送记录？',
+      description:'将永久删除所选任务的全部批次、周期和回执，删除后无法重试或复用。已发出的消息不会撤回。',
+      action:'删除记录',destructive:true
+    })) return;
+    lock(true);
+    try {
+      await admin(sessionId,'push','',{method:'deletePushHistory',input:{
+        platform:current.Platform,botId:String(current.BotId),confirm:true,records
+      }});
+      if (workspace) taskWindows.delete(workspace);
+      setSelecting(false);
+      setChecked([]);
+      show(undefined);
+      expand('');
+      setRun('');
+      go(0);
+      reload(n=>n+1);
+      setNotice('已删除 '+records.length+' 条记录');
+    } catch(e) {
+      report(String(e));
+    } finally {
+      lock(false);
+    }
+  }
+
   async function change(r: PushMail, cancel: boolean, index?: number, hidden = 0) {
     if (actionsLocked || review.current) return;
     const abort = new AbortController();
@@ -495,6 +534,12 @@ export default function PushHistory({ back, destination, focusTask }: { back: ()
             </button>
           ))}
         </div>
+        {canDelete && <div className="flex items-center justify-end gap-1">
+          <Button size="sm" variant="ghost" disabled={busy || (!selecting && !data?.items.length)}
+            onClick={()=>{setChecked([]);setSelecting(!selecting);}}>{selecting?'取消选择':'选择记录'}</Button>
+          {selecting && <Button size="sm" variant="destructive" disabled={!checked.length || actionsLocked}
+            onClick={removeRecords}>删除（{checked.length}）</Button>}
+        </div>}
         <div className='task-scroll' ref={taskList} tabIndex={-1}>
           {unfinished && (
             <button
@@ -555,7 +600,15 @@ export default function PushHistory({ back, destination, focusTask }: { back: ()
               const failed = r.items.filter(item => item.state === 'failed').length;
               const unclear = r.items.filter(item => item.state === 'unconfirmed').length;
               return (
-                <button key={mailKey(r)} className='task-entry' aria-pressed={!creating && opened === mailKey(r)} onClick={() => historyView(r)}>
+                <div key={mailKey(r)} className="flex items-center min-w-0">
+                  {pickingRecords && <input type="checkbox" className="shrink-0 mx-1" aria-label={'选择记录 · '+(r.plan?.name || excerpt(r) || r.requestId)}
+                    checked={checked.includes(mailKey(r))}
+                    disabled={busy || (checked.length>=50 && !checked.includes(mailKey(r)))}
+                    onChange={e=>{
+                      const id=mailKey(r);
+                      setChecked(e.currentTarget.checked ? [...checked,id] : checked.filter(key=>key!==id));
+                    }}/>}
+                <button className='task-entry' aria-pressed={!creating && opened === mailKey(r)} onClick={() => historyView(r)}>
                   <Icon size={18} />
                   <span>
                     <b>{r.plan?.name || excerpt(r) || '消息推送'}</b>
@@ -570,6 +623,7 @@ export default function PushHistory({ back, destination, focusTask }: { back: ()
                     </time>
                   </span>
                 </button>
+                </div>
               );
             }}/>}
           {!unfinished && !drafts.loading && ((category === 'draft' && !activeDrafts.length) ||

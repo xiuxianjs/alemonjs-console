@@ -1,3 +1,4 @@
+import { ButtonRowPreview } from './ButtonRowPreview';
 import { mdSummary, mdProblem, MdView } from './Markdown';
 import { buttonRows, markdownParts } from '@/contracts/bubbles';
 import type { ReplyBlock } from '@/api/console';
@@ -242,14 +243,7 @@ export function FormatPreview({ block: b, values, literal, plain }: { block: Ext
       return (
         <>
           {buttonRows(b).map(({ items, start }) => (
-            <div key={start} className='format-buttons'>
-              {items.map((x) => (
-                <Badge variant='outline' title={x.value}>
-                  {x.label || '按钮'}
-                  {x.kind === 'link' ? ' ↗' : ''}
-                </Badge>
-              ))}
-            </div>
+            <ButtonRowPreview key={start} labels={items.map(x=>x.label + (x.kind==='link'?' ↗':''))}/>
           ))}
         </>
       );

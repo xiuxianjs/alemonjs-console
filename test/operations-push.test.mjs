@@ -38,9 +38,18 @@ test('周期推送固定目标、幂等、重启恢复、分次回执和停止',
   assert.equal(app.fixture.sends.length, 1);
   const stop = { ...a, requestId: input.requestId, revision: result.items[0].revision, confirm: true };
   await assert.rejects(cancelSeries({ ...stop, revision: -1 }, () => {}));
+  const record = ({app, requestId, createdAt})=>({app,requestId,createdAt});
+  const remove = records=>pushCall('deletePushHistory',{...a,records,confirm:true});
+  await assert.rejects(remove([record(result.items[0])]),/尚未结束/);
   assert.equal((await cancelSeries(stop, () => {})).stopped, 2);
   assert.equal((await mailPage({ ...a, tasks: true, category: 'done' })).total, 1);
   assert.deepEqual((await mailPage(a)).items.map(x => x.state).sort(), ['cancelled', 'cancelled', 'confirmed']);
+  const completed = (await mailPage({...a,tasks:true,category:'done'})).items[0];
+  const selected = record(completed);
+  await assert.rejects(remove([selected,{...selected,requestId:'invalid-record-123'}]));
+  assert.equal((await mailPage(a)).total,3);
+  assert.deepEqual(await remove([selected]),{deleted:1});
+  assert.equal((await mailPage(a)).total,0);
 });
 
 test('全量推送按期分批，过期名单不入队，重复提交不追加批次', async t => {

@@ -60,11 +60,11 @@ type Legacy = {
 const on = (v: boolean) => (v ? '开启' : '关闭');
 function Counters({ stats }: { stats: Totals }) {
   return (
-    <div className='grid grid-cols-2 sm:grid-cols-3 gap-2'>
+    <div className="group-count-line">
       {(Object.keys(metrics) as (keyof Totals)[]).map((k) => (
-        <div key={k} className='rounded-lg p-3 bg-muted'>
+        <div key={k} className='group-metric'>
           <small>{metrics[k]}</small>
-          <div className='font-semibold text-2xl tabular-nums'>{stats[k]}</div>
+          <div className='font-semibold tabular-nums'>{stats[k]}</div>
         </div>
       ))}
     </div>

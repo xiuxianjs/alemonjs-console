@@ -35,7 +35,9 @@ export async function social(input: Record<string, any>, authorize: () => void =
     const [me] = useMe({ Platform: b.Platform, BotId: String(b.BotId) });
     const { data } = await me.info();
     authorize();
-    const avatar = data?.UserAvatar || '';
+    const avatar = String(data?.UserAvatar || '').trim()
+      .replace(/^http:\/\/((?:[a-z0-9-]+\.)*(?:qlogo\.cn|qpic\.cn|qq\.com))\//i, 'https://$1/')
+      .replace(/^\/\//, 'https://');
     return [{ ...b, name: data?.UserName, avatar: /^https:\/\//i.test(avatar) ? avatar : '' }];
   }
   if (op === 'bots') return bots.map(b => {

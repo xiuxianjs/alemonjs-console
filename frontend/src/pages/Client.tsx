@@ -35,7 +35,7 @@ import { Avatar } from '@/components/ui/avatar';
 import { useConsole } from './shared';
 import type { messageStats } from '../../../src/features/statistics/messages';
 
-type BotProfile = { name?: string; avatar?: string };
+type BotProfile = { name?: string; avatar?: string; failed?:()=>void };
 
 export function BotAvatar({ account, id, profile }: { account: string; id?: string; profile?: BotProfile }) {
   return (
@@ -49,6 +49,7 @@ export function BotAvatar({ account, id, profile }: { account: string; id?: stri
           referrerPolicy='no-referrer'
           onError={e => {
             e.currentTarget.hidden = true;
+            profile.failed?.();
           }}
         />
       )}
@@ -209,22 +210,28 @@ export function ClientHeader({
 }) {
   const { sessionId, can } = useConsole();
   const { bots, refresh } = useAccount();
-  const [profile, set] = useState<{ name?: string; avatar?: string }>();
+  const [profile, set] = useState<BotProfile>();
+  const [attempt, retryProfile] = useState(0);
+  const [avatarIssue, explain] = useState('');
   const bot = bots.find(x => x.key === account);
   const [syncDetails, inspectSync] = useState(false);
   useEffect(() => {
     let active = true;
     set(undefined);
+    explain('');
     if (bot && !bot.routingBlocked && ['ready', 'observed'].includes(bot.state))
-      void readProfile(sessionId, bot.key)
+      void readProfile(sessionId, bot.key, attempt > 0)
         .then(rows => {
-          if (active) set(rows.find(row => row.key === bot.key) ?? (rows.length === 1 && !rows[0].key ? rows[0] : undefined));
+          if (!active) return;
+          const row = rows.find(row => row.key === bot.key) ?? (rows.length === 1 && !rows[0].key ? rows[0] : undefined);
+          if (!row?.avatar) explain('平台未返回可用头像');
+          set({...row,failed:()=>{if(active) explain('头像图片加载失败');}});
         })
-        .catch(() => {});
+        .catch(() => {if (active) explain('机器人资料读取失败');});
     return () => {
       active = false;
     };
-  }, [bot?.key, bot?.state, bot?.routingBlocked, sessionId]);
+  }, [bot?.key, bot?.state, bot?.routingBlocked, sessionId, attempt]);
   return (
     <>
       <div className='client-head'>
@@ -276,7 +283,8 @@ export function ClientHeader({
             </div>
             <div className="robot-tools">
               {bot && <button aria-haspopup="dialog" onClick={()=>inspectSync(true)}><RefreshCw size={15}/>账号状态与同步详情</button>}
-              <button onClick={refresh}><RefreshCw size={15}/>刷新机器人列表</button>
+              {avatarIssue && <small role="status">{avatarIssue}</small>}
+              <button onClick={()=>{retryProfile(n=>n+1);refresh();}}><RefreshCw size={15}/>刷新机器人列表</button>
               {allowed(5) && <button onClick={() => go(5)}>打开聊天室</button>}
               {allowed(13) && <button onClick={() => go(13,'records')}>消息记录设置</button>}
               {can('view.runtime') && <button onClick={() => go(0,'runtime')}>运行状态</button>}

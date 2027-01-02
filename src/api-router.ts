@@ -87,6 +87,7 @@ declare('自动化', { 'flow-history': '查看执行记录', 'flow-preview': '�
 declare('推送', {
   'push.manageLists': '管理推送分组和标签',
   'push.manageRate': '管理账号推送频率',
+  'push.deletePushHistory': '删除已结束的推送记录',
   'push.history': '查看推送记录',
   'push.createDirectoryPush': '全量推送（需创建推送和对应通讯录读取权限）'
 });

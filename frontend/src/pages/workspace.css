@@ -149,7 +149,11 @@ body .client [role='switch'][aria-checked='true'] {
     padding: 10px 16px !important;
   }
 }
-.client .chat-editor .qq9-text-input {
+.client .chat-editor textarea.qq9-text-input,
+.client .chat-editor textarea.qq9-text-input:focus-visible {
+  outline: none;
+  border: 0;
+  box-shadow: none;
   background: transparent !important;
 }
 :root[data-theme] {
@@ -1818,4 +1822,51 @@ dialog.dialog:has(.sync-sections) {width:min(650px,calc(100vw - 24px));}
   .shell.client .workspace-editor .bubble-list > .bubble-rows {
     height:clamp(108px, calc(100dvh - 535px), 240px);
   }
+}
+
+.client .group-count-line {
+  display:grid;
+  grid-template-columns:repeat(6,minmax(0,1fr));
+  border-block:1px solid var(--rail);
+  padding-block:12px;
+}
+.client .group-metric {text-align:center; min-width:0; font-size:18px}
+.client .group-metric + .group-metric {border-inline-start:1px solid var(--rail)}
+.client .group-metric small {font-size:12px;color:var(--sub)}
+.client .group-metric > div {overflow-wrap:anywhere}
+.client .directory-empty {margin:16px auto; max-width:400px;text-align:center;color:var(--sub)}
+.client .directory-empty small {display:block;margin-top:6px}
+:root[data-theme] .client .contact-detail .profile-banner {
+  padding:10px 0; min-height:64px !important; background:transparent;
+  border-radius:0; border-bottom:1px solid var(--rail);
+}
+.client .profile-editor strong,.client .profile-editor label {font-size:14px;line-height:1.5}
+.client .profile-editor > p,.client .profile-editor small {font-size:12px;color:var(--sub);line-height:1.5}
+.client .asset-stage {
+  display:grid;place-items:center;min-height:min(220px,35dvh);
+  background-color:var(--card);
+  background-image:repeating-conic-gradient(var(--rail) 0 25%, transparent 0 50%);
+  background-size:18px 18px;
+  border-radius:8px;padding:10px;
+}
+.client .asset-stage img {width:auto;max-width:100%;max-height:60dvh;object-fit:contain}
+.client .asset-stage :is(.warn,small) {background:var(--card);padding:6px 10px;border-radius:6px}
+.client .asset-stage .warn {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.client .asset-filename {font-size:12px;color:var(--sub);overflow-wrap:anywhere}
+.client .sync-review > .actions:first-child {background:var(--muted);padding:3px;border-radius:8px;gap:2px}
+.client .sync-review > .actions:first-child button {flex:1;border:0;background:transparent}
+.client .sync-review > .actions:first-child button[aria-pressed=true] {background:var(--card);color:var(--accent);font-weight:600}
+.client .sync-review > .border-b {padding:10px 2px;line-height:1.65}
+.client .report-sample {display:block; margin:12px auto; width:min(100%,660px);max-height:56dvh;object-fit:contain}
+.client .directory-heading .command-actions {gap:4px}
+.client .directory-heading .command-actions button:not(:last-child) {box-shadow:none}
+@media (min-width:821px) and (min-height:721px) {
+  .shell.client .workspace-editor > .saving-fields > .saveBar {
+    position:static; border:0; padding:0; margin:0; min-height:36px;
+  }
+  .shell.client .workspace-editor :is(.event-fields,.command-fields) .bubble-list button[title] {min-width:32px;min-height:32px}
+}
+@media (max-width:650px) {
+  .client .group-count-line {grid-template-columns:repeat(3,minmax(0,1fr));row-gap:10px}
+  .client .group-metric:nth-child(4) {border:0}
 }

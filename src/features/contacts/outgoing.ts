@@ -13,6 +13,7 @@ type Sent = {
   receiptIds: string[];
   app?: string;
   text: string;
+  buttonGroups?: import('./chat.js').ButtonPreview[];
   media: { Type: string; Url?: string }[];
 };
 type Subscribe = (receive: (event: Sent) => void) => () => void;
@@ -56,7 +57,8 @@ export function startOutgoing(enabled: () => boolean, remember: typeof import('.
         MessageMedia: media
       },
       undefined,
-      { plugin: app, receipts, existing: !!context?.chatId }
+      { plugin: app, receipts, existing: !!context?.chatId },
+      message.buttonGroups
     )
       .then(inserted => {
         if (inserted) remember({ platform, botId }, scope, id, id, messageId, botId, destination);

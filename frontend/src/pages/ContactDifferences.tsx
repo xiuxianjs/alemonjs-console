@@ -253,7 +253,7 @@ export function ContactDifferences({
         if (!busy) close();
       }}
     >
-      <fieldset disabled={busy} className='stack min-w-0'>
+      <fieldset disabled={busy} className='stack min-w-0 sync-review'>
         <div className='actions flex-wrap'>
           <Button aria-pressed={mode === 'diff'} variant={mode === 'diff' ? 'selected' : 'outline'} onClick={() => change('diff')} disabled={mode === 'diff'}>
             待核对

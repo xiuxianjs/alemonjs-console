@@ -38,7 +38,7 @@ export function FacePanel({insert, select, upload, close}:{
       {current==='收藏图片' ? <>
         <label className="room-check"><input type="checkbox" checked={onlyStars} onChange={e=>filterStars(e.currentTarget.checked)}/>只看本次收藏</label>
         <div className="qq-emote-images">
-          {can('upload') && <button title="添加图片" aria-label="添加表情图片" onClick={upload}><Plus /></button>}
+          {can('upload') && <button title="添加图片" aria-label="添加表情图片" onClick={upload}><Plus /><span>添加图片</span></button>}
           {assets.filter(asset=>!onlyStars || stars.includes(asset)).map(asset =>
             <div key={asset} className="qq-asset-tile">
               <button aria-label="附加素材图片" onClick={()=>select(asset)}><Picture id={asset} thumbnail /></button>

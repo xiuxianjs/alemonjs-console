@@ -66,6 +66,12 @@ function Edit({ initial, close }: { initial: EventReply; close: () => void }) {
           }} />
         </Allowed>
         <fieldset className='saving-fields contents' disabled={pasting} key={generation}>
+          <div className='row footer saveBar'>
+            <small>适用于所有平台和机器人</small>
+            <Button variant='default' disabled={busy || content.some(problem)} onClick={submit}>
+              保存响应
+            </Button>
+          </div>
           <div className='message-settings event-fields'>
             <div className='stack'>
               <div className='row'>
@@ -92,12 +98,6 @@ function Edit({ initial, close }: { initial: EventReply; close: () => void }) {
             {!content.length && enabled && !forward && <small>静默拦截，不发送消息。</small>}
           </div>
           {saveFailed && <DraftBackup assets={assets} item={{event:initial.event, enabled, forward, blocks:content}} />}
-          <div className='row footer saveBar'>
-            <small>适用于所有平台和机器人</small>
-            <Button variant='default' disabled={busy || content.some(problem)} onClick={submit}>
-              保存响应
-            </Button>
-          </div>
         </fieldset>
       </WorkspaceEditor>
     </ConsoleContext.Provider>

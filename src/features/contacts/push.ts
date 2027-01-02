@@ -209,6 +209,7 @@ type Method =
   | 'getPushCapabilities'
   | 'createPush'
   | 'getPush'
+  | 'deletePushHistory'
   | 'listPushes'
   | 'retryPush'
   | 'cancelPush';
@@ -723,7 +724,21 @@ async function createDirectory(input: DirectoryInput, app: string | undefined, a
 function archiveOutgoing(job: Job, id: string, transaction?: import('sequelize').Transaction) {
   const destination = job.items[0].target;
   const scope = destination.scope === 'user' || destination.scope === 'direct' ? 'user' : 'group';
-  const text = job.blocks!.map(block => {
+  const buttonGroups: import('./chat.js').ButtonPreview[] = [];
+  let text = '';
+  for (const block of job.blocks!) {
+    if (block.type === 'buttons') {
+      let start = 0;
+      const rows = (block.rowSizes ?? [block.items.length]).map(size => {
+        const row = block.items.slice(start, start + size).map(item => item.label + (item.kind === 'link' ? ' ↗' : ''));
+        start += size;
+        return row;
+      });
+      buttonGroups.push({ offset: text.length, rows });
+    }
+    text += summary(block);
+  }
+  function summary(block: ReplyBlock) {
     switch (block.type) {
       case 'text': return block.text;
       case 'image': return '';
@@ -737,13 +752,13 @@ function archiveOutgoing(job: Job, id: string, transaction?: import('sequelize')
       case 'canvas': return '[设计图]';
       default: return '[消息卡片]';
     }
-  }).join('');
+  }
   return recordChat({
     platform: job.platform, botId: job.botId, scope, id: destination.id, destination
   }, {
     ConsoleMulti:job.blocks!.some(b=>b.newBubble), ConsoleQuote:job.replyKey, IsBot: true, UserId: job.botId, MessageId: 'console:' + id, MessageText: text,
     MessageMedia: job.blocks!.flatMap(block => block.type === 'image' ? [{ Type: 'image', Asset: block.image }] : [])
-  }, job.source === 'chat' ? { transaction, jobId: id } : undefined);
+  }, job.source === 'chat' ? { transaction, jobId: id } : undefined, undefined, buttonGroups);
 }
 
 async function create(input: PushInput, app?: string, authorize: () => void = () => {}, notice?: NoticeRef, source?: 'chat') {
@@ -841,9 +856,8 @@ export type PushMail = PushRecord & {
   batches: PushRecord[];
   runs?: { id:string; number: number; state: string; due: number }[];
 };
-export async function mailPage(input: PushList & { after?:string; tasks?: boolean; category?:string; search?:string; selectedRun?:string }) {
-  const { limit = 10, offset = 0 } = input;
-  check(Number.isInteger(limit) && limit >= 1 && limit <= 50 && Number.isSafeInteger(offset) && offset >= 0, '分页参数无效');
+type MailQuery = PushList & { after?:string; tasks?: boolean; category?:string; search?:string; selectedRun?:string };
+async function mailGroups(input: MailQuery, transaction?: import('sequelize').Transaction) {
   const { campaigns } = await sql();
   const where = {
     ...pushHistory,
@@ -852,7 +866,7 @@ export async function mailPage(input: PushList & { after?:string; tasks?: boolea
   // The directory fingerprint includes the original request ID. Independent sends can
   // share a fingerprint, so verify their batch metadata before combining them.
   const rows = await campaigns.findAll({
-    where,
+    where, transaction,
     attributes: ['id', 'owner', 'caller', 'createdAt', 'fingerprint', 'state','dueAt'],
     order: [['createdAt', 'DESC'], ['id', 'ASC']]
   });
@@ -870,13 +884,14 @@ export async function mailPage(input: PushList & { after?:string; tasks?: boolea
       continue;
     }
     const batches: string[] = [];
-    for (const row of await campaigns.findAll({ where: { id: ids } })) {
+    for (const row of await campaigns.findAll({ transaction, where: { id: ids } })) {
       const job = decode(row);
       if (job.audience) batches[job.audience.batch - 1] = String(row.get('id'));
       else groups.push([String(row.get('id'))]);
     }
     if (batches.length) groups.push(batches.filter(Boolean));
   }
+  const completed = new Map<string,string[]>();
   const runs = new Map<string,NonNullable<PushMail['runs']>>();
   let filtered = groups;
   if(input.tasks===true){
@@ -901,6 +916,14 @@ export async function mailPage(input: PushList & { after?:string; tasks?: boolea
     const term=typeof input.search==='string'?input.search.trim().toLowerCase().slice(0,120):'';
     for(const entries of series.values()){
       entries.sort((x,y)=>x.number-y.number);
+      if (transaction && entries.every(e=>e.state==='done')) {
+        if (entries.every(e=>e.number===1)) {
+          for (const entry of entries) completed.set(entry.ids[0],entry.ids);
+        } else {
+          const ids = entries.flatMap(entry=>entry.ids);
+          for (const entry of entries) completed.set(entry.ids[0],ids);
+        }
+      }
       if(input.category==='planned' && !entries.some(e=>e.state!=='done'))continue;
       if(input.category==='done' && entries.some(e=>e.state!=='done'))continue;
       if(entries.length===1 || entries.every(e=>e.number===1)){
@@ -923,6 +946,41 @@ export async function mailPage(input: PushList & { after?:string; tasks?: boolea
       filtered=filtered.filter(ids=>matching.has(ids[0]));
     }
   }
+  return { filtered, runs, completed };
+}
+
+async function deletePushHistory(input: Account & { confirm:boolean; records:{app?:string;requestId:string;createdAt:number}[] }, authorize:()=>void) {
+  const a = account(input);
+  check(input.confirm===true && Array.isArray(input.records) && input.records.length>0 && input.records.length<=50,'请选择 1 至 50 条已结束记录并确认删除');
+  const {db,campaigns}=await sql();
+  return write(()=>db.transaction(async transaction=>{
+    const {completed}=await mailGroups({...a,tasks:true,category:'done'},transaction);
+    const ids = new Set<string>();
+    for (const record of input.records) {
+      check(record && validId(record.requestId) && (record.app===undefined || typeof record.app==='string'),'记录参数无效');
+      const id=jobId(a,record.app,record.requestId);
+      const group=completed.get(id);
+      check(group && !ids.has(id),'记录已变化或任务尚未结束，请刷新后重试');
+      const row=await campaigns.findByPk(id,{transaction,attributes:['createdAt']});
+      check(row && Number(row.get('createdAt'))===record.createdAt,'记录已变化，请刷新后重试');
+      for(const key of group) ids.add(key);
+    }
+    authorize();
+    const keys=[...ids];
+    for(let i=0;i<keys.length;i+=200){
+      const batch=keys.slice(i,i+200);
+      const removed=await campaigns.destroy({transaction,where:{...pushHistory,owner:owner(a),state:'done',id:batch}});
+      check(removed===batch.length,'发送状态已变化，请刷新后重试');
+    }
+    return {deleted:input.records.length};
+  }));
+}
+
+export async function mailPage(input: PushList & { after?:string; tasks?: boolean; category?:string; search?:string; selectedRun?:string }) {
+  const { limit = 10, offset = 0 } = input;
+  check(Number.isInteger(limit) && limit >= 1 && limit <= 50 && Number.isSafeInteger(offset) && offset >= 0, '分页参数无效');
+  const { campaigns } = await sql();
+  const {filtered,runs}=await mailGroups(input);
   // Resolve the boundary inside this account's filtered series, never across owners.
   // Offset callers retain their original response shape.
   const { after } = input;
@@ -1139,6 +1197,9 @@ export function pushCall(method: Method, input: any, app?: string, authorize: ()
           return create(input, app, authorize, undefined, source);
         case 'getPush':
           return getPush(input, app);
+        case 'deletePushHistory':
+          check(app === undefined,'仅控制台可删除记录',403);
+          return deletePushHistory(input,authorize);
         case 'listPushes':
           if (!app && input.accountsOnly === true) {
             // Only fetch one payload per distinct owner, including offline robots.

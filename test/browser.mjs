@@ -22,6 +22,8 @@ try {
   const { recordChat } = await import('../lib/features/contacts/chat.js');
   const address = {...a,scope:'group',id:'777',destination:{scope:'group',id:'777'}};
   const event = {UserId:'333',UserName:'测试成员',MessageText:'网页关闭期间收到的群消息',MessageId:'browser-offline'};
+  await recordChat(address,{UserId:'42',IsBot:true,MessageId:'keyboard',MessageText:'通知[按钮]结束'},
+    undefined,{plugin:'test-plugin',receipts:['keyboard'],existing:false},[{offset:2,rows:[['查看'],['帮助'],['继续','返回']]}]);
   await recordChat(address,event);
   await recordChat(address,event);
   await recordChat({...address,scope:'user',destination:{scope:'user',id:'777'}},{...event,MessageText:'私聊隔离测试'});
@@ -690,14 +692,16 @@ async function verify(page, password, screenshot, entryUrl) {
       await page.getByRole('button',{name:'气泡设计器',exact:true}).first().click();
     }
     const modal = page.getByRole('dialog', { name: '发送群消息', exact: true });
-    await text('新增气泡', modal).click();
+    if(platform==='discord') await text('新增气泡', modal).click();
     const canvas = page.getByRole('dialog', { name: '气泡设计器' });
+    if(platform==='telegram') await canvas.getByRole('group',{name:'气泡面板'}).getByText('积木',{exact:true}).click();
     await canvas.getByLabel('添加按钮组', { exact: true }).waitFor();
     if (Boolean(await canvas.getByLabel('添加下拉选择', { exact: true }).count()) !== (platform === 'discord'))
       throw Error('频道选择器能力错误');
+    if(platform==='telegram') await canvas.getByRole('group',{name:'气泡面板'}).getByText('属性',{exact:true}).click();
     await canvas.getByRole('textbox', { name: '回复文字' }).fill('验证主动推送');
-    await text('应用气泡', canvas).click();
-    await text('确认发送群消息', modal).click();
+    if(platform==='discord') await text('应用气泡', canvas).click();
+    if(platform==='telegram') await text('发送',canvas).click(); else await text('确认发送群消息', modal).click();
     await page.getByText(/平台已确认发送/).waitFor();
   }
   await nav('消息推送');
@@ -957,6 +961,16 @@ async function verify(page, password, screenshot, entryUrl) {
   assert.equal(await text('网页关闭期间收到的群消息').count(),1);
   assert.equal(await text('私聊隔离测试').count(),0);
   const composer = page.getByLabel('消息内容',{exact:true});
+  const inputStyle = () => composer.evaluate(el => {
+    const style = getComputedStyle(el);
+    return [style.borderWidth,style.outlineStyle,style.boxShadow,getComputedStyle(el.closest('.chat-editor')).borderTopColor];
+  });
+  await composer.evaluate(el=>el.blur());
+  const restingStyle = await inputStyle();
+  await composer.focus();
+  assert.deepEqual(await inputStyle(),restingStyle);
+  assert.deepEqual(restingStyle.slice(0,3),['0px','none','none']);
+
   const side = page.getByRole('complementary',{name:'当前页会话'});
   const filterChats = side.getByRole('searchbox');
   await composer.evaluate(el=>{
@@ -972,35 +986,33 @@ async function verify(page, password, screenshot, entryUrl) {
   assert.equal(await composer.inputValue(),'');
   await text('网页关闭期间收到的群消息').click({button:'right'});
   await page.getByRole('button',{name:'复用文字气泡'}).click();
-  const chatHistory=page.getByRole('dialog',{name:'发送群消息',exact:true});
-  const fromChat=JSON.parse(await chatHistory.getByLabel('消息配置文本').inputValue());
-  assert.deepEqual(fromChat.blocks,[{type:'text',text:'网页关闭期间收到的群消息'}]);
-  await page.keyboard.press('Escape');
-  await chatHistory.getByRole('button',{name:'关闭',exact:true}).click();
+  const single=page.getByRole('dialog',{name:'气泡设计器',exact:true});
+  const config = page.getByLabel('消息配置文本');
+  await config.waitFor();
+  assert.deepEqual(JSON.parse(await config.inputValue()).blocks,[{type:'text',text:'网页关闭期间收到的群消息'}]);
+  await config.evaluate(el=>el.closest('dialog').querySelector('[aria-label=关闭]').click());
+  await config.waitFor({state:'hidden'});
+  await single.getByRole('button',{name:'取消',exact:true}).click();
   await composer.fill('保留草稿 🙂');
-  await page.setViewportSize({width:390,height:790});
-  await page.evaluate(() => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-  const pasteTool = page.locator('.chat-editor [aria-label="粘贴配置"]');
-  if (await pasteTool.isVisible()) await pasteTool.click();
-  else {
-    await page.getByRole('button',{name:'更多消息工具'}).click();
-    await page.getByRole('menu',{name:'更多消息工具'}).getByText('粘贴配置',{exact:true}).click();
-  }
-  const reuseChat=page.getByRole('dialog',{name:'发送群消息',exact:true});
-  assert.equal(await bubbleEditor(page,reuseChat).read(),'保留草稿 🙂');
-  await reuseChat.getByLabel('消息配置文本').waitFor(); await page.keyboard.press('Escape');
-  await reuseChat.getByRole('button',{name:'选择模板'}).click();
-  await page.getByRole('button',{name:'使用全部 · 1 个气泡'}).click();
-  await reuseChat.locator('.reuse-preview').getByText('定时发送示例').waitFor();
-  await reuseChat.getByRole('button',{name:'查看配置文本'}).click();
-  await reuseChat.getByLabel('消息配置文本').fill(JSON.stringify([{type:'text',text:'追加草稿'}]));
-  await reuseChat.getByRole('button',{name:'追加气泡'}).click();
-  await reuseChat.getByRole('button',{name:'复制气泡 2'}).waitFor();
-  await checkpoint(page, 36, '消息配置追加');
-  assert.ok(await reuseChat.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-  await reuseChat.getByRole('button',{name:'关闭',exact:true}).click();
-  await page.getByRole('button',{name:'放弃修改'}).click();
+  const layout=await composer.boundingBox();
+  await page.locator('.chat-tools [aria-label="添加图片"]').click();
+  const picturePanel=page.getByRole('dialog',{name:'添加图片'});
+  await picturePanel.waitFor();
+  assert.ok((await picturePanel.boundingBox()).y < layout.y);
+  assert.deepEqual(await composer.boundingBox(),layout);
+  await page.keyboard.press('Escape');
+  await page.locator('.chat-tools [aria-label="粘贴配置"]').click();
+  await page.getByRole('button',{name:'粘贴消息配置',exact:true}).click();
+  await config.waitFor();
+  assert.equal(await page.getByRole('button',{name:'追加气泡'}).count(),0);
+  await config.evaluate(el=>el.closest('dialog').querySelector('[aria-label=关闭]').click());
+  await config.waitFor({state:'hidden'});
+  assert.equal(await single.getByText('气泡列表',{exact:true}).count(),0);
+  await single.getByRole('button',{name:'发送',exact:true}).waitFor();
+  await checkpoint(page,36,'单气泡编辑');
+  await single.getByRole('button',{name:'取消',exact:true}).click();
   assert.equal(await composer.inputValue(),'保留草稿 🙂');
+  await page.setViewportSize({width:390,height:790});
   // Simulate a keyboard that pans the visual viewport without resizing the page.
   const checkComposer = async () => {
     await page.waitForFunction(() => {
@@ -1078,6 +1090,11 @@ async function verify(page, password, screenshot, entryUrl) {
   await page.locator('.chat-title').click();
   const cardDialog = page.getByRole('dialog', {name:'群名片'});
   await cardDialog.getByRole('button',{name:'发消息'}).click();
+  const preview = page.locator('.chat-bubble').filter({hasText:'通知'}).filter({hasText:'继续'});
+  await preview.first().waitFor();
+  assert.deepEqual(await preview.locator('.format-buttons').allTextContents(),['查看','帮助','继续返回']);
+  assert.equal(await preview.getByRole('button').count(),0);
+  assert.ok(!(await preview.innerText()).includes('[按钮]'));
   assert.equal(await chatButton('会话工具').count(),0);
   await chatButton('刷新消息').click();
   await chatButton('会话资料').click();
@@ -1165,7 +1182,10 @@ async function verify(page, password, screenshot, entryUrl) {
   await checkpoint(page, 7, '历史筛选');
   await page.getByLabel('消息方向').selectOption('mine');
   await chatButton('应用筛选').click();
-  await page.getByRole('dialog').getByText('未找到匹配的消息',{exact:true}).waitFor();
+  const mineHistory = page.locator('.history-results');
+  await mineHistory.getByText('继续',{exact:true}).waitFor();
+  await mineHistory.getByText('网页关闭期间收到的群消息',{exact:true}).waitFor({state:'hidden'});
+  await mineHistory.getByText('返回',{exact:true}).waitFor();
   await chatButton('筛选').click();
   await page.getByLabel('消息方向').selectOption('others');
   await chatButton('应用筛选').click();
@@ -1179,7 +1199,7 @@ async function verify(page, password, screenshot, entryUrl) {
   await records.fill('私聊隔离测试');
   await page.getByText('未找到匹配的消息',{exact:true}).waitFor();
   await page.getByRole('button',{name:'关闭搜索',exact:true}).click();
-  await page.getByRole('button',{name:'引用为文字',exact:true}).first().click();
+  await page.locator('article').filter({hasText:'网页关闭期间收到的群消息'}).getByRole('button',{name:'引用为文字',exact:true}).first().click();
   assert.match(await composer.inputValue(),/测试成员/);
   const roomListNode = await page.locator('.chat-rooms').elementHandle();
   await side.getByText('会话好友',{exact:true}).click();

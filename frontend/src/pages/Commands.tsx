@@ -104,6 +104,18 @@ function Editor({ index, close }: { index: number; close: () => void }) {
 
   const editor = (
     <>
+      <div className='row footer saveBar command-save'>
+        <label>
+          <Switch checked={rule.enabled} onCheckedChange={(enabled) => patch({ enabled })} /> 启用指令
+        </label>
+        <Button
+          variant='default'
+          disabled={busy || pasting || (!!generation && !!current && rule.trigger.trim() !== current.trigger) || !!duplicate || !rule.trigger.trim() || !blocks.length || (!!rule.blocks && blocks.some(problem))}
+          onClick={submit}
+        >
+          保存指令
+        </Button>
+      </div>
       <div className='message-settings command-fields'>
         <FieldGroup className='stack'>
           <Field label='触发词' required error={!rule.trigger.trim() ? '请输入触发词' : undefined}>
@@ -170,18 +182,6 @@ function Editor({ index, close }: { index: number; close: () => void }) {
       </div>
       <ReplyWarnings state={state} rules={[{...rule, aliases:aliases.split(/[,，\n]/)}]} commandsOnly />
       {saveFailed && <DraftBackup assets={assets} item={{ ...rule, aliases: parsedAliases }} />}
-      <div className='row footer saveBar command-save'>
-        <label>
-          <Switch checked={rule.enabled} onCheckedChange={(enabled) => patch({ enabled })} /> 启用指令
-        </label>
-        <Button
-          variant='default'
-          disabled={busy || pasting || (!!generation && !!current && rule.trigger.trim() !== current.trigger) || !!duplicate || !rule.trigger.trim() || !blocks.length || (!!rule.blocks && blocks.some(problem))}
-          onClick={submit}
-        >
-          保存指令
-        </Button>
-      </div>
     </>
   );
   return (

@@ -38,9 +38,25 @@ function mediaItems(event: Record<string, unknown>) {
 }
 
 let nextCleanup = 0;
+// Store only bounded display labels anchored to the matching summary marker.
+export type ButtonPreview = { offset: number; rows: string[][] };
+function buttonPreviews(text: string, groups?: ButtonPreview[]) {
+  if (!Array.isArray(groups)) return;
+  const result: ButtonPreview[] = [];
+  let next = 0;
+  for (const group of groups.slice(0, 20)) {
+    if (!Number.isInteger(group?.offset) || group.offset < next || !text.startsWith('[按钮]', group.offset)) continue;
+    if (!Array.isArray(group.rows) || !group.rows.length || group.rows.length > 5 ||
+        !group.rows.every(row => Array.isArray(row) && row.length && row.length <= 5 && row.every(label => typeof label === 'string'))) continue;
+    result.push({ offset: group.offset, rows: group.rows.map(row => row.map(label => label.slice(0, 80))) });
+    next = group.offset + '[按钮]'.length;
+  }
+  return result.length ? result : undefined;
+}
+
 export function recordChat(address: Address, event: Record<string, unknown>,
   delivery?: { transaction?: import('sequelize').Transaction; jobId: string },
-  outgoing?: { receipts: string[]; existing: boolean; plugin?: string }) {
+  outgoing?: { receipts: string[]; existing: boolean; plugin?: string }, buttonGroups?: ButtonPreview[]) {
   const room = roomKey(address);
   const sender = String(event.UserId ?? '');
   const id = digest(room, sender, event.MessageId || randomUUID());
@@ -55,6 +71,7 @@ export function recordChat(address: Address, event: Record<string, unknown>,
     sendJob: delivery?.jobId,
     plugin: outgoing?.plugin?.slice(0, 128),
     avatar: avatar.length < 1024 && /^https:\/\/(?:[a-z0-9-]+\.)*(?:qlogo\.cn|qpic\.cn|discordapp\.com|discordapp\.net)\//i.test(avatar) ? avatar : undefined,
+    buttonGroups: buttonPreviews(String(event.MessageText || '').slice(0, 16000), buttonGroups),
     media: mediaItems(event),
     name: String(event.UserName || sender).slice(0, 256),
     text: String(event.MessageText || '').slice(0, 16000),

@@ -53,6 +53,7 @@ export function Picture({ id, thumbnail = false }: { id: string; thumbnail?: boo
   return <PreviewImage key={id} id={id} thumbnail={thumbnail} />;
 }
 function PreviewImage({ id, thumbnail }: { id: string; thumbnail: boolean }) {
+  const [loaded, markLoaded] = useState(false);
   const [failed, fail] = useState(false);
   const [attempt, retry] = useState(0);
   const { sessionId } = useConsole();
@@ -102,7 +103,11 @@ function PreviewImage({ id, thumbnail }: { id: string; thumbnail: boolean }) {
       </span>
     );
   return source ? (
-    <img key={attempt} src={source} onError={() => fail(true)} loading='lazy' referrerPolicy='no-referrer' alt='图片预览' />
+    <>
+      {!thumbnail && !loaded && <small role="status">正在加载图片…</small>}
+      <img key={attempt} src={source} onLoad={()=>markLoaded(true)} onError={() => fail(true)}
+        loading={thumbnail ? 'lazy' : 'eager'} referrerPolicy='no-referrer' alt='图片预览' />
+    </>
   ) : local ? (
     <small role='status'>正在加载图片…</small>
   ) : null;
@@ -207,8 +212,8 @@ export function Gallery({
                 </Button>
               </div>
             )}
-            <Picture id={view} />
-            <p>{view}</p>
+            <div className="asset-stage"><Picture id={view} /></div>
+            <p className="asset-filename" title={view}>{view} <span className="ml-2">透明区域以方格显示</span></p>
             {references && <p>引用来源　{Array.from(references.get(view) ?? []).join('、') || '未发现已保存内容的静态引用'}</p>}
           </div>
         </Dialog>

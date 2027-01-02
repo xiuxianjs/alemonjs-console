@@ -121,7 +121,6 @@
   border: 0;
   font: inherit;
 }
-.chat-editor:focus-within { border-color: var(--chat-blue); }
 .chat-editor button[aria-label="发送消息"] { border-radius: 8px; background: var(--chat-blue); color:var(--on); }
 .chat-attached img { max-height: 52px; }
 .chat-emoji {
@@ -1180,4 +1179,55 @@ dialog.console-panel.qq-history {
 .chat-action-body label:has(input:checked) {
   background: var(--active);
   border-radius: 6px;
+}
+
+.chat-tool-popup {
+  position:fixed;
+  z-index:80;
+  width:min(360px,calc(100vw - 16px));
+  padding:12px;
+  border:1px solid var(--border);
+  border-radius:12px;
+  background:var(--card);
+  box-shadow:0 5px 20px #0002;
+  overflow:auto;
+}
+
+.qq-room-entry .chat-room > span:last-child { grid-template-columns:minmax(0,1fr); flex:1; }
+.qq-room-entry .chat-room > span:last-child > span:last-child { white-space:nowrap; height:18px; }
+.qq-room-entry .chat-room small.truncate { flex:1; }
+.qq-room-entry .chat-room small:not(.truncate), .qq-room-entry .chat-room svg { flex:none; white-space:nowrap; }
+.qq-room-entry .chat-room small.chat-mention {color:var(--destructive)}
+.room-action-popup {
+  position:fixed;
+  z-index:100;
+  display:grid;
+  width:min(164px,calc(100vw - 12px));
+  padding:4px;
+  background:var(--card);
+  border:1px solid var(--border);
+  border-radius:10px;
+  box-shadow:0 6px 22px #0002;
+}
+.room-action-popup button { justify-content:flex-start; width:100%; }
+
+.chat-tool-popup[data-tool="复用消息"] {width:min(188px,calc(100vw - 16px));padding:6px}
+.chat-tool-popup[data-tool="复用消息"] > div:first-child {display:none}
+.chat-tool-popup[data-tool="复用消息"] button {justify-content:flex-start;gap:10px;padding:0 12px;height:36px}
+.chat-tool-popup[data-tool="提及成员"] {width:min(294px,calc(100vw - 16px))}
+.chat-tool-popup .asset-drop {
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:6px; padding:16px; margin-top:6px; text-align:center; cursor:pointer;
+  border:1px dashed var(--rail);border-radius:8px;background:var(--muted);
+}
+.chat-tool-popup .asset-drop:hover {background:var(--active)}
+.chat-tool-popup .asset-drop small,.chat-empty-assets p {color:var(--sub);font-size:12px;text-align:center}
+.chat-tool-popup .asset-drop input {display:none}
+.chat-image-data summary {cursor:pointer;padding:10px 0 0;color:var(--sub);font-size:13px}
+.chat-image-data input {margin-top:6px;max-width:100%;width:100%}
+.qq-history .history-results .format-buttons > span {flex:0 1 auto;min-width:72px}
+.qq-live-shell .chat-editor .chat-emoji.qq-emotes .qq-emote-grid {grid-auto-rows:34px;gap:4px}
+.qq-live-shell .chat-editor .chat-emoji.qq-emotes .qq-emote-grid button {height:100%;aspect-ratio:auto}
+.qq-live-shell .chat-emoji.qq-emotes .qq-emote-images button[aria-label="添加表情图片"] {
+  flex-direction:column;gap:3px;font-size:11px;
 }

@@ -62,7 +62,7 @@ export default function ContactProfileEditor({
         if (!busy) close();
       }}
     >
-      <div className='stack'>
+      <div className='stack profile-editor'>
         <small className='break-all'>
           {query.platform} · {query.kind === 'friends' ? '好友' : '群聊'} · {query.id}
         </small>

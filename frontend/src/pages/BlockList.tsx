@@ -65,6 +65,7 @@ type EditorProps = {
   values: Samples;
   sample: (values: Samples) => void;
   members?: MemberSource;
+  chatLibrary?: 'template'|'history';
   initialPaste?: boolean;
   reuseText?: string;
   catalog?: boolean;
@@ -236,7 +237,8 @@ export function BlockList(props: EditorProps) {
   );
 }
 // Only the editing surface preference survives a dialog close. Drafts stay local.
-function BubbleDesigner({
+export function BubbleDesigner({
+  chat, chatLibrary, initialPaste, reuseText,
   position,
   blocks: initial,
   setBlocks: apply,
@@ -252,9 +254,10 @@ function BubbleDesigner({
   other: outside,
   siblings: originalSiblings,
   close
-}: EditorProps & { position:number; limit: number; siblings: ReplyBlock[][]; other: ReturnType<typeof designBudget>; close: () => void }) {
+}: EditorProps & { chat?: {locked:boolean;message:string}; position:number; limit: number; siblings: ReplyBlock[][]; other: ReturnType<typeof designBudget>; close: () => void }) {
+  const [importError, rejectImport] = useState('');
   const [blocks, set] = useState(initial);
-  const [reuse, openReuse] = useState<'paste'|'template'|'history'>();
+  const [reuse, openReuse] = useState<'paste'|'template'|'history'|undefined>(initialPaste ? 'paste' : chatLibrary);
   const [extra, queue] = useState<ReplyBlock[][]>([]);
   const siblings = [...originalSiblings, ...extra];
   const other = extra.length ? designBudget(siblings.flat()) : outside;
@@ -575,7 +578,7 @@ function BubbleDesigner({
   }
   return (
     <DialogSurface
-      className='studio bubble-designer'
+      className='studio bubble-designer' data-chat={!!chat}
       aria-label='气泡设计器'
       onClickCapture={(e) => {
         if (suppressClick.current) {
@@ -602,15 +605,16 @@ function BubbleDesigner({
     >
       <header className='row'>
         <div>
-          <h2>气泡设计器</h2>
+          <h2>{chat ? '编辑气泡' : '气泡设计器'}</h2>
+          {chat?.message && <small role='alert'>{chat.message}</small>}
           <small>
             {blocks.length} / {limit} 块
           </small>
         </div>
         <div className='actions'>
-          <Button disabled={busy} title="粘贴配置、复制气泡、收藏与历史消息" onClick={()=>openReuse('paste')}>粘贴配置</Button>
-          {desktop && <Button disabled={busy} onClick={()=>openReuse('template')}>选择模板</Button>}
-          {desktop && can('push.history') && <Button disabled={busy} onClick={()=>openReuse('history')}>历史消息</Button>}
+          <Button variant="ghost" disabled={busy} title="粘贴配置、复制气泡、收藏与历史消息" onClick={()=>openReuse('paste')}>粘贴配置</Button>
+          {desktop && <Button variant="ghost" disabled={busy} onClick={()=>openReuse('template')}>选择模板</Button>}
+          {desktop && can('push.history') && <Button variant="ghost" disabled={busy} onClick={()=>openReuse('history')}>历史消息</Button>}
           <ButtonGroup label='编辑历史'>
             <Button disabled={busy || !past.length} onClick={() => restore(true)}>
               撤销
@@ -627,24 +631,30 @@ function BubbleDesigner({
           </Button>
           <Button
             variant='default'
-            disabled={busy || !blocks.length || blocks.some(invalid)}
+            disabled={busy || chat?.locked || !blocks.length || blocks.some(invalid)}
             onClick={() => {
               apply(combined);
-              close();
+              if (!chat) close();
             }}
           >
-            应用气泡
+            {chat ? '发送' : '应用气泡'}
           </Button>
         </div>
       </header>
       {reuse && <Dialog title="复用气泡" close={()=>openReuse(undefined)}>
         <div className="stack">
-          <small>只编辑当前气泡。导入多个气泡时，其余气泡按顺序插入到它后面，点击「应用气泡」后生效。</small>
+          {chat ? <small>一次编辑一个气泡，请选择单条消息。</small> : <small>只编辑当前气泡。导入多个气泡时，其余气泡按顺序插入到它后面，点击「应用气泡」后生效。</small>}
           {!blank && <div className="actions"><BubbleActions index={position} group={blocks}/></div>}
-          <MessageClipboard designer initialPaste={reuse==='paste'} initialLibrary={reuse==='paste'?undefined:reuse} values={values} timer={timer} privateChat={privateChat} formats={formats}
+          {importError && <small role="alert">{importError}</small>}
+          <MessageClipboard designer single={!!chat} reuseText={reuseText} initialPaste={reuse==='paste'} initialLibrary={reuse==='paste'?undefined:reuse} values={values} timer={timer} privateChat={privateChat} formats={formats}
             blocks={blank && !extra.length ? [] : combined} limit={capacity} other={outside}
             setBlocks={next=>{
               const [first,...rest] = splitBubbles(next);
+              if (chat && rest.length) {
+                rejectImport('一次只能发送一个气泡，请选择单个气泡。');
+                return;
+              }
+              rejectImport('');
               setBlocks(first);
               queue(rest);
               inspect(0,undefined,first);
@@ -1039,7 +1049,7 @@ function BubbleDesigner({
           </div>
         </div>
         <aside className='inspector'>
-          <b>气泡 {String(position).padStart(2,'0')} · 积木属性</b>
+          <b>{chat ? '积木属性' : '气泡 '+String(position).padStart(2,'0')+' · 积木属性'}</b>
           {block ? (
             <section className='message-block' key={i + '-' + block.type}>
               {childIndex !== undefined && (block.type === 'buttons' || block.type === 'select' || block.type === 'markdown') ? (

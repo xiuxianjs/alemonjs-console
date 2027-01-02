@@ -15,7 +15,7 @@ import DirectMessage from './DirectMessage';
 function blocked(row: Row) {
   return !!row.reach?.blockedReason;
 }
-export type ChatDraft = { reuseText?:string; blocks: ReplyBlock[]; sent: () => void };
+export type ChatDraft = { library?:'template'|'history'; reuseText?:string; blocks: ReplyBlock[]; sent: () => void };
 export function ReachStatus({ row, privateChat }: { row: Row; privateChat: boolean }) {
   if (row.server) return <small>请选择子频道</small>;
   const info = row.reach;
@@ -443,7 +443,7 @@ export function useDelivery({ inline, changeKind, startNew, onOpen, bot, kind, d
           rateControl={inline ? rate : undefined}
           adjustTargets={inline ? chooseRecipients : undefined}
           persist={inline && task ? content=>task.save({bot:bot.key,kind,content,audience,recipients:(batch ?? (target ? [target] : [])).map(({id,name})=>({id,name}))}) : undefined}
-          initialPaste={recent && composer?.paste} reuseText={recent ? composer?.draft?.reuseText : undefined} initialBlocks={recent ? composer?.draft?.blocks : undefined}
+          chatLibrary={recent ? composer?.draft?.library : undefined} initialPaste={recent && composer?.paste} reuseText={recent ? composer?.draft?.reuseText : undefined} initialBlocks={recent ? composer?.draft?.blocks : undefined}
           bot={bot}
           target={target}
           members={target && (picking ? previousKind.current : kind) === 'groups' && !audience && !batch && can('view.groups') && bot.features.includes('members') &&

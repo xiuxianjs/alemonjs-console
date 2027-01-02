@@ -1345,7 +1345,7 @@ function GroupInsights({
                 </Allowed>
               )}
             </div>
-            {blob && image && <img className='w-full max-w-lg' src={image} alt='管理卡片预览' />}
+            {blob && image && <img className='report-sample' src={image} alt='管理卡片预览' />}
           </>
         )}
         {status && <p role='status'>{status}</p>}

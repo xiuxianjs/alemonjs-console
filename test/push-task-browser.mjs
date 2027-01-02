@@ -223,6 +223,17 @@ try {
     await page.setViewportSize({width:375,height:740});
     await checkLetter();
     await snap('sent-mobile');
+    await page.unroute('**/api/push');
+    await page.reload();
+    await page.setViewportSize({width:1366,height:840});
+    await button('已结束').click();
+    const endedTask = page.locator('.task-entry').filter({hasText:'每周活动提醒'}).first();
+    await endedTask.waitFor();
+    await button('选择记录').click();
+    await endedTask.locator('..').getByRole('checkbox').check();
+    await button('删除（1）').click();
+    await page.getByRole('alertdialog').getByRole('button',{name:'删除记录'}).click();
+    await endedTask.waitFor({state:'hidden'});
     assert.equal(app.fixture.sends.length, 0);
     assert.deepEqual(errors, []);
     console.log('PASS save, restore, schedule, mobile, plan receipts, cancel');
