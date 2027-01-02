@@ -7,6 +7,10 @@ export type Address = {
     destination?: SocialDestination;
 };
 export declare function roomKey({ platform, botId, scope, id, destination }: Address): string;
+export type ButtonPreview = {
+    offset: number;
+    rows: string[][];
+};
 export declare function recordChat(address: Address, event: Record<string, unknown>, delivery?: {
     transaction?: import('sequelize').Transaction;
     jobId: string;
@@ -14,7 +18,7 @@ export declare function recordChat(address: Address, event: Record<string, unkno
     receipts: string[];
     existing: boolean;
     plugin?: string;
-}): Promise<boolean | undefined>;
+}, buttonGroups?: ButtonPreview[]): Promise<boolean | undefined>;
 export declare function replay(data: string): Promise<boolean | undefined>;
 export declare function resolveOriginal(address: Address, key: string, authorize: () => void): Promise<any>;
 export declare function readerIdentity(actor: {
